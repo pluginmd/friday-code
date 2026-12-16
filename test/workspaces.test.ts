@@ -8,7 +8,11 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-const scratch = realpathSync(await mkdtemp(path.join(tmpdir(), "friday-ws-")));
+// The native realpath: on Windows the temp folder can be an 8.3 short name (RUNNER~1) that git says in full, so the worktrees
+// folder is set in the spelling git gives back (2026-12-16).
+const scratch = realpathSync.native(await mkdtemp(path.join(tmpdir(), "friday-ws-")));
+// A file as the test wrote it: Git for Windows with core.autocrlf checks text out with CRLF.
+const text = (f: string) => readFileSync(f, "utf8").replace(/\r\n/g, "\n");
 // A copy-on-write clone needs a filesystem that makes one (APFS; btrfs or XFS on Linux): on the CI runner's ext4 and on Windows
 // cloneDeps says no and the copy keeps its link, which is what it should do there, so the clone's own tests have nothing to clone.
 const COW = (() => {
@@ -354,8 +358,8 @@ test("another computer, nothing pushed: a thread starts there from a bundle of t
   const u = await unpackWork(there, packed, "Claude Code", { title: "Totals in the currency", machine: "mac-mini" });
   t.after(() => dropWorktree(u.path).then(() => {}));
   assert.match(u.branch, /^friday\/totals-in-the-currency-[0-9a-f]{4}$/);
-  assert.equal(readFileSync(path.join(u.path, "rates.js"), "utf8"), "export const rate = 1\n", "the unpushed commit is there");
-  assert.equal(readFileSync(path.join(u.path, "app.js"), "utf8"), "v2, not committed\n", "and the uncommitted change");
+  assert.equal(text(path.join(u.path, "rates.js")), "export const rate = 1\n", "the unpushed commit is there");
+  assert.equal(text(path.join(u.path, "app.js")), "v2, not committed\n", "and the uncommitted change");
   const ws = workspaceAt(u.path);
   assert.equal(ws?.kind, "machine");
   assert.equal(ws?.machine, "mac-mini");
@@ -368,8 +372,8 @@ test("another computer, nothing pushed: a thread starts there from a bundle of t
   const back = await receiveWork(here, await packWork(u.path), u.branch, "mac-mini");
   t.after(() => dropWorktree(back.path).then(() => {}));
   assert.equal(back.branch, u.branch);
-  assert.equal(readFileSync(path.join(back.path, "totals.js"), "utf8"), "export const total = 2\n");
-  assert.equal(readFileSync(path.join(back.path, "notes.md"), "utf8"), "left uncommitted\n", "nothing left behind");
+  assert.equal(text(path.join(back.path, "totals.js")), "export const total = 2\n");
+  assert.equal(text(path.join(back.path, "notes.md")), "left uncommitted\n", "nothing left behind");
   assert.match(g(here, "log", "--format=%s", u.branch), /totals/);
   assert.equal(g(origin, "branch", "--list", "friday/*").trim(), "", "nothing was pushed");
 });

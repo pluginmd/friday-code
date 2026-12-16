@@ -2,7 +2,7 @@
 // whatever the worktree is called (Arun, 2026-12-06: threads in ~/Friday/edge-wt/host filed as "host").
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, realpath, writeFile, mkdir } from "node:fs/promises";
+import { mkdtemp, realpath, writeFile, mkdir, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -46,7 +46,8 @@ test("a worktree's home keeps the subfolder picked, and the person's own spellin
   assert.equal(homeFolder(repo, copy), mono, "the copy's top: the repo's");
   // A link to the project: the copy was made from it as the person spells it, and the home says so.
   const link = path.join(base, "link-web");
-  execFileSync("ln", ["-s", path.join(mono, "apps", "web"), link]);
+  // A junction on Windows, where Git Bash's ln -s makes a copy and a symlink needs Developer Mode; a symlink elsewhere (2026-12-16).
+  await symlink(path.join(mono, "apps", "web"), link, "junction");
   assert.equal(homeFolder(repo, cwd, link), link, "the person's spelling kept");
   assert.equal(homeFolder(await repoInfo(mono), mono), undefined, "not a worktree: none");
 });

@@ -89,6 +89,9 @@ esac
 const HOME = () => mkdtempSync(path.join(tmpdir(), "friday-machines-home-"));
 const base = (o: { store: never; computers?: MachineComputer[] }) => ({ store: o.store, home: HOME(), dirs: [] as string[], computers: async () => o.computers ?? [], links: null, forget: null, adds: null, hosts: null, sshHosts: async () => ["build", "lima-dev"], poll: 5 });
 const FULL = { mine: true, mode: "full" as EngineMode };
+// Local VMs are made on macOS and Linux only (noVmTool says so on Windows), and the stand-in VM tools above are sh scripts,
+// which Windows can't start as a command.
+const NO_VMS = process.platform === "win32" && "local VMs are a macOS and Linux feature, and the stand-in VM tools are sh scripts";
 
 test("the tool's arguments: a host is only what ssh takes, never an option; names, sizes and commands checked", () => {
   assert.deepEqual(checkHost("arun@build.local"), { host: "arun@build.local" });
@@ -119,7 +122,7 @@ test("Full runs, Ask asks first (list and ssh_check never), Plan only looks", ()
   }
 });
 
-test("in Ask, a change waits on the go-ahead card: its pass, given only to the runner, does exactly that call, once", async (t) => {
+test("in Ask, a change waits on the go-ahead card: its pass, given only to the runner, does exactly that call, once", { skip: NO_VMS }, async (t) => {
   const vms = vmBin(["limactl"]);
   t.after(vms.done);
   const s = fakeStore("edits");
@@ -145,7 +148,7 @@ test("in Ask, a change waits on the go-ahead card: its pass, given only to the r
   assert.match((await tool.call("s1", "main", args, { mine: false, mode: "full" })).output, /this run is someone else's/);
 });
 
-test("create_vm with the stand-in Lima: its sizes passed, running, its ssh host answered, each step on one card; list sees it as Friday's", async (t) => {
+test("create_vm with the stand-in Lima: its sizes passed, running, its ssh host answered, each step on one card; list sees it as Friday's", { skip: NO_VMS }, async (t) => {
   const vms = vmBin(["limactl"]);
   t.after(vms.done);
   const s = fakeStore();
@@ -179,7 +182,7 @@ test("create_vm with the stand-in Lima: its sizes passed, running, its ssh host 
   assert.ok(vms.calls().includes("limactl delete -f dev"));
 });
 
-test("OrbStack first when there's more than one; none at all says what to install", async (t) => {
+test("OrbStack first when there's more than one; none at all says what to install", { skip: NO_VMS }, async (t) => {
   const both = vmBin(["limactl", "orb"]);
   try {
     assert.deepEqual(vmTools([]).map((x) => x.tool), ["orbstack", "lima"]);
@@ -224,7 +227,7 @@ test("ssh_check: what's there and what's missing in plain words; a password is n
   assert.deepEqual(seen, ["mini:check"]);
 });
 
-test("link through ComputerAdds: checked, installed, a service, linked, every step mirrored live on the same card as the VM", async (t) => {
+test("link through ComputerAdds: checked, installed, a service, linked, every step mirrored live on the same card as the VM", { skip: NO_VMS }, async (t) => {
   const vms = vmBin(["orb"]);
   t.after(vms.done);
   const linked: { id: string; label: string }[] = [];
@@ -323,7 +326,7 @@ test("run on a linked computer through its terminal link: the output and exit co
   assert.equal(card.title, "On dev");
 });
 
-test("the line typed there is sound sh: quotes, variables and several lines come through whole, the exit code with them", () => {
+test("the line typed there is sound sh: quotes, variables and several lines come through whole, the exit code with them", { skip: process.platform === "win32" && "the line is for a linked macOS or Linux computer's sh, and Windows has no /bin/sh to run it here" }, () => {
   const cmd = `X='it'"'"'s'; echo "$X"; printf 'a\\nb\\n'\nexit 3`;
   const line = runLine(cmd, "abc123");
   assert.ok(line.startsWith("exec /bin/sh -c '") && line.endsWith("'\r"));

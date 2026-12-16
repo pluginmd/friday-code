@@ -84,8 +84,12 @@ if (!standIn.length && !env.REDIS_URL && !(await answers(6379))) {
   }
   env.REDIS_URL = `redis://127.0.0.1:${port}`;
 }
+// Three minutes a test. Node before 24 puts the same limit on a whole file run in its own process, though: on the public Mac CI (Node
+// 22, three cores) nine files that start Friday ran past three minutes and were cut off with every test in them (2026-12-16), so
+// there a file has the ten minutes it had before.
+const perTest = Number(process.versions.node.split(".")[0]) >= 24 ? 180_000 : 600_000;
 const code = await runGroup(
-  [tsx, "--import", "./test/css.mjs", ...standIn, "--test", "--test-force-exit", "--test-timeout=180000", "--test-concurrency=6", "--test-reporter=spec", "--test-reporter-destination=stdout", "--test-reporter=./test/file-times.mjs", `--test-reporter-destination=${timesOut}`, ...files],
+  [tsx, "--import", "./test/css.mjs", ...standIn, "--test", "--test-force-exit", `--test-timeout=${perTest}`, "--test-concurrency=6", "--test-reporter=spec", "--test-reporter-destination=stdout", "--test-reporter=./test/file-times.mjs", `--test-reporter-destination=${timesOut}`, ...files],
   { env, minutes: Number(process.env.FRIDAY_TEST_RUN_MIN) || 25, label: "npm test (FRIDAY_TEST_RUN_MIN)" },
 );
 ownRedis?.kill();

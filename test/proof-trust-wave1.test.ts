@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import http from "node:http";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { checkProof, seenInResults } from "../src/proof-kinds.js";
 import { fileThere, postProof, reach } from "../src/team-proof-tool.js";
 import type { SessionEvent } from "../src/types.js";
@@ -79,10 +80,10 @@ test("N-011: a booking number must have come from a tool", async () => {
 test("N-011: a file path must be there", async () => {
   assert.equal(await fileThere("/definitely/not/here/x.pdf"), false);
   assert.equal(await fileThere("reports/week-50.pdf"), null, "a relative path can't be told from here");
-  assert.equal(await fileThere(new URL(import.meta.url).pathname), true);
+  assert.equal(await fileThere(fileURLToPath(import.meta.url)), true);
   const missing = await checkProof("file", { file: "/definitely/not/here/x.pdf" }, { exists: fileThere });
   assert.deepEqual([missing.ok, missing.standing], [false, "not-checked"]);
-  assert.equal((await checkProof("file", { file: new URL(import.meta.url).pathname }, { exists: fileThere })).standing, "done");
+  assert.equal((await checkProof("file", { file: fileURLToPath(import.meta.url) }, { exists: fileThere })).standing, "done");
   assert.equal((await checkProof("file", { file: "reports/week-50.pdf" }, { exists: fileThere })).standing, "done", "can't tell is accepted");
   assert.equal((await checkProof("report", { url: "https://x.com/r" }, { loads: async () => false })).ok, false);
 });

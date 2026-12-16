@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -95,7 +95,10 @@ test("what the box shows for a selection, an editor's errors and a copied trace"
 test("the editor extension writes what's selected, and Friday reads it back", async () => {
   const home = mkdtempSync(path.join(os.tmpdir(), "home-"));
   const was = process.env.HOME;
+  const wasProfile = process.env.USERPROFILE;
+  // os.homedir() reads USERPROFILE on Windows, HOME elsewhere (2026-12-16).
   process.env.HOME = home;
+  process.env.USERPROFILE = home;
   try {
     const handlers: (() => void)[] = [];
     const on = (f: () => void) => (handlers.push(f), { dispose() {} });
@@ -127,8 +130,10 @@ test("the editor extension writes what's selected, and Friday reads it back", as
     const req = (n: string) => (n === "vscode" ? vscode : createRequire(import.meta.url)(n));
     new Function("require", "module", EXTENSION_JS)(req, mod);
     mod.exports.activate!({ subscriptions: [] });
-    await new Promise((r) => setTimeout(r, 350));
-    const written = JSON.parse(readFileSync(path.join(home, ".friday", "beside", "editor-cursor.json"), "utf8"));
+    // Its write waits 250 ms: looked for until it's there, as a slow runner's timers run late.
+    const file = path.join(home, ".friday", "beside", "editor-cursor.json");
+    for (let i = 0; i < 40 && !existsSync(file); i++) await new Promise((r) => setTimeout(r, 100));
+    const written = JSON.parse(readFileSync(file, "utf8"));
     assert.equal(written.folder, "/Users/me/code/shop");
     assert.deepEqual(written.selection, { text: "const t = rows[0].total;", from: 40, to: 44 });
     assert.deepEqual(written.problems, ["cart.ts:42 Object is possibly 'undefined'."]);
@@ -139,6 +144,8 @@ test("the editor extension writes what's selected, and Friday reads it back", as
     assert.equal(await readEditorFile("Visual Studio Code"), null, "another editor's file isn't this one's");
   } finally {
     process.env.HOME = was;
+    if (wasProfile === undefined) delete process.env.USERPROFILE;
+    else process.env.USERPROFILE = wasProfile;
   }
 });
 

@@ -90,7 +90,8 @@ test("the Windows command runs through npx.cmd, which PowerShell's script policy
   assert.match(joinCommand(LINK).unix, /^npx -y /);
 });
 
-test("Node 22 fetched for a machine without it, only when nodejs.org's SHA-256 matches", async (t) => {
+// INSTALL_NODE runs over ssh on the macOS or Linux machine being linked; on Windows Git's sh says MINGW64 to uname, so it fetches nothing.
+test("Node 22 fetched for a machine without it, only when nodejs.org's SHA-256 matches", { skip: process.platform === "win32" && "the script runs on a macOS or Linux machine over ssh, not on Windows" }, async (t) => {
   const os = process.platform === "darwin" ? "darwin" : "linux";
   const arch = process.arch === "arm64" ? "arm64" : "x64";
   const dir = mkdtempSync(path.join(tmpdir(), "fl-node-"));

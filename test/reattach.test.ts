@@ -60,8 +60,12 @@ test("only the lanes this computer held come back here: another computer's come 
   assert.deepEqual(lanesToReattach(state, "local").map((x) => x.lane), ["main", "l2"]);
 });
 
-test("a restart's lanes with work waiting come back first and always, and one start that hangs doesn't hold the rest", async () => {
+test("a restart's lanes with work waiting come back first and always, and one start that hangs doesn't hold the rest", async (t) => {
   // Arun's edge Captain, 2026-12-04: four idle lanes came back, the fifth (cut mid-turn) never did, nor any after it.
+  // The wait on a start is an unref'd timer (it never keeps Friday from quitting), and here the hung start is a promise with
+  // nothing behind it: held open, or the loop emptied mid-wait and Windows CI cancelled this test and the next (2026-12-16).
+  const hold = setInterval(() => {}, 1000);
+  t.after(() => clearInterval(hold));
   const { reattachAll } = await import("../src/reattach.js");
   const ids = Array.from({ length: 10 }, (_, i) => `l${i}`);
   const state = {

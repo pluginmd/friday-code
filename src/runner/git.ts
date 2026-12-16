@@ -200,7 +200,9 @@ export interface RepoInfo {
 export async function repoInfo(cwd: string): Promise<RepoInfo | null> {
   let root: string;
   try {
-    root = (await git(cwd, ["rev-parse", "--show-toplevel"])).trim();
+    // In this computer's own spelling: Git for Windows says C:/Users/..., where every path Friday compares it with has backslashes
+    // (2026-12-16).
+    root = path.resolve((await git(cwd, ["rev-parse", "--show-toplevel"])).trim());
   } catch {
     return null;
   }
@@ -635,7 +637,7 @@ export interface WorktreeHow {
 }
 
 export async function addWorktree(cwd: string, name?: string, carry = false, on?: { branch: string; base?: string }, how: WorktreeHow = {}): Promise<{ path: string; branch: string; repo: RepoInfo | null; include?: () => Promise<string[]>; root: string; baseSha: string }> {
-  const root = (await git(cwd, ["rev-parse", "--show-toplevel"])).trim();
+  const root = path.resolve((await git(cwd, ["rev-parse", "--show-toplevel"])).trim());
   // A racer's copy (no name) is made where a lane's is, never in the temp folder, which macOS and a reboot sweep (spec 32 G5).
   const race = !name;
   const own = name ? slug(name) || "agent" : "race";
@@ -691,9 +693,10 @@ export async function addWorktree(cwd: string, name?: string, carry = false, on?
     carry ? null : git(dir, ["rev-parse", "--show-toplevel", "HEAD", "--path-format=absolute", "--git-common-dir"]).then((s) => s.trim().split("\n"), () => null),
   ]);
   const at = sub ? path.join(dir, sub) : dir;
-  // The copy is a worktree: its repository's own folder is the checkout its common .git is in (RepoInfo.home).
-  const home = top?.length === 3 && path.basename(top[2]!) === ".git" ? path.dirname(top[2]!) : top?.[0];
-  const repo = top?.length === 3 ? { root: top[0]!, home: home!, head: top[1]!, branch, dirty: false } : await repoInfo(at);
+  // The copy is a worktree: its repository's own folder is the checkout its common .git is in (RepoInfo.home). Both in this
+  // computer's spelling, as repoInfo gives them: backslashes on Windows, where git says C:/... (2026-12-16).
+  const home = top?.length === 3 && path.basename(top[2]!) === ".git" ? path.dirname(path.resolve(top[2]!)) : top?.[0] && path.resolve(top[0]);
+  const repo = top?.length === 3 ? { root: path.resolve(top[0]!), home: home!, head: top[1]!, branch, dirty: false } : await repoInfo(at);
   // The next spare, once this copy is made: never beside the carry, which is what this attach is waiting on.
   if (!race) void topUpSpares(root);
   return { path: at, branch, repo, root, baseSha, ...(listed ? { include: async () => {
@@ -761,7 +764,8 @@ export async function primeSpares(cwd: string): Promise<void> {
   findingTop.add(finding);
   const root = await finding;
   findingTop.delete(finding);
-  if (root) await topUpSpares(root);
+  // Kept by the top as addWorktree spells it, which on Windows is with backslashes (2026-12-16).
+  if (root) await topUpSpares(path.resolve(root));
 }
 /** primeSpares still asking git for the top: its spare isn't in makingSpare yet, so an attach that instant waits for this first. */
 const findingTop = new Set<Promise<unknown>>();

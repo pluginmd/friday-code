@@ -21,7 +21,10 @@ test("work moves between two clones: unpushed commit, changed, new and deleted f
     const origin = path.join(root, "origin.git");
     g(root, "init", "-q", "--bare", "-b", "main", origin);
     const a = path.join(root, "a");
-    g(root, "clone", "-q", origin, a);
+    // Both clones keep files as written: with Git for Windows' core.autocrlf=true a checkout writes CRLF, which is git's choice
+    // on that computer, not the move's, and the files are compared byte for byte below (2026-12-16).
+    const clone = (to: string) => g(root, "clone", "-q", "-c", "core.autocrlf=false", origin, to);
+    clone(a);
     writeFileSync(path.join(a, "keep.txt"), "one\n");
     writeFileSync(path.join(a, "gone.txt"), "bye\n");
     writeFileSync(path.join(a, ".gitignore"), "secret.env\n");
@@ -55,7 +58,7 @@ test("work moves between two clones: unpushed commit, changed, new and deleted f
 
     // The other computer's clone, which has the branch's pushed part only through origin.
     const b = path.join(root, "b");
-    g(root, "clone", "-q", origin, b);
+    clone(b);
     const made = await unpackWork(b, packed, "Claude Code");
     assert.equal(made.branch, "feature");
     assert.equal(g(made.path, "rev-parse", "HEAD"), headBefore, "HEAD is the real commit, the unpushed one included");

@@ -226,7 +226,7 @@ test("the whole crew moves to the host and runs there, the laptop's copy stops, 
     await lap.store.put(ivy);
     await lap.store.setTeam("team1");
     await lap.store.putRoom({ id: "r1", sid: "room1", name: "Launch", lanes: { t1: "nova", t2: "ivy" }, created: 3, folders: [path.join(lapHome, "notes")] } as unknown as Room);
-    await lap.redis.rpush(`${P}{team1}:events`, JSON.stringify({ seq: 1, body: { type: "instruction", text: `look in ${lapHome}/code/site` } }), JSON.stringify({ seq: 2, body: { type: "agent.message", text: "done" } }));
+    await lap.redis.rpush(`${P}{team1}:events`, JSON.stringify({ seq: 1, body: { type: "instruction", text: `look in ${path.join(lapHome, "code", "site")}` } }), JSON.stringify({ seq: 2, body: { type: "agent.message", text: "done" } }));
     await lap.redis.rpush(`${P}{room1}:events`, JSON.stringify({ seq: 1, body: { type: "chat", text: "room talk" } }));
     await lap.redis.hset(`${P}{room1}:control`, "driver:nova", "x");
     await lap.redis.set(`${P}{room1}:runner`, "lease");
@@ -280,7 +280,9 @@ test("the whole crew moves to the host and runs there, the laptop's copy stops, 
     assert.equal(await readFile(path.join(boxHome, "Friday", "teammates", "Ivy", "Knowledge", "brand.md"), "utf8"), "Cobalt blue.\n");
     assert.equal(existsSync(path.join(boxHome, "Friday", "teammates", "Nova", "node_modules")), false, "a build's folders stay behind");
     assert.equal(await readFile(path.join(box.data, "artifacts", "a1", "doc.md"), "utf8"), "# Launch plan\n");
-    assert.match((await box.redis.lrange(`${P}{team1}:events`, 0, -1))[0]!, new RegExp(`look in ${root}/srv/site`.replace(/[/.]/g, "\\$&")));
+    // Read as the text it is: a Windows path's backslashes are doubled in the stored JSON, and would be escapes in a pattern (2026-12-16).
+    const said = (line: string) => (JSON.parse(line) as { body: { text: string } }).body.text;
+    assert.equal(said((await box.redis.lrange(`${P}{team1}:events`, 0, -1))[0]!), `look in ${path.join(root, "srv", "site")}`);
     assert.equal(await box.redis.get(`${P}wake:t1:c1`), "2026-12-08");
     assert.equal(await box.redis.get(`${P}crew:memory`), JSON.stringify([{ at: 1 }]));
     assert.equal(await box.redis.get(`${P}teammates:away`), JSON.stringify({ until: 9, since: 1 }));
@@ -305,7 +307,7 @@ test("the whole crew moves to the host and runs there, the laptop's copy stops, 
     assert.equal(await box.store.paused(), true, "the box's copy reads as paused");
     const log = await lap.redis.lrange(`${P}{team1}:events`, 0, -1);
     assert.equal(log.length, 3);
-    assert.match(log[2]!, new RegExp(`wrote ${lapHome}/Friday/teammates/Nova/plan\\.md`.replace(/\//g, "\\/")));
+    assert.equal(said(log[2]!), `wrote ${lapHome}/Friday/teammates/Nova/plan.md`);
     assert.match(await readFile(path.join(folder("Nova"), "MEMORY.md"), "utf8"), /The deploy runs at 9\./);
     assert.equal(await lap.redis.get(`${P}unrelated`), "stays");
     assert.deepEqual((await lap.store.list())[0]!.projects, [path.join(lapHome, "code", "site")], "the mapped folder mapped back");

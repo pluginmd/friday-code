@@ -32,7 +32,9 @@ test("Claude Code's conversation found by the lane's remembered id, and placed u
     mkdirSync(newCwd, { recursive: true });
     const placed = await placeConversation(carried!, newCwd, b);
     assert.deepEqual(placed, { id: ID, tool: "claude" });
-    const real = realpathSync(newCwd);
+    // The long name, as Friday's realpath gives it: on Windows the temp folder can be an 8.3 short name (RUNNER~1) that
+    // realpathSync keeps and the native one spells out (2026-12-16).
+    const real = realpathSync.native(newCwd);
     const f = path.join(b, ".claude", "projects", claudeProject(real), `${ID}.jsonl`);
     const got = readFileSync(f, "utf8").trim().split("\n").map((l) => JSON.parse(l));
     assert.equal(got[0].cwd, real, "the folder named in it is the new one");
@@ -63,7 +65,7 @@ test("Codex's rollout keeps its day's folders; a lane with none, or another tool
     mkdirSync(dest);
     await placeConversation(carried!, dest, b);
     const f = path.join(b, ".codex", "sessions", "2026", "12", "06", `rollout-2026-12-06T10-00-00-${ID}.jsonl`);
-    assert.equal(JSON.parse(readFileSync(f, "utf8")).payload.cwd, realpathSync(dest));
+    assert.equal(JSON.parse(readFileSync(f, "utf8")).payload.cwd, realpathSync.native(dest));
 
     assert.equal((await packConversation({ session: "S9", lane: "main", tool: "codex", cwd: "/w/shop", home: a, state })).carried, null);
     assert.match((await packConversation({ session: "S1", lane: "main", tool: "cursor", cwd: "/w/shop", home: a, state })).why ?? "", /only Claude Code/);

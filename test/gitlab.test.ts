@@ -391,7 +391,8 @@ test("GitLab: the login is checked against the host, kept sealed to this user, a
     assert.ok(!JSON.stringify(s).includes(TOKEN), "the status says who, never what");
     assert.deepEqual(await knownHosts(), [HOST], "a self-hosted host connected in Friday is known to remotes");
     const file = path.join(home, ".friday", "gitlab.json");
-    assert.equal((await import("node:fs")).statSync(file).mode & 0o077, 0, "readable by this user alone");
+    // Windows has no POSIX modes (a file there reports 0o666); its own profile folder keeps it to this user.
+    if (process.platform !== "win32") assert.equal((await import("node:fs")).statSync(file).mode & 0o077, 0, "readable by this user alone");
     assert.ok(readFileSync(file, "utf8").includes(HOST));
     assert.equal((await tokenFor(HOST))?.token, TOKEN);
     assert.equal(await tokenFor("evil.example.test"), null, "a token is for the host it was made for, not one a link merely names");

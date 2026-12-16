@@ -171,7 +171,7 @@ async function main() {
     }
   });
 
-  test("the whole Friday paused for 8 s (a laptop lid closed) with a page open: on waking it answers, the page's live stream still works, and what is said then is saved", { timeout: 180_000 }, async () => {
+  test("the whole Friday paused for 8 s (a laptop lid closed) with a page open: on waking it answers, the page's live stream still works, and what is said then is saved", { timeout: 180_000, skip: process.platform === "win32" && "Windows has no SIGSTOP or SIGCONT to pause a process and wake it" }, async () => {
     const home = freshHome();
     const f = await child(home);
     const s = await newSession(f.url, "Lid closed");

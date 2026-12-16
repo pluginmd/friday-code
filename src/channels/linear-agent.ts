@@ -1,5 +1,7 @@
 import { randomBytes } from "node:crypto";
 import http from "node:http";
+import { homedir } from "node:os";
+import path from "node:path";
 import { WebSocket } from "ws";
 import type { SessionState } from "../session/projection.js";
 import type { ChannelBridge, ChannelLink, Facts, SideAdapter, Update } from "./bridge.js";
@@ -406,7 +408,8 @@ export class LinearAgent implements SideAdapter {
     const keep = (choosing: NonNullable<LinearConfig["choosing"]>) => this.save({ choosing });
     keep({ ...(this.cfg()?.choosing ?? {}), [s.id]: { ...waiting, after: said.createdAt } });
     const text = (said.content.body ?? "").trim();
-    const picked = waiting.folders.find((f) => f === text || short(f) === text || f.endsWith(`/${text}`)) ?? (text.startsWith("/") || text.startsWith("~") ? text.replace(/^~(?=\/)/, process.env.HOME ?? "~") : "");
+    // A full path as this computer writes one: C:\code\shop on Windows, where one starting with / wasn't the only kind (2026-12-16).
+    const picked = waiting.folders.find((f) => f === text || short(f) === text || f.endsWith(`/${text}`) || f.endsWith(`${path.sep}${text}`)) ?? (path.isAbsolute(text) || text.startsWith("~") ? text.replace(/^~(?=[\\/])/, homedir()) : "");
     if (!picked) return void (await this.api.activity(s.id, { type: "elicitation", body: "I didn't find that folder. Pick one of the projects, or reply with a full path." }));
     const { [s.id]: _done, ...rest } = this.cfg()?.choosing ?? {};
     this.save({ choosing: rest });

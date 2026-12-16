@@ -217,22 +217,25 @@ export interface PathPlan {
   map: Record<string, string | null>;
 }
 
+/** Whether `p` is the folder `k` or under it. A Windows folder (one written with backslashes) takes either slash after it (2026-12-16). */
+const under = (p: string, k: string): boolean => p === k || p.startsWith(k + "/") || (k.includes("\\") && p.startsWith(k + "\\"));
+
 /** One path, changed by the plan: null when it was skipped. */
 export function mapPath(p: string, plan: PathPlan): string | null {
   const keys = Object.keys(plan.map).sort((a, b) => b.length - a.length);
   for (const k of keys) {
-    if (p === k || p.startsWith(k + "/")) {
+    if (under(p, k)) {
       const to = plan.map[k];
       return to === null || to === undefined ? null : to + p.slice(k.length);
     }
   }
-  if (plan.fromHome && plan.fromHome !== plan.toHome && (p === plan.fromHome || p.startsWith(plan.fromHome + "/"))) return plan.toHome + p.slice(plan.fromHome.length);
+  if (plan.fromHome && plan.fromHome !== plan.toHome && under(p, plan.fromHome)) return plan.toHome + p.slice(plan.fromHome.length);
   return p;
 }
 
 /** A path inside text (a log line, a note), changed by the plan; a skipped folder is left as it was said. */
 function mapText(text: string, plan: PathPlan, pairs: [string, string][], re?: RegExp): string {
-  if (!pairs.length || !text.includes("/")) return text;
+  if (!pairs.length || (!text.includes("/") && !text.includes("\\"))) return text;
   // One pass, longest first: a folder mapped to a place under the old home folder isn't then swapped again for the new one.
   const to = new Map(pairs);
   return text.replace(re ?? pairRegex(pairs), (m) => to.get(m) ?? m);
@@ -244,7 +247,13 @@ const pairRegex = (pairs: [string, string][]) => new RegExp(pairs.map(([f]) => f
 function textPairs(plan: PathPlan): [string, string][] {
   const pairs: [string, string][] = [];
   for (const [from, to] of Object.entries(plan.map)) if (to && to !== from) pairs.push([from, to]);
-  if (plan.fromHome && plan.toHome && plan.fromHome !== plan.toHome) pairs.push([plan.fromHome + "/", plan.toHome + "/"], [`"${plan.fromHome}"`, `"${plan.toHome}"`]);
+  if (plan.fromHome && plan.toHome && plan.fromHome !== plan.toHome) {
+    pairs.push([plan.fromHome + "/", plan.toHome + "/"], [`"${plan.fromHome}"`, `"${plan.toHome}"`]);
+    if (plan.fromHome.includes("\\")) pairs.push([plan.fromHome + "\\", plan.toHome + "\\"]);
+  }
+  // A Windows path is written with its backslashes doubled inside the JSON the crew's keys keep: those spellings too (2026-12-16).
+  const json = (s: string) => s.replaceAll("\\", "\\\\");
+  for (const [from, to] of [...pairs]) if (from.includes("\\")) pairs.push([json(from), json(to)]);
   return pairs.sort((a, b) => b[0].length - a[0].length);
 }
 
@@ -289,7 +298,7 @@ export function remapRows(rows: readonly DumpRow[], prefix: string, plan: PathPl
 /** Whether a path (as it is after mapping, or before) is one the person said to leave out. */
 function skipped(p: string, plan: PathPlan): boolean {
   const home = (k: string) => mapPath(k, { fromHome: plan.fromHome, toHome: plan.toHome, map: {} }) ?? k;
-  return Object.entries(plan.map).some(([k, v]) => v === null && [k, home(k)].some((x) => p === x || p.startsWith(x + "/")));
+  return Object.entries(plan.map).some(([k, v]) => v === null && [k, home(k)].some((x) => under(p, x)));
 }
 
 /** A snapshot for the wire: gzipped JSON. */

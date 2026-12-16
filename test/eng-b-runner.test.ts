@@ -18,8 +18,13 @@ mkdirSync(bin);
 const FAKE_GH = path.resolve(import.meta.dirname, "..", "e2e", "fixtures", "fake-gh.mjs");
 writeFileSync(path.join(bin, "gh"), `#!/bin/sh\nexec "${process.execPath}" "${FAKE_GH}" "$@"\n`);
 chmodSync(path.join(bin, "gh"), 0o755);
+// On Windows execFile("gh") runs only a gh.exe off the PATH, never this script, so the installed gh answered instead and asked the
+// real GitHub (CI, 2026-12-16). There the folders holding a gh.exe are left off the PATH: this is a computer without gh, the parts
+// that need the stand-in's pull requests are skipped, and what is read without gh is checked as it is.
+const win = process.platform === "win32";
+const pathDirs = (process.env.PATH ?? "").split(path.delimiter).filter((d) => !win || !existsSync(path.join(d, "gh.exe")));
 Object.assign(process.env, {
-  PATH: `${bin}${path.delimiter}${process.env.PATH}`,
+  PATH: [bin, ...pathDirs].join(path.delimiter),
   FAKE_GH_DIR: fake,
   HOME: path.join(work, "home"),
   FRIDAY_HOME: path.join(work, "friday"),
@@ -76,7 +81,8 @@ test("item 7: a push read first: a key, a debug line, a stray file and another o
   assert.ok(kinds.includes("secret:stop"), kinds.join());
   assert.ok(kinds.includes("debug:hint"));
   assert.ok(kinds.includes("unrelated:hint"));
-  assert.match(r.findings.find((f) => f.kind === "overlap")!.text, /#88 by bea/);
+  if (win) assert.ok(!r.findings.some((f) => f.kind === "overlap"), "without gh, no open pull requests to overlap");
+  else assert.match(r.findings.find((f) => f.kind === "overlap")!.text, /#88 by bea/);
   const quiet = await eng.prepush({ cwd: dir, quiet: ["debug", "overlap"] });
   assert.ok(!quiet.findings.some((f) => f.kind === "debug" || f.kind === "overlap"), "kinds put away stay quiet");
 });
@@ -109,7 +115,7 @@ test("item 4: the repo's ways and its own checks, each reported", async () => {
   assert.deepEqual(checks.map((c) => [c.name, c.ok]), [["Lint", false], ["Tests", true]]);
 });
 
-test("item 5: a teammate's open threads on your PR with replies drafted; Send posts only the one reply", async () => {
+test("item 5: a teammate's open threads on your PR with replies drafted; Send posts only the one reply", { skip: win && "a stand-in gh can't be put on PATH on Windows" }, async () => {
   const at = (m: number) => new Date(Date.UTC(2026, 11, 9, 10, m)).toISOString();
   set("pr-77-inline.json", [
     { id: 501, user: { login: "bea" }, body: "Can this handle quotes?", path: "src/export/csv.js", line: 2, created_at: at(0), html_url: "u501" },
@@ -131,7 +137,7 @@ test("item 5: a teammate's open threads on your PR with replies drafted; Send po
   assert.equal(p.field, "Thanks, done in abc1234.");
 });
 
-test("item 6: a teammate's PR read: summary, risks, files to read, comments; Post sends the kept ones as one review", async () => {
+test("item 6: a teammate's PR read: summary, risks, files to read, comments; Post sends the kept ones as one review", { skip: win && "a stand-in gh can't be put on PATH on Windows" }, async () => {
   set("pr-491.json", { number: 491, title: "Charge in cents", body: "Charges were rounded wrong, so this moves them to cents.", author: { login: "bea" }, url: `https://github.com/${REPO}/pull/491`, headRefOid: "head491", baseRefName: "main", additions: 12, deletions: 2, statusCheckRollup: [] });
   set(
     "pr-491.diff",
@@ -161,7 +167,7 @@ test("item 8: the standup's commits from git and pull requests from gh", async (
   set("pr-80.json", { reviewDecision: "CHANGES_REQUESTED", statusCheckRollup: [{ conclusion: "SUCCESS" }] });
   const d = await eng.standupData({ folders: [dir], since: Date.now() - 3600_000 });
   assert.ok(d.commits.some((c) => c.subject === "Add retry" && c.branch === "ada/retry"));
-  assert.deepEqual(d.prs.map((p) => [p.number, p.review]), [[80, "changes"]]);
+  assert.deepEqual(d.prs.map((p) => [p.number, p.review]), win ? [] : [[80, "changes"]]);
 });
 
 test("item 10: an alert traced to the commit that wrote its line, the owner from CODEOWNERS; a revert drafted aside, opened on the press", async () => {
@@ -188,6 +194,13 @@ test("item 10: an alert traced to the commit that wrote its line, the owner from
   assert.ok(!existsSync(path.join(fake, "created.json")) || !readFileSync(path.join(fake, "created.json"), "utf8").includes("Revert"), "no pull request before the press");
   set("repo.txt", REPO);
   const opened = await eng.openRevert({ dir: rev.dir, title: rev.title, body: rev.body });
+  if (win) {
+    // Without gh the branch still goes up, and the answer says why no pull request was opened.
+    assert.equal(opened.pushed, true);
+    assert.notEqual(opened.prCreated, true);
+    assert.match(String(opened.prError ?? ""), /isn't installed/);
+    return;
+  }
   assert.equal(opened.prCreated, true);
   const created = JSON.parse(readFileSync(path.join(fake, "created.json"), "utf8")) as { title: string; head: string }[];
   assert.equal(created.at(-1)!.title, rev.title);

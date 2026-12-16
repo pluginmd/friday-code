@@ -21,7 +21,10 @@ const { pendingFor, runOf } = await import("../src/session/projection.js");
 const { liveIn } = await import("../src/reattach.js");
 const { LogStore } = await import("../src/local/logs.js");
 const { MAIN_LANE } = await import("../src/types.js");
-test.after(() => rm(scratch, { recursive: true, force: true }));
+// A lane brought back starts git in its folder (the scratch folder itself) and closing Friday doesn't wait for it: on Windows a
+// folder that is a running process's working folder can't be removed (EBUSY), so the removal waits for it, and a copy still held
+// after that is left in the temp folder rather than failing the file (2026-12-16).
+test.after(() => rm(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }).catch(() => {}));
 
 const me = { id: "local", name: "Me", kind: "human" } as const;
 const tool = { id: "engine:local", name: "Me's Claude Code", kind: "agent" } as const;
