@@ -269,3 +269,17 @@ test("the tools on the four kinds: made with its format, a table's cell set by n
   assert.equal(m!.meta!.email!.sendAt, "2026-12-01T09:00:00.000Z");
   assert.equal(m!.version, 1);
 });
+
+test("a mate reads what the crew made in another room or thread, and lists it apart from the room's own", () =>
+  withStore(async (s) => {
+    // Arun's crew, 2026-12-12: Nova's 195-directory list sat in its own thread, and the room couldn't read it.
+    const t = artifactTools(s, async (sid, lane) => ({ sid, who: lane === "l-rex" ? rex : ivy, elsewhere: ["thread", "room"].filter((x) => x !== sid) }));
+    await t.call("thread", "l-ivy", "make_artifact", { kind: "doc", title: "Directory list", content: "DevHunt, LibHunt" });
+    const listedHere = (await t.call("room", "l-rex", "list_artifacts", {})).output;
+    assert.match(listedHere, /other rooms and threads[\s\S]*Directory list.*made by Ivy/);
+    const read = await t.call("room", "l-rex", "read_artifact", { artifact: "Directory list" });
+    assert.equal(read.isError, undefined);
+    assert.match(read.output, /DevHunt, LibHunt/);
+    // Editing stays where it was made.
+    assert.equal((await t.call("room", "l-rex", "edit_artifact", { artifact: "Directory list", content: "x" })).isError, true);
+  }));

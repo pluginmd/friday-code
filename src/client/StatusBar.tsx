@@ -6,13 +6,15 @@ const HandedRows = lazy(() => import("./crew-carry.js").then((m) => ({ default: 
 import { changeTotals } from "./change-totals.js";
 import type { HubAgent } from "../agents-hub.js";
 import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
-import type { SessionState } from "../session/projection.js";
-import { agentState, lanesOf, PHASE_WORD } from "../agent-state.js";
+import { runOf, type SessionState } from "../session/projection.js";
+import { agentState, PHASE_WORD } from "../agent-state.js";
+import { agentsOf } from "../orchestration.js";
 import { backAt } from "../activity-line.js";
 import { agentNameFor } from "./agent-name.js";
 import { carriedOn } from "../limit-reset.js";
 import { ENGINE_NAMES, MAIN_LANE, type SessionEvent } from "../types.js";
 import { Icon } from "./icons.js";
+import { connectView, useLaneConnect } from "./lane-connect.js";
 import { EngineMark, FridayMark } from "./BrandMarks.js";
 import { PresenceRing, type Presence, tickEvery } from "./presence.js";
 import { sessionLayout, type SessionLayout } from "./prefs.js";
@@ -53,20 +55,23 @@ export type BarLine = { tone: RunTone; text: string; detail?: string };
  * reads "Friday Code hit an error" with what it means beside it, as its tab, the feed and the sidebar say it (audit B-19).
  */
 export function runLine(state: SessionState, events: SessionEvent[], now: number, me = ""): BarLine {
-  const lanes = lanesOf(state);
+  // Not a main lane that only reads, in a thread switched the old way (orchestration.ts agentsOf): the driver is the thread's agent.
+  const lanes = agentsOf(state);
   const views = lanes.map((lane) => ({ lane, now: agentState(state, lane, me, { now: now || Date.now() }) }));
   // No one looking (a watch link): every wait is the reader's to see as "waiting on you", as before there were names.
   if (views.some((v) => v.now.needsYou || (!me && v.now.held))) return { tone: "wait", text: PHASE_WORD.needs };
   const held = views.find((v) => v.now.held);
   if (held) return { tone: "held", text: held.now.word };
+  // The thread's agent: the main lane, or its driver in a thread switched the old way (agentsOf leaves out a main lane that only reads).
+  const lead = views[0]!.lane;
   const main = views[0]!.now;
-  if (main.phase === "failed") return { tone: "err", text: `${agentNameFor(state, MAIN_LANE)} hit an error`, detail: main.error?.plain ?? "something went wrong" };
+  if (main.phase === "failed") return { tone: "err", text: `${agentNameFor(state, lead)} hit an error`, detail: main.error?.plain ?? "something went wrong" };
   if (main.phase === "limited") return { tone: "limited", text: `${PHASE_WORD.limited}${main.until ? ` until ${backAt(main.until)}` : ""}` };
   if (main.phase === "paused") return { tone: "held", text: PHASE_WORD.paused };
   // A coding tool on your computer that has gone away: "Ready" would promise a run that can't start.
-  const engine = state.engines[MAIN_LANE];
+  const engine = state.engines[lead];
   if (main.phase === "offline" && engine?.tool) return { tone: "held", text: PHASE_WORD.offline, detail: `${ENGINE_NAMES[engine.tool] ?? "The coding tool"} went offline. Instructions wait until it reconnects.` };
-  const run = state.run;
+  const run = runOf(state, lead);
   if (main.phase !== "working") return { tone: "idle", text: PHASE_WORD.ready };
   // From the event that started this run; the steps are the tools it has used since.
   let started = 0;
@@ -75,7 +80,7 @@ export function runLine(state: SessionState, events: SessionEvent[], now: number
     const e = events[i]!;
     if (e.seq < run.sinceSeq) break;
     if (e.seq === run.sinceSeq) started = e.ts;
-    if (e.body.type === "tool.result" && (e.lane ?? MAIN_LANE) === MAIN_LANE) steps++;
+    if (e.body.type === "tool.result" && (e.lane ?? MAIN_LANE) === lead) steps++;
   }
   const parts = [started ? clock(now - started) : "", steps ? `${steps} ${steps === 1 ? "step" : "steps"}` : ""].filter(Boolean);
   return { tone: "busy", text: PHASE_WORD.working, ...(parts.length ? { detail: parts.join(" · ") } : {}) };
@@ -118,7 +123,13 @@ const BAR_PRESENCE: Record<RunTone, Presence> = { idle: "idle", busy: "working",
 export function StatusBar({ state, events, me, where, environment, slot, onChanges }: { state: SessionState; events: SessionEvent[]; /** Who is looking, so "waiting for you" is said only to the person it waits for. */ me: string; where: ReactNode; /** The Environment button (Environment.tsx), where Commands was: the palette is still ⌘⇧P. */ environment?: ReactNode; slot: (el: HTMLElement | null) => void; onChanges: () => void }) {
   const now = useRunClock(state);
   const agents = useAgents();
-  const line = barLine(runLine(state, events, now, me), agents, (lane) => carriedOn(state, lane));
+  // My own tool being brought back by the page (lane-connect.ts): "Connecting", not "Offline", until a start has really failed.
+  const lead = agentsOf(state)[0] ?? MAIN_LANE;
+  const conn = useLaneConnect(state.id, lead);
+  const eng = state.engines[lead];
+  const raw = runLine(state, events, now, me);
+  const bringing = !!eng?.tool && !eng.online && !!me && eng.hostId === me && !!eng.cwd && (!conn || connectView(conn) !== "failed");
+  const line = barLine(bringing && raw.text === PHASE_WORD.offline ? { tone: "idle", text: "Connecting" } : raw, agents, (lane) => carriedOn(state, lane));
   const [open, setOpen] = useState(false);
   // What it says on the bar (Arun, 2026-11-13: "get rid of this, and instead make it a clickable like agent status"): what needs you,
   // how many are working, and what is out with the crew; who waits on whom is in the list it opens.
@@ -143,7 +154,7 @@ export function StatusBar({ state, events, me, where, environment, slot, onChang
           <PopoverTrigger asChild>
             <button type="button" className={`stb-run stb-run-btn ${line.tone}`} title={line.detail ? `${line.text} · ${line.detail}` : line.text} aria-label={`Agents: ${said || line.text}. Show every agent and what's with the crew`}>
               <PresenceRing state={BAR_PRESENCE[line.tone]} size={14} square>
-                <span className="stb-mark">{state.engines[MAIN_LANE]?.tool ? <EngineMark tool={state.engines[MAIN_LANE]!.tool!} size={12} /> : <FridayMark size={12} />}</span>
+                <span className="stb-mark">{eng?.tool ? <EngineMark tool={eng.tool} size={12} /> : <FridayMark size={12} />}</span>
               </PresenceRing>
               <span className="stb-run-text" role="status">
                 {said || "Agents"}
@@ -154,7 +165,7 @@ export function StatusBar({ state, events, me, where, environment, slot, onChang
           <PopoverContent side="top" align="start" sideOffset={8} className="stb-pop">
             <p className="stb-pop-head">In this session</p>
             <ul className="stb-pop-list">
-              {lanesOf(state).map((lane) => {
+              {agentsOf(state).map((lane) => {
                 const st = agentState(state, lane, me, { now: now || Date.now() });
                 const tool = state.engines[lane]?.tool;
                 const a = agents.find((x) => x.lane === lane);

@@ -212,7 +212,7 @@ test("a crew mate sets a wake for itself with manage_routine, and a file landing
   const old = (f: string) => utimes(f, new Date(Date.now() - 60_000), new Date(Date.now() - 60_000));
 
   assert.match((await asIvy({ action: "create", name: "Invoices", does: "File it in Work", on: { kind: "folder", path: "drop" } })).output, /isn't one Friday can watch/);
-  const made = await asIvy({ action: "create", name: "Invoices", does: "File it in Work", on: { kind: "folder", path: drop } });
+  const made = await asIvy({ action: "create", asked: true, name: "Invoices", does: "File it in Work", on: { kind: "folder", path: drop } });
   assert.ok(!made.isError, made.output);
   assert.match(made.output, /Made Ivy's wake "Invoices" \[id [\w-]+\]: it wakes Ivy when a file lands in drop, looking as files arrive, in Ivy's own chat\. Its first look only notes what is there now\./);
   assert.match((await asIvy({ action: "list" })).output, /- Invoices \[id [\w-]+\] · on, looks as files arrive · when a file lands in drop · in its own chat/);

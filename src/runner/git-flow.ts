@@ -3,7 +3,8 @@ import { access, readFile } from "node:fs/promises";
 import { constants } from "node:fs";
 import path from "node:path";
 import { authEnv } from "./github.js";
-import { gitCall, githubSlug, NO_PROMPT, publish, statusOf, toplevel, type Published, type RepoStatus } from "./git.js";
+import { forgeRepoOf } from "../forge/repo.js";
+import { gitCall, githubSlug, inWorktreeLine, NO_PROMPT, publish, statusOf, toplevel, type Published, type RepoStatus } from "./git.js";
 
 /**
  * The Changes tab's git flow (Arun, 2026-12-05: "1-5", then "ok looks good", on the approved git-c mocks): commit what is staged,
@@ -74,6 +75,8 @@ export interface FlowStatus extends RepoStatus {
   origin: boolean;
   /** owner/repo, when origin is on GitHub. */
   github: string | null;
+  /** The code host when it is not GitHub: where a merge request is opened from here (forge/). */
+  forge?: { kind: "gitlab" | "bitbucket"; host: string; project: string } | null;
   /** The branch work merges into here, of main, master, trunk and develop the first the folder has; null with none of them. */
   base: string | null;
   /** Commits on this branch that `base` doesn't have yet: 0 once it is merged, null on `base` itself or without one. */
@@ -113,7 +116,12 @@ export async function flowStatusOf(cwd: string): Promise<FlowStatus> {
   const trunk = ["main", "master", "trunk", "develop"].find((b) => trunkList.includes(b)) ?? null;
   // What Merge into main would bring, so it isn't offered again once merged (the 2026-12-09 audit's fix 13).
   const unmerged = trunk && base.branch && base.branch !== trunk ? Number((await run(root, ["rev-list", "--count", `${trunk}..HEAD`])).out.trim()) || 0 : null;
-  return { ...base, counts, clash, midway, origin: !!url, github: url ? githubSlug(url) : null, base: trunk, unmerged };
+  return { ...base, counts, clash, midway, origin: !!url, github: url ? githubSlug(url) : null, ...(url ? await otherForge(url) : {}), base: trunk, unmerged };
+}
+
+async function otherForge(url: string): Promise<{ forge?: { kind: "gitlab" | "bitbucket"; host: string; project: string } }> {
+  const f = await forgeRepoOf(url);
+  return f ? { forge: f } : {};
 }
 
 /** The folder's own git directory (a worktree's, not the shared one), where git keeps MERGE_HEAD and its rebase. */
@@ -273,7 +281,7 @@ export async function mergeOf(cwd: string): Promise<{ merged: true; into: string
   }
   // main moved on too: a merge commit, made in a worktree of main of its own.
   const tmp = path.join(path.dirname(root), `.friday-merge-${path.basename(root)}-${Date.now().toString(36)}`);
-  const add = await run(root, ["worktree", "add", "--quiet", tmp, into]);
+  const add = await inWorktreeLine(root, () => run(root, ["worktree", "add", "--quiet", tmp, into]));
   if (add.code !== 0) return { error: lastLines(add.out) || `Couldn't open ${into} to merge into.` };
   try {
     const who = (await run(root, ["config", "user.email"])).out.trim() ? [] : ["-c", "user.name=Friday", "-c", "user.email=friday@localhost"];
@@ -284,7 +292,7 @@ export async function mergeOf(cwd: string): Promise<{ merged: true; into: string
       return { error: `${branch} and ${into} both changed the same lines${clashed.length ? ` in ${clashed.slice(0, 3).join(", ")}` : ""}: sync ${into} into this branch and settle it here first.`, ...(clashed.length ? { clashed } : {}) };
     }
   } finally {
-    await run(root, ["worktree", "remove", "--force", tmp]);
+    await inWorktreeLine(root, () => run(root, ["worktree", "remove", "--force", tmp]));
   }
   return { merged: true, into, branch, output: `Merged ${branch} into ${into}.` };
 }

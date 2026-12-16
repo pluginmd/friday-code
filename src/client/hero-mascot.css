@@ -5,6 +5,10 @@
   position: absolute; bottom: 100%; right: 28px; width: 62px; height: 40px; z-index: 0;
   clip-path: inset(-64px -64px 0 -64px);
 }
+/* Leave room for the wave where the headline reaches the mascot. */
+@media (max-width: 600px) {
+  .home .hero-title:has(~ .composer-card > .hero-mascot) { margin-bottom: 56px; }
+}
 /* Always there, its head over the edge; it lifts a touch to look at a new line, and higher, upper body and arm showing, while it
    waves. The clip also cuts its hit area at the edge, so the box under it takes every click. */
 .hero-mascot > button {

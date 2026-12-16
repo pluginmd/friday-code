@@ -55,3 +55,14 @@
 .maa-btn.primary:hover { opacity: .9; background: var(--acc-hover); }
 .maa-btn:disabled { opacity: .55; cursor: default; }
 .maa-err { padding: 0 14px 10px; }
+
+/* What a crew mate still needs for its job (mate-apps.tsx MateNeeds): one quiet line, amber only on its dot, each need a button. */
+.mneeds { display: flex; flex-direction: column; align-items: center; gap: 6px; margin: 8px auto; max-width: 640px; }
+.mneeds-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; margin: 0; color: var(--text-muted); font-size: 13px; line-height: 20px; }
+.mneeds-label { display: inline-flex; align-items: center; gap: 6px; margin-right: 2px; color: var(--ink-2); font-weight: 500; }
+.mneeds-label > i { width: 6px; height: 6px; border-radius: 50%; background: var(--dass-needs, var(--amber)); }
+.mneeds-btn { display: inline-flex; align-items: center; height: 24px; padding: 0 9px; border: 0; border-radius: 999px; background: var(--card); box-shadow: 0 0 0 1px var(--border); color: var(--acc); font: 500 13px var(--font); white-space: nowrap; cursor: pointer; transition: background-color .15s ease, box-shadow .15s ease; }
+.mneeds-btn:hover { background: var(--hover); box-shadow: 0 0 0 1px var(--border-strong); }
+.mneeds-btn:focus-visible { outline: 2px solid var(--acc); outline-offset: 1px; }
+.mneeds-off { margin: 0; color: var(--text-muted); font-size: 12px; line-height: 18px; text-align: center; }
+.maa-why-last { padding-bottom: 12px; border-bottom: 1px solid var(--border); }

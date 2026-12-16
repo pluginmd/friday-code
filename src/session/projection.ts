@@ -170,6 +170,16 @@ export interface SessionState {
   mainName?: string;
   /** The agent that leads the others (lead.set), if one does. */
   lead?: string | null;
+  /**
+   * The lane driving a Code thread since a swap named one (driver.swapped, spec 31): the only lane that writes in its folder; the
+   * others' turns run read-only. Unset: the main lane drives, and old threads keep every lane writing as before (orchestration.ts).
+   */
+  driverLane?: string;
+  /**
+   * The lane the last swap took the thread from, and its name: its hand-off is still read after an added lane leaves at the swap
+   * (session/core.ts cleanHandoff), and the driver goes back to it when the new one is taken away (its tool failed to start).
+   */
+  swappedFrom?: { lane: string; name: string };
   laneRuns: Record<string, { status: RunStatus; sinceSeq: number; sinceAt?: number; error?: string }>;
   /**
    * When each lane's agent was last heard from: any event it sent for that lane. A run going with nothing heard for
@@ -197,7 +207,7 @@ export interface SessionState {
   /** Each lane whose conversation a person deleted (lane.cleared), by that event's seq: what came before it is gone from view. */
   cleared?: Record<string, number>;
   /** Agents to wake when what they wait on happens (wake.set), until it does (wake.fired) or they're called off. */
-  wakes?: Record<string, { id: string; lane: string; on: { lane?: string; task?: string; at?: number }; then: string; seq: number; auto?: true }>;
+  wakes?: Record<string, { id: string; lane: string; on: { lane?: string; task?: string; at?: number; person?: true }; then: string; seq: number; auto?: true }>;
   /** Files each lane's agent said it is about to change (files.held) and hasn't let go: until it releases them or its run ends. */
   holds?: Record<string, { paths: string[]; why?: string; seq: number }>;
   laneDrivers: Record<string, { id: string; name: string } | null>;
@@ -206,7 +216,7 @@ export interface SessionState {
   /** What each lane has asked permission for and not yet been answered: an instruction in that lane, with or without an answer, ends the wait. */
   /** What each lane's agent is asking permission for. `live`: asked mid-turn, the tool waiting on the answer there and then. */
   /** `guard`: a teammate's go-ahead (guardrails.ts), asked whatever the allow list says, so Always allow isn't offered on it. */
-  approvals: Record<string, { id: string; seq: number; tool?: EngineTool; scope: "commands" | "turn"; items: string[]; live?: boolean; hostsOwn?: boolean; guard?: string; /** The tool's own question (live-question.ts), answered in words. */ questions?: Ask[] }>;
+  approvals: Record<string, { id: string; seq: number; tool?: EngineTool; scope: "commands" | "turn"; items: string[]; live?: boolean; hostsOwn?: boolean; guard?: string; /** Where a connector call goes ("slack:updates", "mail:dana@x.co"), for a rule's place (mate-rules.ts). */ target?: string; /** The tool's own question (live-question.ts), answered in words. */ questions?: Ask[] }>;
   /**
    * Commands let through for the rest of a lane's run ("Allow for this task" on a teammate's permission card), as they were asked:
    * each stands for what Always allow would add for it (command-allow.ts entryFor), so the hub answers a request matching one by
@@ -220,6 +230,8 @@ export interface SessionState {
   pendingInstructions: number[];
   /** Instructions taken back while they were still queued. */
   withdrawn: number[];
+  /** Lanes taken out of the session (lane.removed), the newest few: what is still written to one changes nothing (apply). */
+  goneLanes?: string[];
   /**
    * Each agent's question to a person, by the lane that asked: only that agent's events settle it. One per lane, because
    * with one for the session a second agent asking replaced the first's, and the first sat waiting with no card to answer.
@@ -236,6 +248,20 @@ export interface SessionState {
    * to that agent, a "Not a decision" (decision.dismissed), or a newer decision from it.
    */
   decisions?: Record<string, OpenDecision & { seq: number }>;
+  /**
+   * What a group of linked threads put to the person (spec 31 phase 3, group-run.ts): a thread that failed its checks past its retries,
+   * one quiet or stuck, the budget's pause. By escalation id, until answered (group.answered).
+   */
+  groupAsks?: Record<string, { seq: number; kind: "failed" | "stuck" | "budget"; title: string; what: string; sid?: string }>;
+  /**
+   * The linked threads this thread planned that haven't started yet (a split's waiting tasks, by title): the sidebar counts them with
+   * the started ones and lists them as quiet queued rows (spec 31 phase 3: one count rule everywhere).
+   */
+  groupPlanned?: string[];
+  /** Its workspace, removed while its agent had gone (spec 32): the thread says so, and its branch, which was kept. */
+  workspaceGone?: import("../workspace-model.js").WorkspaceInfo;
+  /** A split's thread titles as proposed, by its id: what its start plans when it starts as proposed. */
+  splitThreads?: Record<string, { title: string }[]>;
   suggestions: Suggestion[];
   /** Thumbs on answers, by the answer's seq, then by who: the agent's record and the week read these. */
   reactions: Record<number, Record<string, { name: string; up: boolean; reason?: string }>>;
@@ -319,7 +345,15 @@ export interface SessionState {
   /** The pull request Friday is seeing through to merge, on which agent, since when; null when it isn't. */
   shepherd: { prUrl: string; lane: string; by: string; since: number } | null;
   /** The pull request the session's last commit opened or pushed to, and whether the session saw it merge (a shepherded one). */
-  pr: { url: string; merged?: true; /** What it merges into, when known; a branch other than the default one means it is stacked. */ base?: string } | null;
+  /** The session's latest press of Ship (ship.ts): the card, the sidebar's mark and Ready for you all read it. */
+  ship: import("../ship.js").ShipRecord | null;
+  pr: {
+    url: string;
+    merged?: true;
+    /** What it merges into, when known; a branch other than the default one means it is stacked. */ base?: string;
+    /** After the merge, main's checks and deploys on its merge commit (landed-watch.ts): under way, all green, or one failed. */
+    landed?: "watching" | "landed" | "red";
+  } | null;
   /**
    * Every pull request this session opened, oldest first (the sidebar's badge, client/SessionPrs.tsx): Friday's own commit and
    * open, one it was asked to see through, `gh pr create`'s link, a GitHub tool's create_pull_request. Not one an agent only
@@ -503,6 +537,13 @@ const keepLast = <T>(a: T[]): void => void (a.length > MAX_KEPT && a.splice(0, a
  * place that names an agent says this one first (Arun, 2026-10-19: a renamed coding tool kept its tool's name in the Agents
  * panel and the chat). A lane named after its own tool ("Codex") hasn't been given a name.
  */
+/** "Arun's", "James'", and "Your" for a name that is the person's own word for themselves ("You"): never "You's". */
+export function possessive(name: string): string {
+  const n = name.trim();
+  if (/^you$/i.test(n)) return "Your";
+  return /s$/i.test(n) ? `${n}'` : `${n}'s`;
+}
+
 export function givenName(s: SessionState, lane: string): string | null {
   const own = (lane === MAIN_LANE ? s.mainName : s.lanes.find((l) => l.id === lane)?.name)?.trim();
   if (!own) return null;
@@ -676,6 +717,7 @@ export function initialState(id: string): SessionState {
     pins: [],
     shepherd: null,
     pr: null,
+    ship: null,
     prs: [],
     resumes: {},
     efforts: {},
@@ -881,9 +923,13 @@ export function can(s: SessionState, userId: string, perm: Permission): boolean 
   return role === "owner" || s.options.policy[role][perm];
 }
 
+/** What a lane no longer in the session changes nothing with (apply): its run, its queue and what it asks. */
+const GONE_LANE_NOOP = new Set<SessionEvent["body"]["type"]>(["instruction", "instructions.delivered", "instructions.requeued", "run.started", "run.ended", "run.resume", "run.pause", "run.cancel", "agent.question", "engine.approval"]);
+
 /** Pure-ish reducer (mutates `s` for speed; callers own the object). */
 function addLane(s: SessionState, lane: Lane, seq: number): void {
   s.lanes = [...s.lanes.filter((l) => l.id !== lane.id), lane];
+  if (s.goneLanes?.includes(lane.id)) s.goneLanes = s.goneLanes.filter((l) => l !== lane.id);
   s.laneRuns[lane.id] ??= { status: "idle", sinceSeq: seq };
   s.laneDrivers[lane.id] ??= null;
   s.lanePending[lane.id] ??= [];
@@ -920,6 +966,10 @@ export function apply(s: SessionState, ev: SessionEvent): SessionState {
   s.lastSeq = ev.seq;
   const b = ev.body;
   const lane = ev.lane ?? MAIN_LANE;
+  // A lane taken out of the session: what is still written to it (its turn's end, a message sent to it as it went, Friday's own
+  // nudges to it) brings none of it back. A run's end made it a run again, read as working or failed for good on a lane nobody can
+  // see or stop, and each message a queue nobody would drain (lifecycle hunt, 2026-12-16: f8a462b6, 113 "The board is stuck").
+  if (lane !== MAIN_LANE && GONE_LANE_NOOP.has(b.type) && s.goneLanes?.includes(lane)) return s;
   // A person doing anything here has seen what they were mentioned in; a new mention of someone replaces their last.
   if (s.mentions?.[ev.actor.id] && ev.actor.kind === "human") delete s.mentions[ev.actor.id];
   if ("mentions" in b && Array.isArray(b.mentions) && b.mentions.length && "text" in b && typeof b.text === "string") {
@@ -978,7 +1028,7 @@ export function apply(s: SessionState, ev: SessionEvent): SessionState {
       s.links[b.role] = { enabled: b.enabled, version: b.version };
       break;
     case "engine.approval":
-      s.approvals[lane] = { id: b.id, seq: ev.seq, ...(b.tool ? { tool: b.tool } : {}), scope: b.scope, items: b.items, ...(b.live ? { live: true } : {}), ...(b.hostsOwn ? { hostsOwn: true } : {}), ...(b.guard ? { guard: b.guard } : {}), ...(b.questions?.length ? { questions: b.questions } : {}) };
+      s.approvals[lane] = { id: b.id, seq: ev.seq, ...(b.tool ? { tool: b.tool } : {}), scope: b.scope, items: b.items, ...(b.live ? { live: true } : {}), ...(b.hostsOwn ? { hostsOwn: true } : {}), ...(b.guard ? { guard: b.guard } : {}), ...(b.target ? { target: b.target } : {}), ...(b.questions?.length ? { questions: b.questions } : {}) };
       break;
     case "instruction": {
       // A live ask (the tool waiting mid-turn) stays until it is answered or the turn is interrupted. A message written
@@ -1001,7 +1051,8 @@ export function apply(s: SessionState, ev: SessionEvent): SessionState {
       // A yes or no to a command it asked to run later answers that, not the decision.
       if (s.decisions?.[lane] && ev.actor.kind === "human" && !b.approval && ev.seq > s.decisions[lane]!.seq) delete s.decisions[lane];
       // A person writing to the agent has taken it from there: a wake Friday set by itself is no longer its next step.
-      if (ev.actor.kind === "human") for (const w of Object.values(s.wakes ?? {})) if (w.lane === lane && w.auto) delete s.wakes![w.id];
+      // And one waiting on the person (wake_me_when `person`): their message is the wake, and starts its turn.
+      if (ev.actor.kind === "human") for (const w of Object.values(s.wakes ?? {})) if (w.lane === lane && (w.auto || w.on.person)) delete s.wakes![w.id];
       noteUpload(s, b.attachments);
       // What answers the question it asked: a person's words, or Friday's "nobody will answer that, decide it yourself" (Away, a room
       // on its own). Not another agent's message, a routine or a carry-on, which used to clear it as they were read (crew review,
@@ -1111,11 +1162,25 @@ export function apply(s: SessionState, ev: SessionEvent): SessionState {
       s.shepherd = b.on ? { prUrl: b.prUrl, lane, by: ev.actor.name, since: ev.seq } : null;
       if (b.on) addPr(s, b.prUrl);
       break;
+    // Threads brought together and opened as a pull request (Commit and open PR, Ship when green): the sidebar's #N, as a commit's is.
+    case "split.combine":
+      if (b.view.state === "done" && b.view.prUrl && /\/pull\/\d+/.test(b.view.prUrl)) addPr(s, b.view.prUrl);
+      break;
     case "pr.shepherd.ended":
       // The one that was seen through, and only that one: with a second pull request opened since from the same session, the open
       // one was marked merged, shown as Merged in its panel and dropped from Today and Ready (the 2026-12-10 sweep).
       if (b.outcome === "merged" && (s.pr || s.shepherd) && (!s.pr || !s.shepherd || s.pr.url === s.shepherd.prUrl)) s.pr = { ...(s.pr ?? { url: s.shepherd!.prUrl }), merged: true };
       s.shepherd = null;
+      break;
+    case "pr.landed":
+      // Only the session's own merged pull request; "fixing" leaves it red until main is green again, "stopped" says nothing more.
+      if (s.pr?.url === b.prUrl && s.pr.merged) {
+        if (b.state === "watching" || b.state === "landed" || b.state === "red") s.pr = { ...s.pr, landed: b.state };
+        else if (b.state === "stopped" && s.pr.landed === "watching") {
+          const { landed: _, ...rest } = s.pr;
+          s.pr = rest;
+        }
+      }
       break;
     case "resume.scheduled":
       s.resumes[lane] = { at: b.at, by: ev.actor.id, byName: ev.actor.name, seq: ev.seq };
@@ -1190,6 +1255,31 @@ export function apply(s: SessionState, ev: SessionEvent): SessionState {
       break;
     case "proof.clip":
       (s.clips ??= {})[lane] = { file: b.file, page: b.page, durationMs: b.durationMs, seq: ev.seq, ...(b.gif ? { gif: b.gif } : {}), ...(b.before ? { before: b.before } : {}), ...(b.phone ? { phone: b.phone } : {}) };
+      break;
+    case "driver.swapped":
+      s.driverLane = b.to;
+      s.swappedFrom = { lane: b.from, name: b.fromName };
+      break;
+    case "split.answered":
+      if (b.answer === "start") {
+        const titles = (b.threads ?? s.splitThreads?.[b.id] ?? []).map((t) => t.title);
+        s.groupPlanned = [...(s.groupPlanned ?? []), ...titles];
+      }
+      break;
+    case "split.proposed":
+      (s.splitThreads ??= {})[b.id] = b.threads.map((t) => ({ title: t.title }));
+      break;
+    case "thread.started":
+      if (s.groupPlanned?.length) {
+        const i = s.groupPlanned.indexOf(b.title);
+        if (i >= 0) s.groupPlanned = s.groupPlanned.filter((_, j) => j !== i);
+      }
+      break;
+    case "group.escalated":
+      (s.groupAsks ??= {})[b.id] = { seq: ev.seq, kind: b.kind, title: b.title, what: b.what, ...(b.sid ? { sid: b.sid } : {}) };
+      break;
+    case "group.answered":
+      if (s.groupAsks) delete s.groupAsks[b.id];
       break;
     case "lane.renamed":
       if (b.laneId === MAIN_LANE) s.mainName = b.name;
@@ -1327,6 +1417,13 @@ export function apply(s: SessionState, ev: SessionEvent): SessionState {
       // next (lead.set): its reports went to nobody, and nobody else could post another (2026-10-28 audit).
       if (s.board?.fromLane === b.laneId && s.lead && s.lead !== b.laneId) s.board = { ...s.board, fromLane: s.lead, fromName: s.lanes.find((l) => l.id === s.lead)?.name ?? s.board.fromName };
       if (s.lead === b.laneId) s.lead = null;
+      // The driver taken away (a hand-off whose start failed, an agent removed): nobody is held back until a driver is named again.
+      // Back to the one it was swapped from while that one is still here (a switch whose new tool failed to start), else nobody.
+      if (s.driverLane === b.laneId) {
+        const back = s.swappedFrom?.lane;
+        if (back && back !== b.laneId && (back === MAIN_LANE || s.lanes.some((l) => l.id === back))) s.driverLane = back;
+        else delete s.driverLane;
+      }
       if (s.holds) delete s.holds[b.laneId];
       if (s.taskAllow) delete s.taskAllow[b.laneId];
       if (s.terminals) delete s.terminals[b.laneId];
@@ -1335,6 +1432,7 @@ export function apply(s: SessionState, ev: SessionEvent): SessionState {
       if (s.nextModels) delete s.nextModels[b.laneId];
       if (s.othersFull) delete s.othersFull[b.laneId];
       s.lanes = s.lanes.filter((l) => l.id !== b.laneId);
+      if (!(s.goneLanes ??= []).includes(b.laneId)) s.goneLanes.push(b.laneId), keepLast(s.goneLanes);
       delete s.laneRuns[b.laneId];
       delete s.laneDrivers[b.laneId];
       delete s.lanePending[b.laneId];
@@ -1365,6 +1463,9 @@ export function apply(s: SessionState, ev: SessionEvent): SessionState {
       if (s.engines[lane]?.tool && s.engines[lane]!.tool !== b.engine.tool && s.planDone?.[lane]) delete s.planDone[lane];
       const repo = s.engines[lane]?.repo;
       s.engines[lane] = { ...(repo ? { repo } : {}), ...b.engine, online: true, sinceSeq: ev.seq };
+      // Its removed worktree made again from its branch and a tool working in it (spec 32 section 9): no longer gone (a Mac spells the
+      // same folder /var and /private/var).
+      if (s.workspaceGone && b.engine.workspace?.state !== "gone" && b.engine.cwd?.replace(/^\/private(?=\/var\/)/, "") === s.workspaceGone.path.replace(/^\/private(?=\/var\/)/, "")) delete s.workspaceGone;
       // Its computer switched to Manual: every command asks its host again, what was allowed for the task included.
       if (b.engine.mode === "edits" && s.taskAllow?.[lane]) delete s.taskAllow[lane];
       break;
@@ -1385,6 +1486,13 @@ export function apply(s: SessionState, ev: SessionEvent): SessionState {
     case "account.switched":
       // The lane's tool carries on as another of its host's accounts: the header names the one it is on.
       if (s.engines[lane]) s.engines[lane] = { ...s.engines[lane]!, account: b.to };
+      break;
+    case "workspace.state":
+      // The lane's workspace as its runner last said it (spec 32): every lane working in that folder carries it.
+      if (s.engines[lane]) s.engines[lane] = { ...s.engines[lane]!, workspace: b.workspace };
+      // Removed after its agent left the lane: kept on the thread, so it says its worktree went and which branch stayed.
+      if (b.workspace.state === "gone") s.workspaceGone = b.workspace;
+      else if (s.workspaceGone?.path === b.workspace.path) delete s.workspaceGone;
       break;
     case "folder.dirs":
       if (s.engines[lane]) {
@@ -1416,12 +1524,20 @@ export function apply(s: SessionState, ev: SessionEvent): SessionState {
     case "folder.edited":
       claim(s, ev, b.path);
       break;
+    case "ship":
+      s.ship = b.ship;
+      break;
     // Committing lands everything, so nobody is mid-edit on anything any
     // more. Restoring puts the folder back, which does the same.
     case "folder.committed":
-    case "folder.restored":
-      s.claims = [];
-      s.intents = {};
+    case "folder.restored": {
+      // What landed is let go, and only that (agent gaps, 2026-12-12: one lane's commit of two files wiped every warning while two
+      // other lanes were still on the same file): the files a commit named, else everything in the folder, never a copy's own.
+      const named = ev.body.type === "folder.committed" && ev.body.paths?.length ? new Set(ev.body.paths) : null;
+      const inCopy = (lane: string) => !!s.engines[lane]?.copyOf;
+      const kept = (path: string, lane: string) => inCopy(lane) || (named ? !named.has(path) : false);
+      s.claims = s.claims.filter((c) => kept(c.path, c.lane));
+      s.intents = Object.fromEntries(Object.entries(s.intents ?? {}).map(([l, i]) => [l, { ...i, paths: i.paths.filter((p) => kept(p, l)) }] as const).filter(([, i]) => i.paths.length));
       if (s.wrote) s.wrote = {};
       // A commit to a new branch moves the folder onto it: the header, the review card, the next commit's suggestion and a
       // hand-off all read the branch from here, and kept the old one, so every commit after offered yet another new branch.
@@ -1434,6 +1550,7 @@ export function apply(s: SessionState, ev: SessionEvent): SessionState {
         for (const [id, e] of Object.entries(s.engines)) if (!cwd || id === lane || e.cwd === cwd) s.engines[id] = { ...e, branch: b.branch };
       }
       break;
+    }
     // Stop (Arun, 2026-10-20: "stop its task but not like fully be paused from doing any more work"): the turn under way
     // ends and the agent is free again, so what is queued goes next and new work reaches it, with no Resume to find. Unlike
     // a cancel, nobody's queued messages are thrown away. Its question and a live ask end with the turn they were asked in.
@@ -1679,23 +1796,25 @@ export function apply(s: SessionState, ev: SessionEvent): SessionState {
   return s;
 }
 
-const PR_URL = /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/;
+// GitHub's pull request links, and GitLab's merge request links on any host (`/-/merge_requests/<n>`, forge/detect.ts).
+const PR_URL = /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+|https?:\/\/[\w.:-]+\/(?:[\w.~-]+\/)+-\/merge_requests\/\d+/;
 /** A pull request a tool call just opened: `gh pr create` ends on its link alone; a GitHub tool's create_pull_request says it. */
 /** A tool call as what it touches (step-words.ts), here too for what already reads it from the projection. */
 export { callDoing };
 
 export function openedPr(name: string, output: string, isError: boolean): string | null {
-  if (isError || !output.includes("github.com/")) return null;
+  if (isError || !(output.includes("github.com/") || output.includes("/-/merge_requests/"))) return null;
   if (/create_?pull_?request/i.test(name)) return PR_URL.exec(output)?.[0] ?? null;
   const last = output.trimEnd().split(/\r?\n/).at(-1)?.trim() ?? "";
-  return new RegExp(`^${PR_URL.source}$`).test(last) ? last : null;
+  return new RegExp(`^(?:${PR_URL.source})$`).test(last) ? last : null;
 }
 
 type OpenedPr = { url: string; lane: string; ts: number; seq: number };
 /** The pull request an event opened, if it opened one: Friday's commit (folder.committed's prUrl) or an agent's own tool call. */
 function prOpenedBy(e: SessionEvent): OpenedPr | null {
   const b = e.body;
-  const url = b.type === "folder.committed" ? (!b.error && b.prUrl) || "" : b.type === "tool.result" ? (openedPr(b.name, b.output, b.isError) ?? "") : "";
+  // Threads brought together and opened as a pull request (Commit and open PR, or Ship when green) count as the session's too.
+  const url = b.type === "folder.committed" ? (!b.error && b.prUrl) || "" : b.type === "tool.result" ? (openedPr(b.name, b.output, b.isError) ?? "") : b.type === "split.combine" && b.view.state === "done" && /\/pull\/\d+/.test(b.view.prUrl ?? "") ? b.view.prUrl! : "";
   return url ? { url, lane: e.lane ?? MAIN_LANE, ts: e.ts, seq: e.seq } : null;
 }
 

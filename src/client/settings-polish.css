@@ -152,17 +152,6 @@
 :root .settings-page .more-themes svg { transition: transform .22s var(--sp-expo), color .14s ease; }
 :root .settings-page .thm-card .thm-pick { border-radius: var(--r-md); }
 
-/* ── Voice: the two ways as choice tiles of radius 8 with a ring, the chosen one ringed in ink at 1.5px (the kit's card
-   checkbox); name 13/500/20, line 12/400/16 ── */
-:root .settings-page .voice-picks { gap: 8px; }
-:root .settings-page .voice-pick { gap: 10px; padding: 10px 12px; border: 0 !important; border-radius: var(--r-md); background: var(--card); box-shadow: var(--sp-ring); transition: box-shadow .16s ease, background-color .16s ease; }
-:root .settings-page .voice-pick:hover { background: var(--sp-f3); }
-:root .settings-page .voice-pick[data-on] { background: var(--card); box-shadow: 0 0 0 1.5px var(--ink), 0 1px 2px var(--sp-drop); }
-:root .settings-page .voice-pick:focus-visible { outline: 0; box-shadow: var(--sp-focus); }
-:root .settings-page .voice-pick-dot { width: 14px; height: 14px; margin-top: 3px; border-width: 1px; transition: border-color .16s ease, background .22s var(--sp-pop); }
-:root .settings-page .voice-pick-name { font-size: 13px; font-weight: 500; line-height: 20px; }
-:root .settings-page .voice-pick-sub { font-size: 12px; line-height: 16px; }
-:root .settings-page .voice-pick-text { gap: 0; }
 :root .settings-page .voice-select { min-width: 180px; }
 
 /* ── Your models: the add form as the kit's stepper fields, labels 12/500/16 in the secondary grey over 32px fields, 16 apart ── */
@@ -269,7 +258,6 @@
 :root .settings-page .brain-card > .set-row { align-items: flex-start; padding: 14px 16px; border-top: 0; }
 :root .settings-page .brain-card > .set-row .set-label { font-size: 14px; font-weight: 500; line-height: 24px; }
 :root .settings-page .brain-card > .set-row .muted.small { margin-top: 2px; font-size: 12px; line-height: 16px; }
-:root .settings-page .brain-card .mem-off { margin-top: 8px !important; padding: 8px 10px; border-radius: var(--r-md); background: var(--sp-f3); color: var(--ink-2); }
 :root .settings-page .brain-card .ui-swc { margin-top: 4px; }
 :root .settings-page .brain-card .mem-empty { margin: 0; padding: 14px 16px; border-top: 1px solid var(--border); font-size: 13px; line-height: 20px; }
 :root .settings-page .brain-repos { margin-top: 0; padding: 4px 6px 6px; border-top: 1px solid var(--border); }
@@ -316,10 +304,9 @@
 :root .settings-page .computers-list li:has(.computers-who) { min-height: 48px; }
 :root .settings-page .computers-said { font-size: 12px; line-height: 16px; }
 :root .settings-page .brain-card .set-label { display: flex; align-items: center; gap: 8px; }
-:root .settings-page .mem-count { display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: var(--r-sm); background: var(--sp-f6); color: var(--ink-2); font-size: 11px; font-weight: 500; line-height: 18px; font-variant-numeric: tabular-nums; }
 :root .settings-page .brain-kind { background: var(--sp-f6); color: var(--ink-2); }
-:root .settings-page .brain-kind.k-pitfall { background: color-mix(in srgb, var(--amber) 14%, transparent); color: var(--amber); }
 :root .settings-page .brain-kind.k-correction { background: color-mix(in srgb, var(--red) 12%, transparent); color: var(--red); }
+:root .settings-page .brain-kind.k-pitfall { background: color-mix(in srgb, var(--amber) 14%, transparent); color: var(--amber); }
 
 /* An older titled group (components/dass.tsx SettingsGroup: Coding tools' Editor) inside Settings v2 (the polish pass, 2026-12-10):
    its title above the card as every v2 section's, not a grey bar inside it; its rows on the same ringed card. */

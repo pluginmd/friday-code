@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { FileTextIcon, FolderIcon, GlobeIcon, PlusIcon, StickyNoteIcon } from "lucide-react";
+import { BookOpenIcon, FileTextIcon, FolderIcon, GlobeIcon, StickyNoteIcon } from "lucide-react";
 import { api } from "./api.js";
 import type { Identity } from "./storage.js";
 import type { SessionEvent } from "../types.js";
@@ -9,7 +9,7 @@ import "./mate-knowledge.css";
 /**
  * What a crew mate's reply says of what it read and learned, in the chat (Arun, 2026-11-30: "next is other stuff to truly enhance
  * capabilities of these crew mates as well like we did with artifacts"): its "Sources:" line as small chips under its words
- * (sources-line.ts), and a quiet "Ivy learned: …" line with Undo when its turn added to its memory (types.ts mate.learned).
+ * (sources-line.ts), and a quiet "Saved to memory …" line with Undo when its turn added to its memory (types.ts mate.learned).
  * Lazy-loaded from Activity.tsx, so a chat without either never loads it.
  */
 
@@ -70,8 +70,8 @@ export function LearnedLine({ identity, ev, events, sid, replaying }: { identity
   };
   return (
     <div className={`kn-learned${done ? " is-undone" : ""}`} title={b.lines.join("\n")}>
-      <PlusIcon aria-hidden="true" />
-      <span className="kn-learned-who">{done ? "Undone:" : `${b.name} learned:`}</span>
+      <BookOpenIcon aria-hidden="true" />
+      <span className="kn-learned-who">{done ? "Undone:" : "Saved to memory"}</span>
       <span className="kn-learned-what">{said}</span>
       {!done && !replaying && (
         <button type="button" className="kn-undo" disabled={busy} onClick={() => void undo()}>

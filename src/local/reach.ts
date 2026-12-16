@@ -31,7 +31,6 @@ export interface ReachState {
   error?: string;
 }
 
-const KEY = (p: string) => `friday:reach:${p}`;
 
 /** The local ports of the connections relay streams made to the phone listener here, so it can tell them from this computer's own (phone.ts). */
 export const relayedPorts = new Set<number>();
@@ -65,8 +64,17 @@ export class ReachHome {
       port: () => number | null;
       relay: string | null;
       log?: (line: string) => void;
+      /**
+       * Which of this computer's relay identities: the phones' (none), or "computers", your other computers' own, so removing a
+       * phone (which makes the phones' id again) never strands a computer linked through the relay (relayRoute).
+       */
+      name?: string;
     },
   ) {}
+
+  private key(p: string): string {
+    return `friday:reach:${this.o.name ? `${this.o.name}:` : ""}${p}`;
+  }
 
   /** Always, where there is a relay: a switch set off before 2026-11-24 no longer keeps it closed. */
   async on(): Promise<boolean> {
@@ -75,8 +83,8 @@ export class ReachHome {
 
   /** The id and secret kept here, if any were made. The secret shield is told the secret, so a tool that prints it is not kept or shown with it. */
   private async kept(): Promise<{ id: string; secret: string } | null> {
-    const id = await this.o.kv.get(KEY("id"));
-    const raw = await this.o.kv.get(KEY("secret"));
+    const id = await this.o.kv.get(this.key("id"));
+    const raw = await this.o.kv.get(this.key("secret"));
     // Sealed where the app has a vault (vault.ts): data.json then holds nothing a reader of it can use. One that can't be
     // opened is as if there were none.
     const secret = raw ? unseal(raw) : null;
@@ -104,8 +112,8 @@ export class ReachHome {
     if (!isSealed(sealed)) return null;
     ownSecret(secret);
     const up = !!this.ws && !this.stopped;
-    await this.o.kv.set(KEY("id"), id);
-    await this.o.kv.set(KEY("secret"), sealed);
+    await this.o.kv.set(this.key("id"), id);
+    await this.o.kv.set(this.key("secret"), sealed);
     this.o.log?.("the relay secret was kept unsealed by an earlier version: a new one made, and a new route for your phone");
     if (up) {
       this.stop();
@@ -121,8 +129,8 @@ export class ReachHome {
     const id = randomBytes(16).toString("hex");
     const secret = randomBytes(32).toString("base64url");
     ownSecret(secret);
-    await this.o.kv.set(KEY("id"), id);
-    await this.o.kv.set(KEY("secret"), seal(secret));
+    await this.o.kv.set(this.key("id"), id);
+    await this.o.kv.set(this.key("secret"), seal(secret));
     return { id, secret };
   }
 
@@ -145,12 +153,12 @@ export class ReachHome {
   async forget(): Promise<void> {
     this.stop();
     await this.kept();
-    await this.o.kv.del?.(KEY("id"));
-    await this.o.kv.del?.(KEY("secret"));
+    await this.o.kv.del?.(this.key("id"));
+    await this.o.kv.del?.(this.key("secret"));
   }
 
   async setOn(on: boolean): Promise<ReachState> {
-    await this.o.kv.set(KEY("on"), on ? "1" : "0");
+    await this.o.kv.set(this.key("on"), on ? "1" : "0");
     if (on) await this.start();
     else this.stop();
     return this.state();
@@ -245,4 +253,45 @@ export class ReachHome {
     for (const s of this.streams) (s.sock.destroy(), s.ws.terminate());
     this.streams.clear();
   }
+}
+
+/**
+ * The other end, for one of your computers linking to this one from somewhere it can't be reached directly (another network, no
+ * Tailscale): a port on 127.0.0.1 here, each connection to which is a fresh stream through the relay to that computer's listener
+ * (`/reach/<id>`). What goes through it is the same pinned TLS as on the Wi-Fi (join.ts dials it as one more address), so the
+ * relay sees ciphertext only. One per relay and id, kept while Friday runs.
+ */
+const routes = new Map<string, Promise<number>>();
+export function relayRoute(base: string, id: string): Promise<{ host: string; port: number }> {
+  if (!/^[0-9a-f]{32}$/.test(id) || !/^wss?:\/\/[\w.:[\]-]+(\/[\w./-]*)?$/.test(base)) return Promise.reject(new Error("Not a relay route."));
+  const k = `${base}|${id}`;
+  let made = routes.get(k);
+  if (!made) {
+    made = new Promise<number>((resolve, reject) => {
+      const server = net.createServer((sock) => {
+        const ws = new WebSocket(`${base.replace(/\/+$/, "")}/reach/${id}`, { handshakeTimeout: 15_000 });
+        const held: Buffer[] = [];
+        let open = false;
+        const end = () => {
+          sock.destroy();
+          if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) ws.terminate();
+        };
+        sock.on("data", (b: Buffer) => (open ? ws.send(b, { binary: true }) : held.push(b)));
+        ws.on("open", () => {
+          open = true;
+          for (const b of held.splice(0)) ws.send(b, { binary: true });
+        });
+        ws.on("message", (data: RawData) => sock.write(Buffer.isBuffer(data) ? data : Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data)));
+        ws.on("close", end);
+        ws.on("error", end);
+        sock.on("close", end);
+        sock.on("error", end);
+      });
+      server.on("error", (e) => (routes.delete(k), reject(e)));
+      server.listen(0, "127.0.0.1", () => resolve((server.address() as net.AddressInfo).port));
+      server.unref();
+    });
+    routes.set(k, made);
+  }
+  return made.then((port) => ({ host: "127.0.0.1", port }));
 }

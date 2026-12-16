@@ -136,6 +136,9 @@ export function DropdownMenu({
     if (focusBack === true) refocus(trig());
   };
   const toggle = (event?: { detail?: number }) => {
+    // The second click of a double click (a trackpad's double tap) isn't a second press: it shut the menu the first had just
+    // opened (Arun, 2026-12-16: the mode menu "opens and closes quickly")
+    if ((event?.detail ?? 0) > 1) return;
     // A pointer click opens it with the focus on the menu itself; Enter, Space or a call from code on the first item
     start.current = event?.detail ? "menu" : "first";
     setOpen(!open);
@@ -198,10 +201,25 @@ export function DropdownMenu({
     start.current = e.key === "ArrowUp" ? "last" : "first";
     setOpen(true);
   };
-  // Tabbing away from the trigger and its menu closes it
+  // When the person last pressed a key or the pointer, while it is open: a blur they didn't cause is the page's own doing
+  const acted = useRef(0);
+  useEffect(() => {
+    if (!open) return;
+    const mark = () => void (acted.current = performance.now());
+    document.addEventListener("pointerdown", mark, true);
+    document.addEventListener("keydown", mark, true);
+    return () => {
+      document.removeEventListener("pointerdown", mark, true);
+      document.removeEventListener("keydown", mark, true);
+    };
+  }, [open]);
+  // Tabbing away from the trigger and its menu closes it. Focus moved by code (a chat that is working handing the keyboard to its
+  // box) leaves it open: the menu someone had just opened went again by itself (Arun, 2026-12-16); a press elsewhere still closes it.
   const onBlur = (e: ReactFocusEvent<HTMLSpanElement>) => {
     const to = e.relatedTarget as Node | null;
-    if (open && to && !anchor.current?.contains(to)) close(false);
+    if (!open || !to || anchor.current?.contains(to)) return;
+    if (performance.now() - acted.current > 400) return;
+    close(false);
   };
 
   const triggerProps: DropdownMenuTriggerProps = {
@@ -610,11 +628,21 @@ function place(el: HTMLElement, r: DOMRect, side: "top" | "bottom" | "left" | "r
   const vertical = s === "top" || s === "bottom";
   if (room[s] < (vertical ? h : w) && room[flip[s]] > room[s]) s = flip[s];
   if (!vertical && room[s] < w) {
-    // No room beside it on a narrow screen: under the row, a little indented
-    s = "bottom";
-    top = r.bottom - 2;
+    // No room beside it on a narrow screen: under the row, a little indented; over it when there is more room above (a menu that
+    // opens up from a box at the window's foot: under it the submenu ran off the screen; Friday, 2026-12-14)
     left = Math.min(Math.max(pad, r.left + 16), vw - pad - w);
-    el.style.maxHeight = `${Math.max(120, vh - top - pad)}px`;
+    const below = vh - r.bottom - pad;
+    const above = r.top - pad;
+    if (below < h && above > below) {
+      s = "top";
+      const fit = Math.min(h, above);
+      top = r.top + 2 - fit;
+      if (h > fit) el.style.maxHeight = `${fit}px`;
+    } else {
+      s = "bottom";
+      top = r.bottom - 2;
+      el.style.maxHeight = `${Math.max(120, vh - top - pad)}px`;
+    }
   } else if (s === "top" || s === "bottom") {
     const fit = Math.min(h, Math.max(120, room[s]));
     top = s === "bottom" ? r.bottom + gap : r.top - gap - fit;
@@ -766,7 +794,9 @@ const css = /* css */ `
   min-height: 32px;
   padding: 0 10px;
   border-radius: var(--ui-dmc-row-radius);
-  color: var(--ui-dmc-text);
+  /* Full-strength ink: a muted label read as disabled beside the checked one (Friday, 2026-12-14). Muted is for the second line
+     and the shortcut; disabled rows keep the faint colour below. */
+  color: var(--ui-dmc-ink);
   white-space: nowrap;
   cursor: pointer;
   user-select: none;
@@ -793,9 +823,9 @@ const css = /* css */ `
 /* Long names stay on one line – the full name on hover */
 .ui-dmc__label { display: grid; flex: 1; gap: 1px; min-width: 0; }
 .ui-dmc__text, .ui-dmc__desc { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.ui-dmc__desc { font-size: 12px; line-height: 16px; font-weight: 400; color: var(--ui-dmc-faint); }
+.ui-dmc__desc { font-size: 12px; line-height: 16px; font-weight: 400; color: var(--ui-dmc-text); }
 
-.ui-dmc__kbd { flex: none; padding-left: 16px; font: inherit; font-size: 12px; font-weight: 400; letter-spacing: 0.04em; color: var(--ui-dmc-faint); }
+.ui-dmc__kbd { flex: none; padding-left: 16px; font: inherit; font-size: 12px; font-weight: 400; letter-spacing: 0.04em; color: var(--ui-dmc-text); }
 .ui-dmc__more, .ui-dmc__check { display: grid; flex: none; place-items: center; width: 14px; height: 14px; }
 .ui-dmc__more { color: var(--ui-dmc-faint); }
 .ui-dmc__check { color: var(--ui-dmc-ink); }

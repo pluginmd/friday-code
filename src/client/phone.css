@@ -17,6 +17,9 @@
 .ph-qr-wait { display: block; width: 124px; height: 124px; border-radius: var(--r-md); background: var(--hover-strong); animation: ph-wait 1.2s ease-in-out infinite alternate; }
 @keyframes ph-wait { to { opacity: .5; } }
 @media (prefers-reduced-motion: reduce) { .ph-qr-wait { animation: none; } }
+.ph-qr-wait[data-still] { animation: none; opacity: .5; }
+.ph-text p.ph-left { margin-top: 6px; font-variant-numeric: tabular-nums; }
+.ph-text p.ph-err { margin-top: 6px; color: var(--red); }
 .ph-text { min-width: 0; }
 .ph-text h4 { margin: 0 0 4px; color: var(--ink); font-size: 14px; font-weight: 600; }
 .ph-text p { margin: 0; max-width: 62ch; color: var(--text-muted); font-size: 13px; line-height: 1.5; text-wrap: pretty; }

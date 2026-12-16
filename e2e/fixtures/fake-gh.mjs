@@ -5,7 +5,9 @@
 //   calls (issue view, pr create, pr merge, run rerun, pr list), below.
 // - FAKE_GH_STATE (stacked pull requests): keeps its pull requests and every call it was given in that JSON file, and answers the
 //   few calls Friday makes: auth status, pr create, pr edit, pr view.
-import { appendFileSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 
 if (process.env.FAKE_GH_DIR) {
@@ -45,7 +47,16 @@ if (process.env.FAKE_GH_DIR) {
   else if (args[0] === "run" && args[1] === "list") process.stdout.write(read("runs.json") ?? "[]");
   // /friday in pull request comments (pr-commands.ts): the comments in pr-comments.json, permissions in perm-<login>.txt, and the
   // reactions and replies Friday posts, kept in posted.json for the spec to read.
-  else if (args[0] === "api" && /\/issues\/comments\?/.test(args[1] ?? "")) process.stdout.write(read("pr-comments.json") ?? "[]");
+  // Ship's deploys (ship-host.ts deploysOf): deploys.json for every commit, deploys-<sha>.json for one, a status per deployment.
+  else if (args[0] === "api" && /\/deployments\?sha=/.test(args[1] ?? "")) {
+    const sha = /sha=(\w+)/.exec(args[1])[1];
+    process.stdout.write(read(`deploys-${sha}.json`) ?? read("deploys.json") ?? "[]");
+  } else if (args[0] === "api" && /\/deployments\/\d+\/statuses/.test(args[1] ?? "")) process.stdout.write(read(`deploy-status-${args[1].split("/")[4]}.json`) ?? "[]");
+  // A release (ship-host.ts releaseDefault): kept in releases.log, its page's address answered.
+  else if (args[0] === "release" && args[1] === "create") {
+    appendFileSync(path.join(dir, "releases.log"), `${args[2]}\n`);
+    process.stdout.write(`https://github.com/${args[args.indexOf("--repo") + 1]}/releases/tag/${args[2]}\n`);
+  } else if (args[0] === "api" && /\/issues\/comments\?/.test(args[1] ?? "")) process.stdout.write(read("pr-comments.json") ?? "[]");
   else if (args[0] === "api" && /\/pulls\/comments\?/.test(args[1] ?? "")) process.stdout.write("[]");
   else if (args[0] === "api" && /\/collaborators\/[^/]+\/permission$/.test(args[1] ?? "")) process.stdout.write(`${(read(`perm-${args[1].split("/").at(-2)}.txt`) ?? "read").trim()}\n`);
   // Spec 26 (runner/eng.ts): a pull request's inline comments, conversation, reviews and commits in pr-<n>-inline.json,
@@ -96,7 +107,29 @@ if (process.env.FAKE_GH_DIR) {
       process.stderr.write("no pull request found\n");
       process.exit(1);
     }
-    writeFileSync(path.join(dir, `pr-${args[2]}.json`), JSON.stringify({ ...pr, state: "MERGED" }));
+    // With merge-repo.txt naming the bare repository the pushes land in, the merge is real: the head squashed onto the base there,
+    // its commit the pull request's mergeCommit (Ship's Undo reverts it).
+    let mergeCommit = { oid: `merge${args[2]}` };
+    const bare = read("merge-repo.txt")?.trim();
+    if (bare) {
+      const work = mkdtempSync(path.join(tmpdir(), "fake-gh-merge-"));
+      const env = { ...process.env, GIT_AUTHOR_NAME: "gh", GIT_AUTHOR_EMAIL: "gh@x", GIT_COMMITTER_NAME: "gh", GIT_COMMITTER_EMAIL: "gh@x" };
+      const g = (...a) => execFileSync("git", a, { cwd: work, env, stdio: "pipe" }).toString().trim();
+      try {
+        g("clone", "-q", bare, ".");
+        g("checkout", "-q", pr.baseRefName || "main");
+        g("merge", "--squash", `origin/${pr.headRefName}`);
+        g("commit", "-q", "-m", `${pr.title} (#${args[2]})`);
+        g("push", "-q", "origin", `HEAD:${pr.baseRefName || "main"}`);
+        mergeCommit = { oid: g("rev-parse", "HEAD") };
+      } catch (e) {
+        process.stderr.write(`merge failed: ${e.message}\n`);
+        process.exit(1);
+      } finally {
+        rmSync(work, { recursive: true, force: true });
+      }
+    }
+    writeFileSync(path.join(dir, `pr-${args[2]}.json`), JSON.stringify({ ...pr, state: "MERGED", mergeCommit }));
     appendFileSync(path.join(dir, "merges.log"), `${args[2]}\n`);
   } else if (args[0] === "run" && args[1] === "rerun") {
     appendFileSync(path.join(dir, "reruns.log"), `${args[2]}\n`);

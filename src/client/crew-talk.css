@@ -1,7 +1,6 @@
 /* The crew talking to each other in a room, as a group chat (crew-talk.tsx CrewTalk): no box round it, each message a row of its own
    on the room's grid (32px face, 10px gap), as a crew mate's reply is. */
 .ctk { display: flex; flex-direction: column; gap: 6px; container-type: inline-size; }
-.ctk-row { display: grid; grid-template-columns: 32px minmax(0, 1fr); column-gap: 10px; }
 .ctk-av { display: grid; place-items: start center; padding-top: 1px; }
 .ctk-av.small { padding-top: 0; }
 .ctk-main { min-width: 0; }
@@ -72,7 +71,7 @@
 .ctk-mini b { font-weight: 600; }
 .ctk-mini .ctk-verb { color: var(--ink-3); }
 .ctk-mini-text { min-width: 0; }
-@media (max-width: 640px) { .ctk-row { grid-template-columns: 24px minmax(0, 1fr); } .ctk-minis { margin-left: 0; } }
+@media (max-width: 640px) { .ctk-minis { margin-left: 0; } }
 
 /* The person's own messages in a crew chat or room hug their words up to a group chat's measure, as the crew's do (Arun, 2026-11-17:
    "same with mine too", of a long message running the row's width). */
@@ -133,20 +132,14 @@
 .activity-main[data-crew] .feed-item[data-cont] .tm-rsp .rsp-head { display: none; }
 .activity-main[data-crew] .feed-item[data-cont] { margin-top: -14px; }
 
-/* The room's head: each face with its word, the one at work with a live dot. */
-.tm-faces[data-words] { gap: 4px; margin-left: 14px; }
-.tm-faces[data-words] .tm-faces-one { width: auto; height: 28px; gap: 6px; padding: 0 8px 0 4px; display: inline-flex; align-items: center; }
-.tm-faces-word { display: inline-flex; align-items: center; gap: 5px; color: var(--ink-3); font-size: 13px; line-height: 16px; white-space: nowrap; }
-.tm-faces-word b { color: var(--ink-2); font-weight: 500; }
-.tm-faces-one[data-state="waiting"] .tm-faces-word { color: var(--amber); }
-.tm-faces-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 3px color-mix(in srgb, var(--green) 20%, transparent); animation: tm-faces-pulse 1.8s var(--ease-out, ease-out) infinite; }
 @keyframes tm-faces-pulse { 50% { box-shadow: 0 0 0 1px color-mix(in srgb, var(--green) 10%, transparent); } }
-@media (max-width: 1100px) { .tm-faces[data-words] .tm-faces-word { display: none; } .tm-faces[data-words] .tm-faces-one { width: 32px; padding: 0; justify-content: center; } }
-@media (prefers-reduced-motion: reduce) { .tm-faces-dot { animation: none; } }
+
 /* A reply's actions (copy and the rest) on a slim row tucked under its last bubble, rather than an empty 40px one under every reply.
    Floated beside the bubble they drew over a wide one's last line, and lifted with their parent they took a question card out of
-   the chat with them (Arun's screenshots, 2026-12-01: Sage's status reply, Ivy's Reddit question twice). */
-.activity-main[data-crew] .rsp-chat > .rsp-main :has(> .rsp-actions):not(:has(> :not(.rsp-actions))) { margin-top: 2px !important; }
+   the chat with them (Arun's screenshots, 2026-12-01: Sage's status reply, Ivy's Reddit question twice). The row's own wrapper
+   (streaming-response.tsx) by its class, not ":has(> .rsp-actions):not(:has(> :not(.rsp-actions)))" on any element: a :has() with
+   no subject of its own, and a :not() argument any new element matches, restyled the reply's elements on each streamed word. */
+.activity-main[data-crew] .rsp-chat > .rsp-main .rsp-actions-row { margin-top: 2px !important; }
 .activity-main[data-crew] .rsp-chat .rsp-actions { min-height: 24px; margin-top: 0 !important; }
 
 .activity-main[data-crew] .group.is-user:not(.human-other) { position: relative; }

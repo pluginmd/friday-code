@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { mkdir, readdir, readFile, rename, rm, stat } from "node:fs/promises";
+import { copyFile, mkdir, readdir, readFile, rename, rm, stat } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import { Command, type Redis } from "ioredis";
@@ -38,7 +38,7 @@ const READS = new Set([
 const NOT_COMMANDS = new Set(["multi", "pipeline", "duplicate", "on", "once", "off", "removeListener", "emit", "status", "options", "subscribe", "psubscribe", "unsubscribe", "punsubscribe", "quit", "disconnect", "connect"]);
 
 /** A row of data.json. A log's has its file, and how many entries the file holds and its size when that is all it holds. */
-type Dumped = { k: string; t: "string" | "list" | "hash" | "set" | "zset"; v: unknown; px?: number; /** A log kept in a file of its own (logs/). */ file?: string; n?: number; b?: number };
+type Dumped = { k: string; t: "string" | "list" | "hash" | "set" | "zset"; v: unknown; px?: number; /** When it expires (ms since 1970): px alone paused while Friday was closed. Older builds read px. */ at?: number; /** A log kept in a file of its own (logs/). */ file?: string; n?: number; b?: number };
 
 export interface LocalKV {
   redis: Redis;
@@ -47,18 +47,64 @@ export interface LocalKV {
   saves: SavesHealth;
   /** The session logs (logs.ts): how much of them is in memory, for the tests. */
   logs: LogStore;
+  /** data.json's rows kept between saves (Rows): how many, for the tests. */
+  rows: { readonly size: number };
   /** Writes what changed now; the app calls it as it closes. */
   flush(): Promise<void>;
   close(): Promise<void>;
 }
 
-async function dump(r: Redis, logs: LogStore): Promise<Dumped[]> {
-  const out: Dumped[] = [];
-  for (const k of await r.keys("*")) {
-    const px = await r.pttl(k);
+/**
+ * Each key's row of data.json as written last, while the key is as it was then: a save wrote every key again, a thousand of them
+ * read one by one and the whole of it stringified on the server's thread, every two seconds while anything worked (17 ms a save
+ * for a 3.5 MB data.json, 2026-12-14), though most keys hadn't changed. Every write to the store goes through the mock's data, which
+ * says which key it changed (`modified`): that key's row goes, and is made again at the next save. A key with a time to live is
+ * made every time (its row says how long it has left), and so is a session's log (its row is its index, which saving moves on).
+ */
+export class Rows {
+  private kept = new Map<string, string>();
+  /** Changed since its row was begun: a row read before a change that landed while it was made isn't kept. */
+  private touched = new Set<string>();
+  readonly changed = (k: string) => {
+    this.kept.delete(k);
+    this.touched.add(k);
+  };
+  get(k: string): string | undefined {
+    return this.kept.get(k);
+  }
+  begin(k: string): void {
+    this.touched.delete(k);
+  }
+  keep(k: string, row: string): void {
+    if (!this.touched.has(k)) this.kept.set(k, row);
+  }
+  /** Rows of keys that are gone: whatever keys() doesn't list any more. */
+  prune(present: Set<string>): void {
+    for (const k of this.kept.keys()) if (!present.has(k)) this.kept.delete(k);
+    this.touched.clear();
+  }
+  get size(): number {
+    return this.kept.size;
+  }
+}
+
+/** data.json's text: every key's row, those unchanged since the last save as they were written then (Rows). */
+async function dump(r: Redis, logs: LogStore, rows: Rows, lives: (k: string) => boolean): Promise<string> {
+  const out: string[] = [];
+  const keys = await r.keys("*");
+  for (const k of keys) {
     const log = logs.index(k);
+    if (!log && !lives(k)) {
+      const row = rows.get(k);
+      if (row !== undefined) {
+        out.push(row);
+        continue;
+      }
+    }
+    rows.begin(k);
+    const px = await r.pttl(k);
     if (log) {
-      out.push({ k, t: "list", v: [], ...log, ...(px > 0 ? { px } : {}) });
+      out.push(JSON.stringify({ k, t: "list", v: [], ...log, ...(px > 0 ? { px, at: Date.now() + px } : {}) } satisfies Dumped));
       continue;
     }
     const t = (await r.type(k)) as Dumped["t"] | "none";
@@ -69,9 +115,13 @@ async function dump(r: Redis, logs: LogStore): Promise<Dumped[]> {
     else if (t === "set") v = await r.smembers(k);
     else if (t === "zset") v = (await r.zrange(k, 0, "-1", "WITHSCORES")) as unknown as string[];
     else continue;
-    out.push({ k, t, v, ...(px > 0 ? { px } : {}) });
+    const row = JSON.stringify({ k, t, v, ...(px > 0 ? { px, at: Date.now() + px } : {}) } satisfies Dumped);
+    if (px <= 0) rows.keep(k, row);
+    out.push(row);
   }
-  return out;
+  rows.prune(new Set(keys));
+  // As JSON.stringify writes an array of them.
+  return `[${out.join(",")}]`;
 }
 
 /** A log's entries read from its file whole, and whether its last line is whole. */
@@ -91,7 +141,9 @@ async function rpushAll(r: Redis, k: string, items: string[]): Promise<void> {
  * was written, as when the computer went off between the two) its file is read now, and the next save writes the index.
  * Returns whether any log was read that way.
  */
-async function load(r: Redis, logs: LogStore, rows: Dumped[], home: string): Promise<boolean> {
+async function load(r: Redis, logs: LogStore, all: Dumped[], home: string, now = Date.now()): Promise<boolean> {
+  // What expired while Friday was closed is gone, as it would have been had it stayed open (audit 2026-12-13, P3-1).
+  const rows = all.filter((x) => !(x.at && x.at <= now)).map((x) => (x.at ? { ...x, px: x.at - now } : x));
   let unindexed = false;
   const sizes = await Promise.all(rows.map((x) => (x.file ? stat(path.join(home, x.file)).then((s) => s.size, () => -1) : Promise.resolve(-1))));
   for (const [i, { k, t, v, px, file, n, b }] of rows.entries()) {
@@ -238,6 +290,52 @@ export interface SavesHealth {
 const NOTICE_KEY = "kv:saves-notice";
 /** The longest wait between tries of a save that keeps failing. */
 const RETRY_MAX_MS = 60_000;
+/**
+ * The data's own format, kept in it as an ordinary key (so a Friday from before this travels it along unharmed): raised when a
+ * change means an older Friday would misread or drop what this one writes. A file from a newer format is copied aside before
+ * this one saves over it, and every version's first start keeps the file as it found it (audit 2026-12-13, P1-7): two builds
+ * on one computer, or going back a version, silently lost whatever the older one didn't know about.
+ */
+export const DATA_FORMAT = 1;
+/** How soon a session log's new entries reach its file (quickLogs). */
+const LOG_SAVE_MS = 200;
+export const FORMAT_KEY = "friday:data-format";
+/** How many `data.json.before-<version>` copies are kept: the newest few. */
+const KEEP_BEFORE = 3;
+const fileSafe = (v: string) => v.replace(/[^\w.+-]/g, "_").slice(0, 60) || "unknown";
+
+/**
+ * Before a version first saves over the file: a copy as it was, and one more when a newer format wrote it. Returns whether the
+ * file's marker needs writing (it differs from this Friday's).
+ */
+async function keepBefore(raw: Redis, file: string, version: string | undefined): Promise<boolean> {
+  type Mark = { format?: number; version?: string };
+  const mark = await raw.get(FORMAT_KEY).then(
+    (t) => JSON.parse(t ?? "null") as Mark | null,
+    () => null,
+  ).catch(() => null);
+  const now = JSON.stringify({ format: DATA_FORMAT, ...(version ? { version } : {}) });
+  if (existsSync(file)) {
+    if ((mark?.format ?? 0) > DATA_FORMAT) {
+      const aside = `${file}.from-${fileSafe(mark?.version ?? `format-${mark?.format}`)}`;
+      await copyFile(file, aside).catch(() => {});
+      console.error(`[friday] ${file} was written by a newer Friday (${mark?.version ?? `format ${mark?.format}`}); kept it as ${aside} before saving.`);
+    }
+    if (version && mark?.version !== version) {
+      const before = `${file}.before-${fileSafe(version)}`;
+      if (!existsSync(before)) await copyFile(file, before).catch(() => {});
+      const dir = path.dirname(file);
+      const copies = (await readdir(dir).catch(() => [] as string[])).filter((f) => f.startsWith(`${path.basename(file)}.before-`));
+      const dated = await Promise.all(copies.map(async (f) => ({ f, at: await stat(path.join(dir, f)).then((x) => x.mtimeMs, () => 0) })));
+      for (const { f } of dated.sort((a, b) => b.at - a.at).slice(KEEP_BEFORE)) await rm(path.join(dir, f), { force: true }).catch(() => {});
+    }
+  }
+  if ((await raw.get(FORMAT_KEY)) === now) return false;
+  await raw.set(FORMAT_KEY, now);
+  // A new folder has nothing to keep: the mark goes with its first save.
+  return existsSync(file);
+}
+
 /** A temp file one of our writes left behind when the computer went off mid-save (safe-file.ts writeAtomic). */
 const LEFT_TEMP = /^\..+\.[0-9a-f]{8}\.tmp$/;
 
@@ -245,7 +343,7 @@ const LEFT_TEMP = /^\..+\.[0-9a-f]{8}\.tmp$/;
  * `home`: where Friday keeps its things on this computer (data.json, uploads). `saveMs`: how long after a change it is written.
  * `logCache`: the most bytes of session logs kept in memory beyond what must be (FRIDAY_LOG_CACHE_MB, else 64 MB).
  */
-export async function localKV(home: string, saveMs = 2000, o: { logCache?: number } = {}): Promise<LocalKV> {
+export async function localKV(home: string, saveMs = 2000, o: { logCache?: number; /** This Friday's version, for the copy kept before it first saves (keepBefore). */ version?: string } = {}): Promise<LocalKV> {
   fitRepliesToMock();
   await mkdir(home, { recursive: true, mode: 0o700 });
   const file = path.join(home, "data.json");
@@ -260,8 +358,12 @@ export async function localKV(home: string, saveMs = 2000, o: { logCache?: numbe
   // mock's data through its `data` object, Lua scripts and MULTI too, so this one stands in for it (and for `sub`'s, a duplicate).
   const fromEnv = Number(process.env.FRIDAY_LOG_CACHE_MB) * 1048576;
   const logs = new LogStore(home, { budget: o.logCache ?? (fromEnv > 0 ? fromEnv : LOG_CACHE_BYTES) });
-  const mock = raw as unknown as { data: MockData; expires: { has(k: string): boolean; isExpired(k: string): boolean; delete(k: string): void }; context: { modifiedKeyEvents: { emit(e: string, k: string): void } } };
+  const mock = raw as unknown as { data: MockData; expires: { has(k: string): boolean; isExpired(k: string): boolean; delete(k: string): void }; context: { modifiedKeyEvents: { emit(e: string, k: string): void; on(e: string, f: (k: string) => void): void; off(e: string, f: (k: string) => void): void } } };
   mock.data = logData(mock.data, logs, mock.expires, (k) => mock.context.modifiedKeyEvents.emit("modified", k));
+  /** data.json's rows kept between saves, each until its key changes (Rows). */
+  const rows = new Rows();
+  mock.context.modifiedKeyEvents.on("modified", rows.changed);
+  const lives = (k: string) => mock.expires.has(k);
   // Left by a save the computer went off in the middle of: never read, so they'd only pile up.
   for (const dir of [home, logsDir]) for (const f of await readdir(dir).catch(() => [] as string[])) if (LEFT_TEMP.test(f)) await rm(path.join(dir, f), { force: true }).catch(() => {});
   /** A log read whole as it started, its index not there or not right: the next save, soon, writes it. */
@@ -327,8 +429,9 @@ export async function localKV(home: string, saveMs = 2000, o: { logCache?: numbe
     }
   }
 
+  const marked = await keepBefore(raw, file, o.version);
   // A log read whole as it started has its index written soon, so the next start needn't read it again.
-  let dirty = !!notice || unindexed;
+  let dirty = !!notice || unindexed || marked;
   /** When a save last went through: the file's own time until this Friday has saved. */
   let savedAt: number | null = await stat(file).then((s) => s.mtimeMs, () => null);
   let timer: NodeJS.Timeout | null = null;
@@ -360,7 +463,7 @@ export async function localKV(home: string, saveMs = 2000, o: { logCache?: numbe
         // to gets its new entries added to its file, one changed in place (or never saved yet) is written whole (logs.ts save).
         await logs.save();
         // The file it replaces is kept as the last good copy (renamed, so it costs nothing).
-        await writeAtomic(file, JSON.stringify(await dump(raw, logs)), { mode: 0o600, backup: bak });
+        await writeAtomic(file, await dump(raw, logs, rows, lives), { mode: 0o600, backup: bak });
       })
       .then(
         () => {
@@ -388,9 +491,32 @@ export async function localKV(home: string, saveMs = 2000, o: { logCache?: numbe
       );
     return saving;
   };
+  /**
+   * The session logs are added to their files within LOG_SAVE_MS of a change, not at the next whole save: a crash in those two
+   * seconds lost the newest events, and the restart then reasoned from a log that never saw them (audit 2026-12-13, P1-8).
+   * data.json still waits for saveMs; a log ahead of its index after a crash is read whole at the next start (load).
+   */
+  let logTimer: NodeJS.Timeout | null = null;
+  const quickLogs = () => {
+    if (logTimer || closing) return;
+    logTimer = setTimeout(() => {
+      logTimer = null;
+      if (closing || !logs.dirty()) return;
+      saving = saving
+        .then(() => mkdir(logsDir, { recursive: true, mode: 0o700 }))
+        .then(() => logs.save())
+        .catch(() => {
+          // The whole save that follows tries again, and says so if it can't.
+          dirty = true;
+          if (!timer) schedule(saveMs);
+        });
+    }, Math.min(LOG_SAVE_MS, saveMs));
+    logTimer.unref?.();
+  };
   const changed = () => {
     dirty = true;
     if (!timer) schedule(saveMs);
+    quickLogs();
   };
   // A notice just made is saved soon, so it is there after a restart even if nothing else changes first.
   if (dirty) schedule(saveMs);
@@ -415,6 +541,7 @@ export async function localKV(home: string, saveMs = 2000, o: { logCache?: numbe
     sub,
     saves,
     logs,
+    rows,
     flush: async () => {
       if (timer) clearTimeout(timer);
       timer = null;
@@ -422,10 +549,12 @@ export async function localKV(home: string, saveMs = 2000, o: { logCache?: numbe
     },
     close: async () => {
       if (timer) clearTimeout(timer);
-      timer = null;
+      if (logTimer) clearTimeout(logTimer);
+      timer = logTimer = null;
       closing = true;
       await save();
       listeners.clear();
+      mock.context.modifiedKeyEvents.off("modified", rows.changed);
       sub.disconnect();
       raw.disconnect();
     },

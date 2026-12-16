@@ -124,7 +124,7 @@ export function baseActions(p: {
   newSession: () => void;
   goto: (
     where:
-      | "connections" | "agents" | "automations" | "people" | "board" | "review" | "needs" | "mcp" | "skills" | "usage" | "settings" | "land" | "release" | "deepdive" | "sessions-board",
+      | "connections" | "agents" | "automations" | "people" | "board" | "review" | "needs" | "mcp" | "skills" | "usage" | "settings" | "release" | "deepdive" | "sessions-board" | "tickets",
   ) => void;
   /** Home: the new-thread page, with the sidebar's Sessions. */
   home?: () => void;
@@ -158,10 +158,10 @@ export function baseActions(p: {
     ...(p.home ? [{ id: "home", label: "Home", ...(isLocal() ? { hint: shortcut("⌘⇧H") } : {}), icon: "chat" as const, group: "Go to", run: p.home }] : []),
     // The sessions board, under Sessions now rather than Captains (fix 5).
     ...(isLocal() ? [{ id: "sessions-board", label: "Sessions board", hint: "Needs you, working, ready", icon: "board" as const, group: "Go to", run: () => p.goto("sessions-board") }] : []),
+    ...(p.local ? [{ id: "tickets", label: "Tickets", hint: "Issue → PR", icon: "flag" as const, group: "Go to", run: () => p.goto("tickets") }] : []),
     { id: "board", label: isLocal() ? "Captains" : "Agent Board", icon: isLocal() ? "rocket" : "board", group: "Go to", run: () => p.goto("board") },
     { id: "review", label: "Code Review", icon: "gitPullRequest", group: "Go to", run: () => p.goto("review") },
-    // Land it and Release (LandPage.tsx, ReleasePage.tsx), for the project last worked in.
-    { id: "land", label: "Land it", icon: "gitMerge", group: "Go to", run: () => p.goto("land") },
+    // Release (ReleasePage.tsx), for the project last worked in. Land it's page went 2026-12-12: threads come together in their chat.
     { id: "release", label: "Release", icon: "flag", group: "Go to", run: () => p.goto("release") },
     // No Needs you page in the open-source edition (Arun, 2026-11-20); Customize holds MCP servers and Skills, found by any of the names.
     ...(isLocal()
@@ -343,7 +343,8 @@ export function Palette({ actions, onClose, onNew }: { actions: Action[]; onClos
                     aria-selected={a === chosen}
                     className={`srch-row${a === chosen ? " on" : ""}`}
                     title={a.label}
-                    onMouseEnter={() => setAt(flat.indexOf(a))}
+                    // On a real move only: arrowing scrolled rows under a still pointer, and mouseenter pulled the highlight back to it.
+                    onMouseMove={() => a !== chosen && setAt(flat.indexOf(a))}
                     onMouseDown={(e) => e.preventDefault()}
                     onClick={() => run(a)}
                   >

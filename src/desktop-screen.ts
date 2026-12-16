@@ -122,8 +122,9 @@ async function captureShown(d: Electron.Display, maxWidth: number): Promise<Reco
   // The mouse moves in points on macOS, and in physical pixels under X and on Windows (its PowerShell is made DPI-aware).
   const scale = process.platform === "darwin" ? 1 : d.scaleFactor;
   return {
-    data: img.toPNG().toString("base64"),
-    mimeType: "image/png",
+    // A JPEG: a fifth of the PNG's bytes for the same screen, sent to the runner, the server and the model every action.
+    data: img.toJPEG(80).toString("base64"),
+    mimeType: "image/jpeg",
     width: got.width,
     height: got.height,
     bounds: { x: d.bounds.x * scale, y: d.bounds.y * scale, width: d.bounds.width * scale, height: d.bounds.height * scale },

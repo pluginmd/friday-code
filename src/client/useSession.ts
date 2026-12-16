@@ -8,7 +8,7 @@ import { MAIN_LANE, type DiffFile, type Member, type PresenceMember, type Sessio
 import { buildDigest, type Digest } from "../session/digest.js";
 import type { Identity } from "./storage.js";
 import { earlySocket } from "./early.js";
-import type { ArtifactDraft } from "../step-words.js";
+import { thoughtLine, type ArtifactDraft } from "../step-words.js";
 
 export type { Digest } from "../session/digest.js";
 
@@ -27,6 +27,9 @@ export const sleptBetween = (lastTick: number, now: number, tickMs = WAKE_TICK_M
 /** The desktop app's word that the computer woke or was unlocked (preload.ts onResume); undefined in a browser or an older app. */
 const onResume = (fn: () => void): (() => void) | undefined => (typeof window !== "undefined" ? (window as { fridayDesktop?: { onResume?: (fn: () => void) => () => void } }).fridayDesktop?.onResume?.(fn) : undefined);
 
+/** What a send says when the connection went before its answer came: it may have landed, so a message is sent again under its own key. */
+const DROPPED = "The connection dropped before the answer came. Check whether it went through.";
+
 export type ConnState = "connecting" | "live" | "reconnecting" | "rejected" | "removed";
 /**
  * Send a command. The promise settles with the server's answer, for the few
@@ -34,7 +37,7 @@ export type ConnState = "connecting" | "live" | "reconnecting" | "rejected" | "r
  * everywhere else ignores it and a refusal still shows up as a toast. Pass
  * `quiet: true` when the caller shows the error itself.
  */
-export type Send = (cmd: Record<string, unknown>) => Promise<{ ok: boolean; error?: string; /** The lane a lane.add made. */ lane?: string; /** A git move's whole answer and what stopped it (git-flow.ts), for Show output and Fix it. */ detail?: { output: string; stage: string } }>;
+export type Send = (cmd: Record<string, unknown>) => Promise<{ ok: boolean; error?: string; /** The lane a lane.add made. */ lane?: string; /** A thread a group.act opened, and its way in. */ sid?: string; invite?: string; /** A git move's whole answer and what stopped it (git-flow.ts), for Show output and Fix it. */ detail?: { output: string; stage: string } }>;
 
 type ServerMsg =
   /** `since`: the events are only those after it, for a page that asked with what it already holds. */
@@ -53,7 +56,7 @@ type ServerMsg =
   | { kind: "presence"; members: PresenceMember[]; anonymous?: number }
   | { kind: "focus"; id: string; at: Focus | null }
   | { kind: "invites"; invites: Record<string, string> | null }
-  | { kind: "result"; id?: string; ok: boolean; error?: string; lane?: string; detail?: { output: string; stage: string } }
+  | { kind: "result"; id?: string; ok: boolean; error?: string; lane?: string; sid?: string; invite?: string; detail?: { output: string; stage: string } }
   /** Said just before the server closes the socket, because the hosted server's proxy drops a close's own code and reason. */
   | { kind: "closing"; code: number; reason: string };
 
@@ -135,6 +138,30 @@ export function useLaneStream(sid: string, lane: string, every = 0): Streams[str
     [sid, lane, every],
   );
   return useSyncExternalStore(subscribe, () => typingOf(sid).streams[lane]);
+}
+
+/**
+ * What one lane's agent is thinking about now, in a line (step-words.ts thoughtLine), for its working line: the reply around it
+ * redraws when that line changes, a sentence at a time, never for each word of its thinking. "" while it isn't thinking aloud, and
+ * for no lane at all ("").
+ */
+export function useLaneThought(sid: string, lane: string): string {
+  const subscribe = useCallback(
+    (cb: () => void) => {
+      if (!lane) return () => {};
+      const t = typingOf(sid);
+      const set = t.subs.get(lane) ?? new Set();
+      t.subs.set(lane, set.add(cb));
+      return () => void set.delete(cb);
+    },
+    [sid, lane],
+  );
+  const last = useRef({ from: "", line: "" });
+  return useSyncExternalStore(subscribe, () => {
+    const r = lane ? (typingOf(sid).streams[lane]?.reasoning ?? "") : "";
+    if (r !== last.current.from) last.current = { from: r, line: r ? thoughtLine(r) : "" };
+    return last.current.line;
+  });
 }
 
 /**
@@ -417,7 +444,7 @@ export function useSession(sid: string, invite: string, who: Identity) {
           if (m.id === "ping") return;
           const waiting = m.id ? replies.current.get(m.id) : undefined;
           if (m.id) replies.current.delete(m.id);
-          waiting?.resolve({ ok: m.ok, ...(m.error ? { error: m.error } : {}), ...(typeof m.lane === "string" ? { lane: m.lane } : {}), ...(m.detail && typeof m.detail.output === "string" ? { detail: { output: m.detail.output, stage: String(m.detail.stage ?? "") } } : {}) });
+          waiting?.resolve({ ok: m.ok, ...(m.error ? { error: m.error } : {}), ...(typeof m.lane === "string" ? { lane: m.lane } : {}), ...(typeof m.sid === "string" ? { sid: m.sid } : {}), ...(typeof m.invite === "string" ? { invite: m.invite } : {}), ...(m.detail && typeof m.detail.output === "string" ? { detail: { output: m.detail.output, stage: String(m.detail.stage ?? "") } } : {}) });
           // A dialog that shows its own error asks for quiet; everything else toasts.
           if (!m.ok && m.error && !waiting?.quiet) setToast(m.error);
           return;
@@ -560,7 +587,7 @@ export function useSession(sid: string, invite: string, who: Identity) {
     // Every command still waiting for its answer is told the connection went, at once: left to the two-minute timeout, a send
     // button, an approval's buttons and a queued edit all stayed busy for that long. It may have landed, so it says so.
     const settle = () => {
-      for (const r of replies.current.values()) r.resolve({ ok: false, error: "The connection dropped before the answer came. Check whether it went through." });
+      for (const r of replies.current.values()) r.resolve({ ok: false, error: DROPPED });
       replies.current.clear();
     };
     connect();
@@ -591,6 +618,19 @@ export function useSession(sid: string, invite: string, who: Identity) {
   }, [sid, invite, who.id, who.name]);
 
   const send = useCallback<Send>((cmd) => {
+    // A message carries a key of its own, so that sending it again after the connection dropped on it cannot make two: the server
+    // answers the second with the first's place (core.ts once). Tried again once the socket is back, up to three times.
+    if (cmd.type === "instruct" && !(cmd as { cid?: string }).cid) {
+      const keyed = { ...cmd, cid: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}` } as typeof cmd;
+      const go = async (left: number): Promise<Awaited<ReturnType<Send>>> => {
+        const r = await sendOnce(keyed);
+        return !r.ok && r.error === DROPPED && left > 0 ? go(left - 1) : r;
+      };
+      return go(3);
+    }
+    return sendOnce(cmd);
+  }, []);
+  const sendOnce = useCallback<Send>((cmd) => {
     const ws = wsRef.current;
     if (ws?.readyState !== WebSocket.OPEN) {
       // Opening (a chat just opened, from Needs you say, or a reconnect under way): the command waits for the socket, a few
@@ -600,7 +640,7 @@ export function useSession(sid: string, invite: string, who: Identity) {
         const forSid = sidNow.current;
         const wait = () => {
           if (sidNow.current !== forSid) return resolve({ ok: false, error: "Not connected." });
-          if (wsRef.current?.readyState === WebSocket.OPEN) return void sendRef.current(cmd).then(resolve);
+          if (wsRef.current?.readyState === WebSocket.OPEN) return void sendOnceRef.current(cmd).then(resolve);
           if (Date.now() < until) return void setTimeout(wait, 100);
           setToast("Not connected. Retrying…");
           resolve({ ok: false, error: "Not connected." });
@@ -623,6 +663,8 @@ export function useSession(sid: string, invite: string, who: Identity) {
   }, []);
   const sendRef = useRef(send);
   sendRef.current = send;
+  const sendOnceRef = useRef(sendOnce);
+  sendOnceRef.current = sendOnce;
 
   /**
    * Tell the room where this person is looking. Paced and de-duplicated here (a pointer moves faster than anyone can follow),
@@ -661,5 +703,7 @@ export function useSession(sid: string, invite: string, who: Identity) {
   // on every streaming frame.
   const role = l.me && l.state ? (roleOf(l.state, l.me.id) ?? l.me.role) : undefined;
   const me = useMemo(() => (l.me && role ? { ...l.me, role } : l.me), [l.me, role]);
-  return { ...l, me, conn, rejectReason, toast, clearToast: () => setToast(null), notify: setToast as (m: string) => void, send, look };
+  // The same function every draw, as `send` is: what takes it as a prop isn't drawn again for it.
+  const clearToast = useCallback(() => setToast(null), []);
+  return { ...l, me, conn, rejectReason, toast, clearToast, notify: setToast as (m: string) => void, send, look };
 }

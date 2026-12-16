@@ -58,6 +58,7 @@ export function registerBeside(deps: {
   toggleBox: () => void;
 }): {
   start: () => void;
+  stop: () => void;
   add: (item: PillItem) => void;
   active: () => boolean;
   /** A fix started by itself couldn't be placed in one of your projects: offered instead. */
@@ -475,6 +476,12 @@ export function registerBeside(deps: {
     /** Once Friday is running: the page loads, hidden, and starts reading. */
     start: () => {
       win ??= make();
+    },
+    /** Friday's own window is open and says how things stand itself: the hidden page goes, and its memory with it. */
+    stop: () => {
+      if (!win || win.isDestroyed() || win.isVisible()) return;
+      win.destroy();
+      win = null;
     },
     add: (item) => {
       win ??= make();

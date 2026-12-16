@@ -1,5 +1,6 @@
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm } from "node:fs/promises";
 import path from "node:path";
+import { setAside, writeAtomic } from "./safe-file.js";
 
 /**
  * A crew mate's memory you can trust (Arun, 2026-11-30: "next is other stuff to truly enhance capabilities of these crew mates as
@@ -128,17 +129,29 @@ const logFile = (folder: string) => path.join(historyDir(folder), "log.json");
 const snapFile = (folder: string, id: string) => path.join(historyDir(folder), `${id}.md`);
 const memFile = (folder: string, file: string) => path.join(folder, file);
 
+/**
+ * The history's log. One that can't be read is set aside beside itself, never read as empty: the next change would write a
+ * fresh log over it and the whole history would be gone (audit 2026-12-13, P2-18).
+ */
 export async function readLog(folder: string): Promise<MemoryChange[]> {
+  let text: string;
   try {
-    const v = JSON.parse(await readFile(logFile(folder), "utf8")) as unknown;
-    return Array.isArray(v) ? (v as MemoryChange[]).filter((c) => c && typeof c.id === "string" && typeof c.at === "number") : [];
+    text = await readFile(logFile(folder), "utf8");
   } catch {
+    return [];
+  }
+  try {
+    const v = JSON.parse(text) as unknown;
+    if (!Array.isArray(v)) throw new Error("not a list");
+    return (v as MemoryChange[]).filter((c) => c && typeof c.id === "string" && typeof c.at === "number");
+  } catch {
+    await setAside(logFile(folder));
     return [];
   }
 }
 const writeLog = async (folder: string, log: MemoryChange[]) => {
   await mkdir(historyDir(folder), { recursive: true });
-  await writeFile(logFile(folder), JSON.stringify(log));
+  await writeAtomic(logFile(folder), JSON.stringify(log));
 };
 export const snapshotOf = (folder: string, id: string): Promise<string | null> => readFile(snapFile(folder, id), "utf8").catch(() => null);
 
@@ -215,7 +228,7 @@ export async function recordChange(folder: string, by: ChangeBy, file = "MEMORY.
   if (last && before !== null && before === text) return null;
   const id = newId(now);
   await mkdir(historyDir(folder), { recursive: true });
-  await writeFile(snapFile(folder, id), text);
+  await writeAtomic(snapFile(folder, id), text);
   const c: MemoryChange = last && before !== null ? { id, at: now, by, ...changeOf(before, text) } : { id, at: now, by, added: [], addedCount: 0, removed: 0, sections: [], baseline: true };
   log.push(c);
   // The last 200 kept, their snapshots with them.
@@ -252,7 +265,7 @@ export async function restoreTo(folder: string, id: string, file = "MEMORY.md"):
   const text = await snapshotOf(folder, id);
   if (text === null) return "That version isn't kept any more.";
   await recordChange(folder, "mate", file);
-  await writeFile(memFile(folder, file), text);
+  await writeAtomic(memFile(folder, file), text);
   return (await recordChange(folder, "restore", file)) ?? "It's already like that.";
 }
 
@@ -287,7 +300,7 @@ export async function undoChange(folder: string, id: string, file = "MEMORY.md")
     if (now !== after) return "Its memory has changed since, so this can't be undone on its own. Put back an earlier version from History instead.";
     next = before;
   }
-  await writeFile(memFile(folder, file), next);
+  await writeAtomic(memFile(folder, file), next);
   const c = await recordChange(folder, "undo", file);
   const fresh = await readLog(folder);
   const was = fresh.find((x) => x.id === id);

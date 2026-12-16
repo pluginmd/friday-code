@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import qrcode from "qrcode-generator";
 import { CheckIcon, CopyIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -105,16 +105,29 @@ export function PhoneSettings() {
     if (had !== null && paired > had) (setCode(null), setStep(null), setAdding(false));
     setHad(paired);
   }, [paired]); // eslint-disable-line react-hooks/exhaustive-deps
-  // The code runs out after ten minutes: offer a new one rather than leave one that won't work.
-  useEffect(() => {
-    if (!code) return;
-    const t = setTimeout(() => setCode(null), Math.max(0, code.until - Date.now()));
-    return () => clearTimeout(t);
-  }, [code]);
   const phones = state?.devices.filter((d) => d.kind !== "computer") ?? [];
   const has = phones.length > 0;
   const done = [got || has, has && !adding, phones.some((d) => d.notifies)];
   const shown = step ?? (adding ? 1 : done.findIndex((d) => !d) === -1 ? 2 : done.findIndex((d) => !d));
+  /**
+   * The code being asked for, shared: one press of Turn on and show a code asked twice (setOn's own and the Pair it effect's), the
+   * server keeps only the newest, and when the answers crossed the QR showed the dead one (walk-phone-pair FIXME, 2026-12-14).
+   */
+  const asking = useRef<Promise<void> | null>(null);
+  // The time left on the code, ticking while it shows; a clock that slept (the lid closed) catches up on its next tick.
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!code) return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [code]);
+  // Run out: a new one at once while the dialog is still on Pair it, rather than a code that won't work or a blank square.
+  const ranOut = !!code && now >= code.until;
+  useEffect(() => {
+    if (!ranOut) return;
+    setCode(null);
+    if (dlg && state?.listening && shown === 1) void newCode();
+  }, [ranOut]); // eslint-disable-line react-hooks/exhaustive-deps
   // On Pair it with phone access on: a code at once, the one thing that step is for.
   const [asked, setAsked] = useState(false);
   useEffect(() => {
@@ -124,16 +137,22 @@ export function PhoneSettings() {
   }, [dlg, state?.listening, shown, code, asked]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!state) return null;
 
-  async function newCode() {
-    setError("");
-    try {
-      const c = await call<{ code: string; until: number; link: string } | { error: string }>("/api/phone/code", { method: "POST" });
-      if ("error" in c) setError(c.error);
-      else setCode(c);
-    } catch (e) {
-      setError((e as Error).message);
-    }
+  function newCode(): Promise<void> {
+    asking.current ??= (async () => {
+      setError("");
+      try {
+        const c = await call<{ code: string; until: number; link: string } | { error: string }>("/api/phone/code", { method: "POST" });
+        if ("error" in c) (setError(c.error), setCode(null));
+        else (setCode(c), setNow(Date.now()));
+      } catch (e) {
+        setError((e as Error).message);
+        setCode(null);
+      }
+    })().finally(() => (asking.current = null));
+    return asking.current;
   }
+  const left = code ? Math.max(0, code.until - now) : 0;
+  const leftText = left > 90_000 ? `Works once, for ${Math.round(left / 60_000)} more minutes.` : `Works once, for ${Math.ceil(left / 1000)} more seconds; a new one comes after.`;
   const setOn = async (on: boolean, withCode = false) => {
     setBusy(true);
     setError("");
@@ -205,15 +224,23 @@ export function PhoneSettings() {
           ) : (
             <>
               <figure className="ph-qr">
-                {code ? <Qr text={code.link} size={124} /> : <span className="ph-qr-wait" aria-label="Making a code" />}
+                {code ? <Qr text={code.link} size={124} /> : <span className="ph-qr-wait" data-still={error ? "true" : undefined} aria-label={error ? "No code" : "Making a code"} />}
                 <figcaption>Scan with your iPhone's camera</figcaption>
               </figure>
               <div className="ph-text">
                 <h4>{has ? "Pair another phone" : "Scan this to pair your phone"}</h4>
                 <p>
-                  It opens Friday on your phone and connects it to this computer, {where ? `${where} and anywhere else` : "at home and anywhere else"}. It works once, for ten minutes.
+                  It opens Friday on your phone and connects it to this computer, {where ? `${where} and anywhere else` : "at home and anywhere else"}.
                   {!state.secure && " This computer can't make a certificate (no openssl), so phones connect through Tailscale only."}
                 </p>
+                {/* What went wrong, here where the person is looking: it was only on the row behind the dialog, and the square spun on. */}
+                {error && !code ? (
+                  <p className="ph-err" role="alert">
+                    {error}
+                  </p>
+                ) : code ? (
+                  <p className="ph-left">{leftText}</p>
+                ) : null}
                 <p className="ph-get">
                   No app yet?{" "}
                   <a href={TESTFLIGHT_URL} target="_blank" rel="noreferrer">
@@ -222,8 +249,8 @@ export function PhoneSettings() {
                 </p>
                 <div className="ph-acts">
                   {code && <CopyButton text={code.link} label="Copy link" />}
-                  <Button type="button" variant="ghost" size="sm" onClick={() => void newCode()}>
-                    New code
+                  <Button type="button" variant={error && !code ? "outline" : "ghost"} size="sm" onClick={() => void newCode()}>
+                    {error && !code ? "Try again" : "New code"}
                   </Button>
                   {adding && (
                     <Button type="button" variant="ghost" size="sm" onClick={() => (setAdding(false), setCode(null), setStep(null))}>

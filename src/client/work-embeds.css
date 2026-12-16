@@ -41,11 +41,6 @@
 .emb-doc.is-live { -webkit-mask-image: none; mask-image: none; }
 .emb-doc.is-live .art-caret { display: inline-block; width: 1.5px; height: 1.05em; vertical-align: -.15em; background: var(--who); animation: emb-blink 1s steps(2) infinite; }
 @keyframes emb-blink { 50% { opacity: 0; } }
-.emb-diff { display: flex; flex-direction: column; gap: 4px; padding: 12px 16px; }
-.emb-diff p { display: flex; gap: 10px; margin: 0; align-items: baseline; }
-.emb-diff p > span { color: var(--text-muted); width: 8px; }
-.emb-diff del { padding: 1px 4px; border-radius: 4px; background: color-mix(in srgb, var(--t-red) 10%, transparent); color: var(--t-red); }
-.emb-diff ins { padding: 1px 4px; border-radius: 4px; background: color-mix(in srgb, var(--t-green) 11%, transparent); color: var(--t-green); text-decoration: none; }
 @media (prefers-reduced-motion: reduce) { .art-embed .art-badge.live::before, .emb-doc.is-live .art-caret { animation: none; } }
 .emb-foot { flex-wrap: wrap; row-gap: 6px; }
 .emb-foot > .emb-sub, .emb-foot > .emb-q { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -54,3 +49,6 @@
 .emb-head .emb-more { width: 28px; height: 28px; padding: 0; justify-content: center; border-radius: var(--r-md); color: var(--text-muted); }
 .emb-head .emb-more:hover { background: var(--hover); color: var(--ink); }
 .emb-head .emb-send { flex: none; }
+/* A proof line's title is text, not a button (proof-line.tsx). */
+.emb-title.is-static { cursor: default; }
+.emb-title.is-static::after { content: none; }

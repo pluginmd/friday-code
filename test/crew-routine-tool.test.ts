@@ -25,16 +25,18 @@ test("a crew mate keeps its own routines with manage_routine; another session na
   const ivy = team.teammates[0]!;
   const routinesOf = async () => (await fetch(`${app.url}/api/teammates`, { headers: local }).then((r) => r.json() as Promise<{ teammates: TeammateView[] }>)).teammates.find((x) => x.id === ivy.id)!.checkins ?? [];
 
-  // Offered where manage_teammate is, in a Code session too.
+  // Offered where manage_teammate is: in the Crew room listed, and in a Code session answered though a lone driver isn't offered it
+  // (spec 31 F2: a lone driver's slim tools).
   const code = await post<{ sessionId: string }>("/api/sessions", { title: "Release notes" });
-  const tools = (await app.mesh.listingFor(code.sessionId, false)).tools.map((x) => x.name);
+  const tools = (await app.mesh.listingFor(team.sid, false)).tools.map((x) => x.name);
   assert.ok(tools.includes("manage_routine") && tools.includes("manage_teammate"));
+  assert.ok(!(await app.mesh.listingFor(code.sessionId, false)).tools.some((x) => x.name === "manage_routine"));
 
   // From Ivy's own chat: its own routine, nobody named.
   const asIvy = (args: Record<string, unknown>) => app.mesh.call(team.sid, ivy.lane, "manage_routine", args);
   assert.match((await asIvy({ action: "list" })).output, /Ivy has no routines yet/);
   const does = "Count the installer downloads of splashxmoon/friday-code and say the change since yesterday.";
-  const made = await asIvy({ action: "create", name: "Daily downloads update", does, at: "9:00" });
+  const made = await asIvy({ action: "create", asked: true, name: "Daily downloads update", does, at: "9:00" });
   assert.ok(!made.isError, made.output);
   assert.match(made.output, /Made Ivy's routine "Daily downloads update" \[id [\w-]+\]: every day at 09:00, in Ivy's own chat, next /);
   let [r] = await routinesOf();
@@ -44,7 +46,7 @@ test("a crew mate keeps its own routines with manage_routine; another session na
   assert.equal(r?.at, "09:00");
   assert.equal(r?.where, undefined, "its own chat");
   assert.match((await asIvy({ action: "list" })).output, /- Daily downloads update \[id [\w-]+\] · on, next .* · every day at 09:00 · in its own chat\n {2}Does: Count the installer/);
-  assert.match((await asIvy({ action: "create", name: "daily downloads update", does: "x" })).output, /already has a routine called "Daily downloads update"/);
+  assert.match((await asIvy({ action: "create", asked: true, name: "daily downloads update", does: "x" })).output, /already has a routine called "Daily downloads update"/);
   assert.match((await asIvy({ action: "create", name: "Nothing" })).output, /a name and what it does/);
   assert.match((await asIvy({ action: "create", name: "Odd", does: "x", at: "25:00" })).output, /isn't a time/);
 

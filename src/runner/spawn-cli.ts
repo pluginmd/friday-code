@@ -64,12 +64,45 @@ class NotStarted extends EventEmitter {
 // SIGTERM at 4 s and SIGKILL at 8 s (runner.ts interrupt), and Friday quitting doesn't wait that long.
 export { endTools, killTools } from "./owned.js";
 
+const groups = new WeakMap<object, () => boolean>();
+
+/** A CLI started here, or what it started in its process group, still running: Stop's SIGTERM and SIGKILL are still owed. */
+export const stillRunning = (child: Pick<CliProcess, "exitCode" | "signalCode">): boolean => (child.exitCode === null && child.signalCode === null) || (groups.get(child)?.() ?? false);
+
 /** Start a CLI. Its output, exit and errors arrive as a child process's do, a failure to start included: it never throws. */
 export function spawnCli(command: string, args: string[], opts: CliSpawnOptions = {}): CliProcess {
   try {
-    const child = spawn(command, args, { cwd: opts.cwd, env: opts.env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
-    const off = listOwned({ alive: () => child.exitCode === null && child.signalCode === null, signal: (sig) => void child.kill(sig) });
-    child.once("exit", off);
+    // Its own process group on macOS and Linux, so ending it ends what it started too (below).
+    const child = spawn(command, args, { cwd: opts.cwd, env: opts.env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, detached: process.platform !== "win32" });
+    // A CLI that couldn't be started (moved by an update, deleted, no processes left) gets "error" and "close" from Node but
+    // never "exit", and with nobody listening for the error the runner went down with it: Prespawn, askContext and the turns
+    // waiting on "exit" waited for good. It ends with an exit here, as NotStarted's does. Whoever listens still hears the error.
+    let exited = false;
+    child.on("error", () => {
+      if (child.pid === undefined && !exited) child.emit("exit", child.exitCode ?? -1, null);
+    });
+    // A CLI that closed its stdin (it exited, or never reads it) answers the next write with EPIPE: its exit says what happened,
+    // the write's error isn't the runner's to crash on.
+    child.stdin?.on("error", () => {});
+    const leader = child.pid;
+    // Listed while the CLI or anything still in its process group runs: a dev server it started outlives it, and Friday
+    // quitting has to reach that too.
+    const groupAlive = () => {
+      if (!leader || process.platform === "win32") return false;
+      try {
+        process.kill(-leader, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    const off = listOwned({ alive: () => (child.exitCode === null && child.signalCode === null) || groupAlive(), signal: (sig) => void child.kill(sig) });
+    groups.set(child, groupAlive);
+    child.once("exit", () => {
+      exited = true;
+      const sweep = () => (groupAlive() ? setTimeout(sweep, 10_000).unref() : off());
+      sweep();
+    });
     if (process.platform === "win32") {
       // A CLI started through a wrapper (Kilo's npm script starts kilo.exe) left its real process running when only the wrapper
       // was ended, and a sign-in check that timed out left one more behind on every look. On Windows the whole tree goes. Not
@@ -82,6 +115,23 @@ export function spawnCli(command: string, args: string[], opts: CliSpawnOptions 
         const tk = spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
         tk.on("error", () => own(signal));
         return true;
+      }) as typeof child.kill;
+    } else if (child.pid) {
+      // A signal that ends the CLI goes to its whole group: a dev server, a test run or an MCP server it started ran on after Stop
+      // or a hang kill when only the CLI was signalled (audit 2026-12-13, P1-3). Not SIGINT: a warm Claude Code answers it by
+      // ending its turn and keeps its MCP servers for the next one, so that one goes to the CLI alone, as a Ctrl-C keypress would.
+      const own = child.kill.bind(child);
+      const group = -child.pid;
+      // Also once the CLI itself is gone: one that answered Ctrl-C by exiting left what it started running in its group, and a
+      // SIGTERM sent to the CLI alone went nowhere. The group's id stays reserved while anything is in it; an empty one is ESRCH.
+      child.kill = ((signal: NodeJS.Signals | number = "SIGTERM") => {
+        if (signal === "SIGINT" || signal === 2) return own(signal);
+        try {
+          process.kill(group, signal);
+          return true;
+        } catch {
+          return own(signal);
+        }
       }) as typeof child.kill;
     }
     return child;
@@ -105,15 +155,23 @@ export function execCli(command: string, args: string[], opts: CliSpawnOptions &
     child.stdin!.on("error", () => {});
     // These never read stdin; closing it stops one from waiting forever.
     child.stdin!.end();
+    // Out of time: SIGTERM, then SIGKILL for one that ignores it, and an answer either way, even if something it started still
+    // holds its output open (that waited forever before).
+    let hard: NodeJS.Timeout | undefined;
     const timer = setTimeout(() => {
       killed = true;
       child.kill("SIGTERM");
+      hard = setTimeout(() => {
+        child.kill("SIGKILL");
+        hard = setTimeout(() => done(null), 1000);
+      }, 2000);
     }, opts.timeoutMs ?? 20_000);
     let settled = false;
     const done = (code: number | null) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      clearTimeout(hard);
       resolve({ code: killed || code === null ? -1 : code, stdout, stderr });
     };
     child.on("error", (e: Error) => {
@@ -316,6 +374,13 @@ export class WarmClaude {
   /** Control requests sent to the kept process, waiting for their answer, by request id. */
   private readonly asks = new Map<string, (response: Record<string, any> | null) => void>();
 
+  /**
+   * Word of a background task (a test suite left running with run_in_background) that ends while no turn is running: its line, for
+   * the runner to say where it stands. Without it a suite that finished after the turn read as running, or the turn as Done while
+   * the suite still ran (Arun, 2026-12-14: "add better status checking for when the threads are running tests").
+   */
+  onIdleTask: ((m: Record<string, any>) => void) | null = null;
+
   /** `silentMs`: how long a kept process that has never said a word gets to answer its first instruction (see send). */
   constructor(private readonly silentMs = 60_000) {}
 
@@ -494,7 +559,13 @@ export class WarmClaude {
         }
       }
       const t = this.turn;
-      if (!t || t.over || t.prompt === null) return;
+      if (!t || t.over || t.prompt === null) {
+        if (l.includes('"system"') && l.includes('"task_')) {
+          const m = parse(l);
+          if (m && typeof m.task_id === "string" && (m.subtype === "task_notification" || m.subtype === "task_updated")) this.onIdleTask?.(m);
+        }
+        return;
+      }
       let mine = seen.get(t);
       if (!mine) seen.set(t, (mine = { said: false, started: new Set(), notice: false }));
       if (l.includes('"system"') && l.includes('"task_')) {

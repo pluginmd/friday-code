@@ -23,23 +23,23 @@ export interface WhatsNewNotes {
 }
 
 /** The drawings a bento tile can show (whats-new-bento.tsx); a release with something new to show adds one. */
-export type BentoArt = "tabs" | "checks" | "threadtab" | "git" | "captain" | "ticket" | "layout" | "review" | "browser" | "move" | "box" | "keep" | "race" | "cards" | "limits" | "night" | "done" | "phone" | "chat" | "ways" | "steps" | "note" | "commit" | "search" | "sealed";
+export type BentoArt = "tabs" | "checks" | "threadtab" | "git" | "captain" | "ticket" | "layout" | "review" | "browser" | "move" | "box" | "keep" | "race" | "cards" | "limits" | "night" | "done" | "phone" | "chat" | "ways" | "steps" | "note" | "commit" | "search" | "sealed" | "linked" | "fastchecks" | "prpanel" | "workin" | "composer";
 
-// 0.4.16 (2026-12-11), as its cover ("Your own personal software factory", HQ release-covers/0.4.16).
+// 0.4.18 (2026-12-16), as its cover ("Split it up. Land it as one.", HQ release-covers/0.4.18): five parts of the release, not one
+// feature five ways (Arun, 2026-12-16: "go over everything we have done, not just the same things repeating").
 export const WHATS_NEW: WhatsNewNotes = {
-  // Shipped in 0.4.17: 0.4.16 went out with 0.4.15's sheet still here, so it showed nothing new.
-  version: "0.4.17",
-  title: "Your own personal software factory",
-  summary: "A Captain for every project, and a pull request in one press.",
+  version: "0.4.18",
+  title: "Split it up. Land it as one.",
+  summary: "Big tasks run as linked threads and land as one commit the parent thread checks. The chat is quieter, and a thread can switch coding tools.",
   bento: {
-    headline: "Your own personal software factory.",
-    also: ["Long chats stay fast", "Edit files right in their tab", "GPT-6.3 Astra in Codex", "Tabs as wide as their names"],
+    headline: "Split it up. Land it as one.",
+    also: ["Switch coding tools in any thread", "A quieter chat", "Teach a crew mate by showing it", "Keyboard shortcuts you can change"],
     tiles: [
-      { art: "steps", title: "A Captain for every project", line: "Pick the project, who plans and how it ships." },
-      { art: "note", title: "Notes on any line", line: "Leave a few, send them all at once." },
-      { art: "commit", title: "A pull request in one press", line: "Message, checks, push and PR." },
-      { art: "search", title: "Settings, redone", line: "Search finds every row." },
-      { art: "sealed", title: "29 security fixes", line: "From a full audit of the app." },
+      { art: "linked", title: "Linked threads", line: "Split a big task. The parts run side by side, then land as one commit." },
+      { art: "fastchecks", title: "Faster checks", line: "Only the tests a change touches." },
+      { art: "prpanel", title: "Pull requests, start to merge", line: "One button per step. GitLab too." },
+      { art: "workin", title: "Choose where it works", line: "A worktree, container or computer." },
+      { art: "composer", title: "A message box that keeps up", line: "Send now, take back, set aside." },
     ],
   },
 };

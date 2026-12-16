@@ -1,4 +1,5 @@
 import { Activity as Paused, lazy, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { useKeyAction } from "./keybindings/runtime.js";
 import { createPortal } from "react-dom";
 import type { SessionState } from "../session/projection.js";
 import { ENGINE_NAMES, MAIN_LANE, type EngineTool, type Member, type SessionEvent } from "../types.js";
@@ -594,8 +595,17 @@ export function TabGroups(p: TabGroupsProps) {
     if (!g) return;
     const index = before ? Math.max(0, g.tabs.findIndex((t) => t.id === before.dataset.tab)) : g.tabs.length;
     const box = e.currentTarget.getBoundingClientRect();
-    const x = before ? before.getBoundingClientRect().left - box.left : last ? last.getBoundingClientRect().right - box.left : 0;
+    // A pane's header has no tabs: the mark goes after its name (split-layout.tsx .sl-grip).
+    const end = last ?? e.currentTarget.querySelector<HTMLElement>(".sl-grip");
+    const x = before ? before.getBoundingClientRect().left - box.left : end ? end.getBoundingClientRect().right - box.left : 0;
     if (!drop || drop.group !== group || drop.zone !== "bar" || drop.index !== index || drop.bar !== bar) setDrop({ group, zone: "bar", index, x, bar });
+  };
+  /** Another thread's pane header takes a drop as a bar does (Arun, 2026-12-15: "be able to drag and drop stuff there as well"): what
+   *  is let go there joins the pane as a tab, and the header turns into a bar of tabs. Not the pane's own thread, dragged by its header. */
+  const headOver = (e: ReactDragEvent<HTMLElement>, gid: string) => {
+    const moving = draggedId();
+    if (moving && live.current.groups[gid]?.tabs.some((t) => t.id === moving)) return void (drop && setDrop(null));
+    barOver(e, gid);
   };
   const bodyOver = (e: ReactDragEvent<HTMLElement>, gid: string) => {
     if (!ours(e)) return;
@@ -614,66 +624,72 @@ export function TabGroups(p: TabGroupsProps) {
   };
 
   // ── keys ──
-  useEffect(() => {
-    const here = () => getMode() === "agents" && !!root.current?.getClientRects().length && !document.querySelector("[role=dialog][aria-modal=true]");
-    const key = (e: KeyboardEvent) => {
-      if (!here()) return;
+  // The table's tab actions (keybindings/model.ts), caught on the way down so a terminal or the page doesn't take them first. A key
+  // that has nothing to do here (the Agents view isn't showing, a dialog is open) is the next rule's.
+  useKeyAction(
+    ["tab.next", "tab.previous", "tab.recent", "tab.close", "tab.closeFiles", "tab.details", "tab.splitRight", "tab.new", "file.open"],
+    (e, id) => {
+      const here = getMode() === "agents" && !!root.current?.getClientRects().length && !document.querySelector("[role=dialog][aria-modal=true]");
+      if (!here) return false;
       // On a Mac, Ctrl with a letter in a terminal is the shell's: Ctrl+W deletes a word, Ctrl+P is the line before. The tab bar took
-      // them as its own, so Ctrl+W closed the terminal tab mid-command (the 2026-12-10 sweep). ⌘ is the app's there.
-      if (e.ctrlKey && !e.metaKey && /Mac/i.test(navigator.platform) && (e.target as Element | null)?.closest?.(".xterm")) return;
-      const mod = e.metaKey || e.ctrlKey;
+      // them as its own, so Ctrl+W closed the terminal tab mid-command (the 2026-12-10 sweep). ⌘ is the app's there. (The table's Mac
+      // keys are ⌘, so this is for a Ctrl a person bound.)
+      if (e.ctrlKey && !e.metaKey && /Mac/i.test(navigator.platform) && (e.target as Element | null)?.closest?.(".xterm")) return false;
       const l = live.current;
       const g = l.groups[l.focus];
       const stop = () => (e.preventDefault(), e.stopImmediatePropagation());
-      // ⌘⇧] and ⌘⇧[: along the focused group, round from the end. By the key, not the character: ⇧ makes them } and {.
-      if (mod && e.shiftKey && !e.altKey && (e.code === "BracketRight" || e.code === "BracketLeft")) return void (stop(), change((x) => L.step(x, e.code === "BracketRight" ? 1 : -1)));
-      // ⌃Tab: the tab used before, in the focused group. With none, it is left to the app: the session before (App.tsx).
-      if (e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.key === "Tab") {
-        const back = L.lastUsed(l);
-        if (back) return void (stop(), change((x) => L.activate(x, back)));
-        return;
+      switch (id) {
+        // ⌘⇧] and ⌘⇧[: along the focused group, round from the end.
+        case "tab.next":
+        case "tab.previous":
+          return void (stop(), change((x) => L.step(x, id === "tab.next" ? 1 : -1)));
+        // ⌃Tab: the tab used before, in the focused group. With none, it is left to the app: the session before (App.tsx).
+        case "tab.recent": {
+          const back = L.lastUsed(l);
+          if (!back) return false;
+          return void (stop(), change((x) => L.activate(x, back)));
+        }
+        // ⌘W closes the tab, never the window; ⌥⌘W every file. The chat's tab isn't closed by a key: a thread closes from its tab's ×.
+        case "tab.close": {
+          stop();
+          const t = g?.tabs.find((x) => x.id === g.active);
+          if (t && L.closable(t)) closeTab(t.id);
+          return;
+        }
+        case "tab.closeFiles":
+          stop();
+          return void change(L.closeFiles);
+        // ⌘I: the Thread tab, in front and with the keyboard, its group opened again if it was collapsed (it opened and closed the
+        // card over the chat before the card was a tab).
+        case "tab.details":
+          if (!cardNow.current) return false;
+          stop();
+          change((x) => L.activate(x, L.CARD_ID));
+          requestAnimationFrame(() => root.current?.querySelector<HTMLElement>(`[data-tab="${L.CARD_ID}"]`)?.focus());
+          return;
+        // ⌘\: split right.
+        case "tab.splitRight":
+          stop();
+          if (L.canSplit(l, l.focus) && !l.groups[l.focus]?.tabs.every(isPane)) change((x) => L.split(x, x.focus, "right"));
+          // A group of threads, or of one tab: the next thread of the project beside them (split-layout.tsx).
+          else split.addPane();
+          return;
+        // ⌘T: a new thread in the project (⌘N still does too); where a browser page is in front of the focused group, a new page beside
+        // it, as a browser's ⌘T.
+        case "tab.new":
+          stop();
+          if (g?.active?.startsWith("browser:")) return void change((x) => L.open(x, { kind: "browser", fresh: true }, { where: x.focus }));
+          return void newThread();
+        // ⌘P: a file of the folder, as a tab beside the chat; not from inside the side panel, whose Files tab has its own.
+        case "file.open":
+          if (document.activeElement?.closest("aside.bench-panel")) return false;
+          stop();
+          setQuick((q) => (q ? null : { where: "beside" }));
+          return;
       }
-      // ⌘W closes the tab, never the window; ⌥⌘W every file. The chat's tab isn't closed by a key: a thread closes from its tab's ×.
-      if (mod && !e.shiftKey && e.code === "KeyW") {
-        stop();
-        if (e.altKey) return void change(L.closeFiles);
-        const t = g?.tabs.find((x) => x.id === g.active);
-        if (t && L.closable(t)) closeTab(t.id);
-        return;
-      }
-      // ⌘I: the Thread tab, in front and with the keyboard, its group opened again if it was collapsed (it opened and closed the
-      // card over the chat before the card was a tab).
-      if (cardNow.current && mod && !e.shiftKey && !e.altKey && e.code === "KeyI") {
-        stop();
-        change((x) => L.activate(x, L.CARD_ID));
-        requestAnimationFrame(() => root.current?.querySelector<HTMLElement>(`[data-tab="${L.CARD_ID}"]`)?.focus());
-        return;
-      }
-      // ⌘\: split right.
-      if (mod && !e.shiftKey && !e.altKey && e.code === "Backslash") {
-        stop();
-        if (L.canSplit(l, l.focus) && !l.groups[l.focus]?.tabs.every(isPane)) change((x) => L.split(x, x.focus, "right"));
-        // A group of threads, or of one tab: the next thread of the project beside them (split-layout.tsx).
-        else split.addPane();
-        return;
-      }
-      // ⌘T: a new thread in the project (⌘N still does too); where a browser page is in front of the focused group, a new page beside
-      // it, as a browser's ⌘T.
-      if (mod && !e.shiftKey && !e.altKey && e.code === "KeyT") {
-        stop();
-        if (g?.active?.startsWith("browser:")) return void change((x) => L.open(x, { kind: "browser", fresh: true }, { where: x.focus }));
-        return void newThread();
-      }
-      // ⌘P: a file of the folder, as a tab beside the chat; not from inside the side panel, whose Files tab has its own.
-      if (mod && !e.shiftKey && !e.altKey && e.code === "KeyP") {
-        if (document.activeElement?.closest("aside.bench-panel")) return;
-        stop();
-        setQuick((q) => (q ? null : { where: "beside" }));
-      }
-    };
-    addEventListener("keydown", key, true);
-    return () => removeEventListener("keydown", key, true);
-  }, [change, newThread]);
+    },
+    { phase: "capture" },
+  );
 
   // ── drawing ──
   const strip = p.strip;
@@ -818,6 +834,13 @@ export function TabGroups(p: TabGroupsProps) {
   );
 
   /** A bar: the threads first where the chat is, then the group's tabs, + and ···, and the header's buttons at the top right. */
+  // New tab here: a group's bar has it, and so does another thread's pane, whose header turns into a bar of tabs once one is added
+  // (Arun, 2026-12-15: "making the threads view thing also a tab group", a pane beside could add nothing).
+  const plusButton = (gid: string) => (
+    <span className="tg-plus-wrap" ref={(el) => void (el ? plusEls.current.set(gid, el.querySelector("button") ?? el) : plusEls.current.delete(gid))}>
+      <MenuButton icon="plus" label="New tab here" className="tg-act tg-plus" items={plusItems(gid)} width={248} />
+    </span>
+  );
   const bar = (gid: string, tabs: { tab: L.Tab; group: string }[], focused: boolean, withEnd: boolean, lead: ReactNode, first = withEnd) => (
     <div className={`tg-bar${focused ? " focus" : ""}`} data-group={gid} data-lead={first ? "" : undefined} data-trail={withEnd ? "" : undefined} onDragOver={(e) => barOver(e, gid)} onDrop={dropped}>
       <div
@@ -835,9 +858,7 @@ export function TabGroups(p: TabGroupsProps) {
         {tabs.filter(({ tab, group }) => tab.kind !== "thread" && !(lead && tab.kind === "chat" && group === threadAt && listed.includes(tab.key))).map(({ tab, group }) => tabView(tab, group, layout.groups[group]?.active === tab.id && (!narrow || group === layout.focus)))}
       </div>
       <div className="tg-acts">
-        <span className="tg-plus-wrap" ref={(el) => void (el ? plusEls.current.set(gid, el.querySelector("button") ?? el) : plusEls.current.delete(gid))}>
-          <MenuButton icon="plus" label="New tab here" className="tg-act tg-plus" items={plusItems(gid)} width={248} />
-        </span>
+        {plusButton(gid)}
         <MenuButton icon="more" label="This group" className="tg-act tg-more" items={groupItems(gid)} width={248} />
         {/* The Thread tab's group collapses, as the side panel did, and the chat takes its room (Arun, 2026-12-05: "ok i think it
             should be opened by default but also collapsable as well..."). */}
@@ -898,7 +919,11 @@ export function TabGroups(p: TabGroupsProps) {
               onClose={() => closeTab(g.tabs[0]!.id)}
               onOpen={() => dispatchEvent(new CustomEvent("friday:open-session", { detail: { sid: g.tabs[0]!.key, ...(g.tabs[0]!.invite ? { invite: g.tabs[0]!.invite } : {}) } }))}
               items={() => split.paneItems(gid)}
+              plus={plusButton(gid)}
               needsAt={split.needsAt}
+              onDragOver={(e) => headOver(e, gid)}
+              onDrop={dropped}
+              dropX={drop?.zone === "bar" && drop.bar === gid ? (drop.x ?? 0) : null}
               lead={leadGroup === gid}
               trail={endGroup === gid}
               end={endGroup === gid ? <div className="tg-end" ref={endRef} /> : undefined}

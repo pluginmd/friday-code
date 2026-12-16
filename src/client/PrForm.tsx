@@ -1,18 +1,19 @@
 import { useEffect, useState } from "react";
-import { ChevronDownIcon, ChevronRightIcon, PlayIcon } from "lucide-react";
+import { ChevronDownIcon, PlayIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { Input } from "@/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Switch } from "@/components/ui/switch";
-import { Textarea } from "@/components/ui/textarea";
+import { Button as UiButton, buttonVariants } from "@/components/ui/button";
+import { Select } from "@/components/affect/select";
+import { Switch } from "@/components/affect/switch";
+import { TextArea } from "@/components/affect/text-area";
+import { TextField } from "@/components/affect/text-field";
+import { cn } from "@/lib/utils";
 import { act } from "./git-flow.js";
 import { useFlow, type FlowProps } from "./GitFlow.js";
 import { Icon } from "./icons.js";
-import { Skeleton } from "./ui.js";
+import { MenuButton, Skeleton } from "./ui.js";
 import { PrRows, usePrCraft } from "./eng/PrRows.js";
 import { STACK_ASK } from "../stack-plan.js";
+import { wordsOf } from "../forge/detect.js";
 
 /**
  * A short PR form before it goes up (Arun, 2026-12-05, item 4: "a PR form: title, a folding description filled from the session
@@ -37,6 +38,7 @@ const slug = (page: string) => (page.replace(/^https?:\/\/[^/]+/, "").replace(/[
 
 export function PrForm(p: FlowProps & { onClose: () => void }) {
   const f = useFlow(p);
+  const W = wordsOf(f.s?.forge?.kind);
   const [d, setD] = useState<Draft | null>(null);
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
@@ -63,8 +65,12 @@ export function PrForm(p: FlowProps & { onClose: () => void }) {
       live = false;
     };
   }, [p.sid, p.invite, f.laneId, dirQ]);
-  // ✦ on the title: the session's newest commit, as the form opened with it.
-  const retitle = () => d && setTitle(d.title);
+  // Write it for me: the title and the description again from the session, as the form opened with them.
+  const retitle = () => {
+    if (!d) return;
+    setTitle(d.title);
+    if (d.body) setBody(d.body);
+  };
   const s = f.s;
   const pushed = !!s?.upstream && !s.ahead;
   const others = (d?.branches ?? []).filter((b) => b !== d?.branch);
@@ -75,16 +81,21 @@ export function PrForm(p: FlowProps & { onClose: () => void }) {
   const files = p.state.diffs[f.laneId]?.files ?? [];
   const craft = usePrCraft(f.dir || f.engine?.cwd, { files, title, body, pictures: !!d?.proof || /!\[[^\]]*\]\(|<img\b|\.(png|gif|jpe?g|webp|mp4)\b/i.test(body) });
   const asDraft = draft || (!!craft.ways && !craft.ready);
-  const create = async () => {
+  const create = async (as: boolean = asDraft) => {
     if (!f.a || !title.trim()) return;
     setError("");
-    const ok = await act(f.a, "pr", { type: "folder.pr", title: title.trim(), body, base: stack !== NOTHING ? stack : into, ...(asDraft ? { draft: true } : {}) }, { title: "Pull request stopped", stage: "push" });
+    // Never an empty description: the session's own, else a line saying where it came from.
+    const text = body.trim() || d?.body?.trim() || `Changes from ${d?.branch || s?.branch || "this branch"}.`;
+    const ok = await act(f.a, "pr", { type: "folder.pr", title: title.trim(), body: text, base: stack !== NOTHING ? stack : into, ...(as ? { draft: true } : {}) }, { title: "Pull request stopped", stage: "push" });
     if (ok) {
       dispatchEvent(new CustomEvent("friday:notice", { detail: "Pull request opened." }));
       p.onClose();
     }
   };
   const clips = d?.proof ? [...(d.proof.before ? [`${slug(d.proof.page)}-before.gif`] : []), `${slug(d.proof.page)}-after.gif`] : [];
+  const lines = p.state.diffs[f.laneId]?.files ?? [];
+  const adds = lines.reduce((n, x) => n + (x.additions ?? 0), 0);
+  const dels = lines.reduce((n, x) => n + (x.deletions ?? 0), 0);
   return (
     <section className="gf-pr" aria-label="Create pull request">
       <header className="gf-pr-head">
@@ -92,10 +103,29 @@ export function PrForm(p: FlowProps & { onClose: () => void }) {
           <Icon name="gitBranch" size={12} />
           {d?.branch || s?.branch || ""}
         </span>
-        {s && <Badge className={pushed ? "gf-green" : "gf-amber"}>{pushed ? "pushed" : s.upstream ? `${s.ahead} to push` : "not pushed"}</Badge>}
+        <span className="gf-into">→ {into || d?.base || "main"}</span>
         <span className="gf-grow" />
-        {!!d?.commits && <span className="gf-mono gf-quiet">{d.commits} {d.commits === 1 ? "commit" : "commits"}</span>}
+        {(adds > 0 || dels > 0) && (
+          <span className="gx-nums">
+            <span className="diff-add">+{adds}</span>
+            <span className="diff-del">−{dels}</span>
+          </span>
+        )}
       </header>
+      <div className="gf-pr-title">
+        <h3>
+          <Icon name="gitPullRequest" size={14} /> New PR
+        </h3>
+        <span className="gf-pr-acts">
+          <UiButton type="button" variant="ghost" size="sm" className="gf-spark" disabled={!d} onClick={retitle} aria-label="Write it for me">
+            <Icon name="agent" size={14} />
+            Write it for me
+          </UiButton>
+          <UiButton type="button" variant="ghost" size="icon-xs" className="gf-spark" onClick={p.onClose} aria-label="Close" title="Close">
+            <Icon name="x" size={14} />
+          </UiButton>
+        </span>
+      </div>
       <div className="gf-pr-body">
         {!d && !error ? (
           <div className="gf-pr-wait" role="status" aria-label="Filling the form from the session">
@@ -105,73 +135,30 @@ export function PrForm(p: FlowProps & { onClose: () => void }) {
           </div>
         ) : (
           <>
-            <label className="gf-field">
-              <span>Title</span>
-              <span className="gf-input">
-                <Input value={title} onChange={(e) => setTitle(e.target.value)} aria-label="Title" />
-                <Button type="button" variant="ghost" size="icon-xs" className="gf-spark" aria-label="Write it" title="Write it" onClick={retitle}>
-                  <Icon name="agent" size={14} />
-                </Button>
-              </span>
-            </label>
-            <Collapsible open={open} onOpenChange={setOpen} className="gf-desc">
-              <CollapsibleTrigger className="gf-desc-head">
-                {open ? <ChevronDownIcon size={12} /> : <ChevronRightIcon size={12} />}
-                Description
-              </CollapsibleTrigger>
-              <CollapsibleContent className="gf-desc-body">
-                <Textarea value={body} onChange={(e) => setBody(e.target.value)} aria-label="Description" rows={6} />
-                {clips.length > 0 && (
-                  <div className="gf-clips" aria-label="Proof clips">
-                    {clips.map((c) => (
-                      <Badge key={c} variant="secondary" className="gf-clip">
-                        <PlayIcon size={10} />
-                        {c}
-                      </Badge>
-                    ))}
-                  </div>
-                )}
-              </CollapsibleContent>
-            </Collapsible>
-            <div className="gf-pair">
-              <label className="gf-field">
-                <span>Into</span>
-                <Select value={into} onValueChange={setInto} disabled={stack !== NOTHING}>
-                  <SelectTrigger className="gf-select gf-mono" aria-label="Into">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {intoOptions.map((b) => (
-                      <SelectItem key={b} value={b} className="gf-mono">
-                        {b}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </label>
-              <label className="gf-field">
-                <span>Stack on</span>
-                <Select value={stack} onValueChange={setStack}>
-                  <SelectTrigger className="gf-select" aria-label="Stack on">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value={NOTHING}>Nothing</SelectItem>
-                    {others
-                      .filter((b) => b !== into)
-                      .map((b) => (
-                        <SelectItem key={b} value={b} className="gf-mono">
-                          {b}
-                        </SelectItem>
-                      ))}
-                  </SelectContent>
-                </Select>
-              </label>
+            <TextField value={title} onChange={(e) => setTitle(e.target.value)} aria-label="Title" placeholder="Title" />
+            <TextArea value={body} onChange={(e) => setBody(e.target.value)} aria-label="Description" placeholder="Description" minRows={6} maxRows={14} />
+            {clips.length > 0 && (
+              <div className="gf-clips" aria-label="Proof clips">
+                {clips.map((c) => (
+                  <Badge key={c} variant="secondary" className="gf-clip">
+                    <PlayIcon size={10} />
+                    {c}
+                  </Badge>
+                ))}
+              </div>
+            )}
+            <div className="gf-base">
+              <span id="gf-base-l">Base branch</span>
+              <Select size="sm" className="gf-select" aria-label="Base branch" value={into} disabled={stack !== NOTHING} onChange={setInto} options={intoOptions.map((b) => ({ value: b, label: b }))} />
+              <span className="gf-grow" />
+              <Switch size="sm" placement="end" label="Draft" checked={asDraft} disabled={asDraft && !draft} onChange={(e) => setDraft(e.target.checked)} />
             </div>
-            <label className="gf-draft">
-              <Switch checked={asDraft} disabled={asDraft && !draft} onCheckedChange={setDraft} aria-label="Draft" />
-              Draft
-            </label>
+            {others.filter((b) => b !== into).length > 0 && (
+              <div className="gf-base">
+                <span>Stack on</span>
+                <Select size="sm" className="gf-select" aria-label="Stack on" value={stack} onChange={setStack} options={[{ value: NOTHING, label: "Nothing" }, ...others.filter((b) => b !== into).map((b) => ({ value: b, label: b }))]} />
+              </div>
+            )}
             <PrRows craft={craft} title={title} body={body} files={files.map((x) => x.path)} onTitle={setTitle} onBody={setBody} onStack={() => void f.tell(STACK_ASK).then((ok) => ok && p.onClose())} />
           </>
         )}
@@ -182,14 +169,25 @@ export function PrForm(p: FlowProps & { onClose: () => void }) {
         )}
       </div>
       <footer className="gf-pr-foot">
-        <Button type="button" variant="outline" onClick={p.onClose}>
-          Cancel
-        </Button>
-        <span className="gf-grow" />
-        <Button type="button" disabled={!d || !title.trim() || busy || !f.may} onClick={() => void create()}>
-          {busy ? <span className="spinner tiny" /> : <Icon name="gitPullRequest" size={14} />}
-          {busy ? "Opening…" : asDraft ? "Create draft pull request" : "Create pull request"}
-        </Button>
+        <div className="gf-actions">
+          <UiButton type="button" className="gf-go" disabled={!d || !title.trim() || busy || !f.may} onClick={() => void create()}>
+            {busy ? <span className="spinner tiny" /> : <Icon name="gitPullRequest" size={14} />}
+            {busy ? "Opening…" : asDraft ? `Create draft ${W.short}` : `Create ${W.short}`}
+          </UiButton>
+          <MenuButton
+            label={`More ways to create the ${W.short}`}
+            className={cn(buttonVariants({ variant: "default", size: "icon" }), "gf-caret")}
+            end
+            above
+            items={() => [
+              { label: "Create as draft", icon: "gitPullRequest", disabled: !d || !title.trim() || busy || !f.may, onSelect: () => void create(true) },
+              ...(asDraft ? [] : [{ label: `Create ${W.short}`, icon: "gitPullRequest" as const, disabled: !d || !title.trim() || busy || !f.may, onSelect: () => void create(false) }]),
+              { label: "Cancel", icon: "x", onSelect: p.onClose },
+            ]}
+          >
+            <ChevronDownIcon size={14} />
+          </MenuButton>
+        </div>
       </footer>
     </section>
   );

@@ -4,6 +4,7 @@ import { api } from "./api.js";
 import type { Identity } from "./storage.js";
 import { GO_AHEAD_WORDS, type GoAhead } from "../guardrails.js";
 import { refreshTeam, useTeamNow } from "./Teammates.js";
+import { rulesOf } from "../mate-rules.js";
 import "./spend.css";
 import "./decisions.css";
 
@@ -29,7 +30,9 @@ export function DecisionsPage({ identity, id, name }: { identity: Identity; id: 
   const [err, setErr] = useState("");
   const [only, setOnly] = useState("all");
   const t = useTeamNow();
-  const trust = (t?.teammates.find((m) => m.id === id)?.trust ?? got?.trust ?? []) as GoAhead[];
+  const mate = t?.teammates.find((m) => m.id === id);
+  // Its rules with no place named are what its trust was (mate-rules.ts rulesOf): the kinds it does on its own.
+  const trust = (mate ? rulesOf(mate).filter((r) => r.answer === "allow" && !r.where).map((r) => r.what) : (got?.trust ?? [])) as GoAhead[];
   useEffect(() => {
     let live = true;
     api<{ trust: GoAhead[]; decisions: Decision[] }>(identity, `/api/teammates/decisions?mate=${encodeURIComponent(id)}&days=30`)
@@ -62,7 +65,7 @@ export function DecisionsPage({ identity, id, name }: { identity: Identity; id: 
             ))}
           </ul>
         ) : (
-          <p className="sp-quiet">Nothing yet. {name} asks you before each go-ahead; after three yeses in a row to one kind, its card offers Always allow.</p>
+          <p className="sp-quiet">Nothing yet. {name} asks you before each go-ahead; its card's Always allow saves a rule for one place, listed under Rules.</p>
         )}
         <p className="sp-note">A go-ahead {name} is trusted with is said yes to for you, with a receipt in the chat. Sign-ins are always yours.</p>
       </section>

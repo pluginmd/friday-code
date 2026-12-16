@@ -24,7 +24,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, typ
 import { runClock } from "../step-words.js";
 import { StatusMark } from "./status-mark.js";
 
-export type Presence = "working" | "needs" | "queued" | "done" | "error" | "asleep" | "idle" | "limited";
+export type Presence = "working" | "checking" | "needs" | "queued" | "done" | "error" | "asleep" | "idle" | "limited";
 
 export function PresenceRing({ state, size, children, className = "", label, square = false }: {
   state: Presence;
@@ -104,7 +104,7 @@ export function StateRing({ state: now, title }: { state: Presence | null; title
   const mark = state === "error" ? "failed" : state;
   return (
     <span className="state-ring">
-      <StatusMark state={mark} title={title} label={title ?? { working: "Working", needs: "Needs you", failed: "Hit an error", queued: "Waiting" }[mark]} />
+      <StatusMark state={mark} title={title} label={title ?? { working: "Working", checking: "Checking", needs: "Needs you", failed: "Hit an error", queued: "Waiting" }[mark]} />
     </span>
   );
 }

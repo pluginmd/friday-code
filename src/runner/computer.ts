@@ -22,6 +22,11 @@ import type { MeshAnswer } from "./friday-mcp.js";
  *
  * Coordinates are the last screenshot's pixels, as the agent saw them; the picture is at most MAX_W wide, so a big screen costs
  * no more to look at than a laptop's.
+ *
+ * Safe to watch and take over (Arun, 2026-12-15, after OpenAI's Skydive): the person always wins. Mouse or keys used by them since
+ * the agent last looked, and the agent waits until they have left both alone a few seconds (or say carry on), then looks again
+ * rather than acting on a screen that may have changed. A click or key the agent says sends, posts, buys or deletes waits a few
+ * seconds first, as a review the person can stop. Each action is told, before it goes, as a ComputerEvent: where and what.
  */
 
 export type ComputerAction = "screenshot" | "click" | "double_click" | "right_click" | "move" | "drag" | "scroll" | "type" | "key" | "wait";
@@ -39,10 +44,116 @@ export interface ComputerAct {
   direction?: "up" | "down" | "left" | "right";
   amount?: number;
   seconds?: number;
+  /** A few words of what it does, as the person watching reads it ("Click Send"): shown where it acts. */
+  label?: string;
+  /** What it does that can't be taken back: it waits a few seconds first, for the person to stop it (commitKind). */
+  commits?: CommitKind;
 }
+
+/** Actions the person gets a few seconds to stop: they leave the computer, cost money or lose something. */
+export type CommitKind = "send" | "post" | "buy" | "delete";
+export const COMMIT_KINDS: CommitKind[] = ["send", "post", "buy", "delete"];
 
 /** The widest a screenshot is sent: a model reads no more than this, and a 5K screen at full size is five times the tokens. */
 export const MAX_W = 1280;
+
+/**
+ * How long things take, as one object the tests can shorten. hold: the person leaves the mouse and keys this long, and the agent
+ * goes on by itself. holdMax: still using it after this, and the agent is told to wait. review: the pause before a send, post,
+ * buy or delete. poll: how often the person's input is read while waiting.
+ */
+export const computerTiming = { holdMs: 3000, holdMaxMs: 45_000, reviewMs: 4000, pollMs: 200 };
+
+// ── what the person sees: each action, before it goes ──────────────────────────────────────────────────────────────────────────
+
+export interface Point {
+  x: number;
+  y: number;
+}
+
+/**
+ * Told as each action goes (onComputerEvent in this process; `screen.event` to the desktop app when
+ * it started this runner). Points are the mouse's: points on macOS (the desktop's own DIP), physical pixels on Windows, X's
+ * pixels on Linux. `lane` is the runner's key for the agent (session|lane), `name` the agent's.
+ * - act: about to act, at `at` (and `to`, a drag's end), `label` in a few words; `click` when it presses.
+ * - review: waiting until `deadline` (epoch ms) before a send, post, buy or delete; stopComputerReview stops it.
+ * - held: the person is using the mouse or keys, and the agent waits; resumed: it goes on (resumeComputer says so early).
+ * - done: the action ended, `ok` or not (stopped, refused, failed), in `ms`.
+ * - idle: nobody uses the computer through this lane any more.
+ */
+export type ComputerEvent =
+  | { type: "act"; id: string; lane: string; name: string | null; action: ComputerAction; at?: Point; to?: Point; label: string; click: boolean; ts: number }
+  | { type: "review"; id: string; lane: string; name: string | null; action: ComputerAction; at?: Point; label: string; kind: CommitKind; deadline: number }
+  | { type: "held"; lane: string; name: string | null; ts: number }
+  | { type: "resumed"; lane: string; ts: number }
+  | { type: "done"; id: string; lane: string; ok: boolean; ms: number }
+  | { type: "idle"; lane: string };
+
+/** Who an action is for: the runner's key for the lane, and the agent's name, as the bar shows it. */
+export interface ComputerWho {
+  lane: string;
+  name: string | null;
+}
+
+const listeners = new Set<(e: ComputerEvent) => void>();
+/** Told of every ComputerEvent in this process; returns what takes it off again. */
+export function onComputerEvent(fn: (e: ComputerEvent) => void): () => void {
+  listeners.add(fn);
+  return () => void listeners.delete(fn);
+}
+function emit(e: ComputerEvent): void {
+  for (const f of listeners) {
+    try {
+      f(e);
+    } catch {
+      // A listener's mistake isn't the action's.
+    }
+  }
+  if (!driver && viaDesktop()) process.send!({ kind: "screen.event", event: e });
+  // The suite's stand-in screen: what would be drawn, written beside its steps (e2e/local-computer-takeover.spec.ts).
+  if (fake()) void import("node:fs/promises").then(({ appendFile }) => appendFile(`${fake()}.events`, JSON.stringify(e) + "\n")).catch(() => {});
+}
+
+/** A wait that a resume or a stop ends early. */
+const wakers = new Set<() => void>();
+function nap(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const done = () => (clearTimeout(t), wakers.delete(done), signal?.removeEventListener("abort", done), resolve());
+    const t = setTimeout(done, ms);
+    wakers.add(done);
+    signal?.addEventListener("abort", done, { once: true });
+  });
+}
+const wakeAll = () => [...wakers].forEach((w) => w());
+
+/** Said carry on: an agent waiting on the person goes on now, without the few seconds of quiet. */
+let resumedAt = 0;
+export function resumeComputer(): void {
+  resumedAt = Date.now();
+  wakeAll();
+}
+
+/** The review under way, if one is: stopComputerReview ends it, and its action isn't done. */
+let reviewing: { stopped: boolean } | null = null;
+export function stopComputerReview(): boolean {
+  if (!reviewing) return false;
+  reviewing.stopped = true;
+  wakeAll();
+  return true;
+}
+
+/** The desktop app's carry on and stop, when it started this runner (desktop-screen.ts sends them). */
+let controlling = false;
+function listenControl(): void {
+  if (controlling || driver || !viaDesktop()) return;
+  controlling = true;
+  process.on("message", (m: unknown) => {
+    const kind = (m as { kind?: unknown } | null)?.kind;
+    if (kind === "screen.review.stop") stopComputerReview();
+    else if (kind === "screen.resume") resumeComputer();
+  });
+  process.channel?.unref();
+}
 
 // ── whether it's on, on this computer ───────────────────────────────────────────────────────────────────────────────────────
 
@@ -58,9 +169,24 @@ export async function computerUseOn(): Promise<boolean> {
   }
 }
 
-export async function setComputerUse(on: boolean): Promise<void> {
+/**
+ * Full access (Arun, 2026-12-15: "giving full access for computer use for the crew to click around"): agents and the crew use
+ * the screen without asking first in each session. The bar with Stop still shows, and a Stop pressed there still makes it ask.
+ */
+export async function computerUseFull(): Promise<boolean> {
+  try {
+    const j = JSON.parse(await readFile(settingFile(), "utf8")) as { on?: unknown; full?: unknown };
+    return j.on === true && j.full === true;
+  } catch {
+    return false;
+  }
+}
+
+/** On or off, and whether it asks first (`full` absent: as it was). */
+export async function setComputerUse(on: boolean, full?: boolean): Promise<void> {
   await mkdir(stateDir(), { recursive: true });
-  await writeFile(settingFile(), JSON.stringify({ on, at: Date.now() }, null, 2));
+  const keep = full ?? (await readFile(settingFile(), "utf8").then((t) => (JSON.parse(t) as { full?: unknown }).full === true, () => false));
+  await writeFile(settingFile(), JSON.stringify({ on, full: keep, at: Date.now() }, null, 2));
 }
 
 // ── the screen ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -72,6 +198,8 @@ export interface Screen {
   width: number;
   height: number;
   bounds: { x: number; y: number; width: number; height: number };
+  /** When it was taken (epoch ms): the person's input after it means the agent's points may be out of date. */
+  at?: number;
 }
 
 /** A point in the last screenshot, in the mouse's coordinates: scaled up from the picture, kept on the screen. */
@@ -138,6 +266,7 @@ function desktopAsk(kind: string, body: Record<string, unknown>, ms = 15_000): P
 export function sayUsing(lane: string, name: string | null): void {
   if (driver) driver.using(lane, name);
   else if (viaDesktop()) process.send!({ kind: "screen.using", lane, name });
+  if (!name) emit({ type: "idle", lane });
 }
 
 /** The bar lets clicks through while the agent's mouse acts (ScreenDriver.acting). */
@@ -170,6 +299,12 @@ const fake = () => process.env.FRIDAY_COMPUTER_FAKE || "";
 const BLANK = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
 
 export async function screenshot(): Promise<Screen | { error: string }> {
+  const at = Date.now();
+  const s = await capture();
+  return "data" in s ? { ...s, at } : s;
+}
+
+async function capture(): Promise<Screen | { error: string }> {
   if (fake()) return { data: BLANK, mimeType: "image/png", width: 1280, height: 800, bounds: { x: 0, y: 0, width: 2560, height: 1600 } };
   if (hasDesktop()) {
     const r = await desk("screen.capture", { maxWidth: MAX_W });
@@ -217,16 +352,17 @@ async function psFile(name: string, script: string): Promise<string> {
 async function nativeShot(): Promise<Screen> {
   const dir = path.join(tmpdir(), `friday-screen-${process.pid}`);
   await mkdir(dir, { recursive: true });
-  const file = path.join(dir, `${Date.now()}.png`);
+  const file = path.join(dir, `${Date.now()}.${process.platform === "darwin" ? "jpg" : "png"}`);
   try {
     if (process.platform === "darwin") {
-      const r = await run("screencapture", ["-x", "-m", "-t", "png", file]);
+      // A JPEG, scaled and squeezed in one sips: measured 2026-12-15 on a 1920×1080 screen, 115 ms and 170 KB against the PNG's
+      // 195 ms and 730 KB (and the screen's size read once a while, not an osascript each time: 90 ms more).
+      const [r, b] = await Promise.all([run("screencapture", ["-x", "-m", "-t", "jpg", file]), macBounds()]);
       if (r.code !== 0) throw new Error(`screencapture: ${r.err.trim() || r.code}. Allow Friday under System Settings › Privacy & Security › Screen Recording.`);
-      const b = await macBounds();
       // Its pixels, not its points: a Retina screen 1,280 points wide is 2,560 pixels.
-      if ((await pngSize(file)).width > MAX_W) await run("sips", ["--resampleWidth", String(MAX_W), file]);
-      const px = await pngSize(file);
-      return { data: (await readFile(file)).toString("base64"), mimeType: "image/png", width: px.width, height: px.height, bounds: b };
+      if ((await imageSize(file)).width > MAX_W) await run("sips", ["--resampleWidth", String(MAX_W), "-s", "formatOptions", "80", file]);
+      const px = await imageSize(file);
+      return { data: (await readFile(file)).toString("base64"), mimeType: "image/jpeg", width: px.width, height: px.height, bounds: b };
     }
     if (process.platform === "win32") {
       const script = await psFile("screen", winShotScript(file, MAX_W));
@@ -278,9 +414,40 @@ async function pngSize(file: string): Promise<{ width: number; height: number }>
   return { width: b.readUInt32BE(16), height: b.readUInt32BE(20) };
 }
 
+/** A PNG's or a JPEG's size, from its header. */
+async function imageSize(file: string): Promise<{ width: number; height: number }> {
+  const b = await readFile(file);
+  const j = jpegSize(b);
+  if (j) return j;
+  return pngSize(file);
+}
+
+/** A JPEG's size, from its frame header (SOFn); null when it isn't one. */
+export function jpegSize(b: Buffer): { width: number; height: number } | null {
+  if (b.length < 4 || b[0] !== 0xff || b[1] !== 0xd8) return null;
+  let i = 2;
+  while (i + 8 < b.length) {
+    if (b[i] !== 0xff) return null;
+    const m = b[i + 1]!;
+    // Fill bytes, and the markers that stand alone.
+    if (m === 0xff || m === 0x01 || (m >= 0xd0 && m <= 0xd7)) {
+      i++;
+      continue;
+    }
+    if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) return { height: b.readUInt16BE(i + 5), width: b.readUInt16BE(i + 7) };
+    i += 2 + b.readUInt16BE(i + 2);
+  }
+  return null;
+}
+
+/** The main screen's size in points, read again after a while (a display plugged in or out). */
+let macBoundsAt: { b: Screen["bounds"]; at: number } | null = null;
 async function macBounds(): Promise<Screen["bounds"]> {
+  if (macBoundsAt && Date.now() - macBoundsAt.at < 30_000) return macBoundsAt.b;
   const r = await run("osascript", ["-l", "JavaScript", "-e", "ObjC.import('AppKit'); const f = $.NSScreen.screens.objectAtIndex(0).frame; JSON.stringify({ x: 0, y: 0, width: f.size.width, height: f.size.height })"]);
-  return JSON.parse(r.out.toString().trim()) as Screen["bounds"];
+  const b = JSON.parse(r.out.toString().trim()) as Screen["bounds"];
+  macBoundsAt = { b, at: Date.now() };
+  return b;
 }
 
 /** Windows: the primary screen, at most `max` wide, to `file`; prints its bounds in the mouse's coordinates. */
@@ -507,6 +674,10 @@ public static class FridayInput {
   [DllImport("user32.dll", SetLastError=true)] public static extern uint SendInput(uint n, INPUT[] inputs, int size);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [StructLayout(LayoutKind.Sequential)] public struct LASTINPUTINFO { public uint cbSize; public uint dwTime; }
+  [DllImport("user32.dll")] public static extern bool GetLastInputInfo(ref LASTINPUTINFO p);
+  // Milliseconds since the last input of anyone's (the person's, or this script's own SendInput): -1 when Windows won't say.
+  public static long Idle() { var l = new LASTINPUTINFO(); l.cbSize = (uint)Marshal.SizeOf(typeof(LASTINPUTINFO)); if (!GetLastInputInfo(ref l)) return -1; return (long)unchecked((uint)Environment.TickCount - l.dwTime); }
   public static void Mouse(uint flags, int data) { var i = new INPUT(); i.type = 0; i.u.mi.dwFlags = flags; i.u.mi.mouseData = data; SendInput(1, new INPUT[] { i }, Marshal.SizeOf(typeof(INPUT))); }
   public static void Key(ushort vk, bool up) { var i = new INPUT(); i.type = 1; i.u.ki.wVk = vk; i.u.ki.dwFlags = up ? 2u : 0u; SendInput(1, new INPUT[] { i }, Marshal.SizeOf(typeof(INPUT))); }
   // Every character of a piece as one SendInput: one call a character (and a sleep between) took a minute for a page of text.
@@ -520,8 +691,10 @@ while ($true) {
   $line = [Console]::In.ReadLine()
   if ($null -eq $line) { break }
   try {
+    $out = 'ok'
     foreach ($o in (ConvertFrom-Json $line)) {
       switch ($o.t) {
+        'idle' { $out = 'ok ' + [FridayInput]::Idle() }
         'pause' { Start-Sleep -Milliseconds $o.ms }
         'move' { [void][FridayInput]::SetCursorPos($o.x, $o.y) }
         'down' { if ($o.b -eq 'right') { [FridayInput]::Mouse(8, 0) } else { [FridayInput]::Mouse(2, 0) } }
@@ -532,7 +705,7 @@ while ($true) {
         'text' { for ($i = 0; $i -lt $o.s.Length; $i += 64) { [FridayInput]::Text($o.s.Substring($i, [Math]::Min(64, $o.s.Length - $i))); Start-Sleep -Milliseconds 10 } }
       }
     }
-    [Console]::Out.WriteLine('ok')
+    [Console]::Out.WriteLine($out)
   } catch { [Console]::Out.WriteLine('err ' + $_.Exception.Message) }
 }
 `;
@@ -591,29 +764,102 @@ export async function perform(ops: Op[], platform: NodeJS.Platform = process.pla
   }
   if (platform === "win32") {
     const steps = ops.map((o) => (o.t === "key" ? { t: "key", vk: winVk(o.key), mods: o.mods.map((m) => WIN_MOD[m]) } : o));
-    const w = await winShell();
-    await Promise.race([w.ready, new Promise((r) => setTimeout(r, 20_000))]);
-    const line = await new Promise<string>((resolve) => {
-      // Long enough for what it was given: its pauses, and its text at about a millisecond a character.
-      const ms = 30_000 + ops.reduce((t, o) => t + (o.t === "pause" ? o.ms : o.t === "text" ? o.s.length : 0), 0);
-      const timer = setTimeout(() => done("err PowerShell didn't answer"), ms);
-      // Stopped: the PowerShell goes, and what it was typing with it; the next action starts another.
-      const stop = () => (w.p.kill(), done("err Stopped."));
-      signal?.addEventListener("abort", stop, { once: true });
-      function done(l: string) {
-        clearTimeout(timer);
-        signal?.removeEventListener("abort", stop);
-        const i = w.queue.indexOf(done);
-        if (i >= 0) w.queue.splice(i, 1);
-        resolve(l);
-      }
-      w.queue.push(done);
-      // Plain ASCII on the line, every other character as \\u: PowerShell reads its input in the console's old code page.
-      w.p.stdin.write(asciiJson(steps) + "\n");
-    });
-    return line === "ok" ? null : line.replace(/^err /, "Windows didn't take it: ");
+    // Long enough for what it was given: its pauses, and its text at about a millisecond a character.
+    const line = await winLine(steps, 30_000 + ops.reduce((t, o) => t + (o.t === "pause" ? o.ms : o.t === "text" ? o.s.length : 0), 0), signal);
+    return /^ok\b/.test(line) ? null : line.replace(/^err /, "Windows didn't take it: ");
   }
   return linuxPerform(ops, signal);
+}
+
+/** One line of steps to the kept-open PowerShell, and its answer ("ok", "ok <idle ms>", or "err …"). */
+async function winLine(steps: unknown[], ms: number, signal?: AbortSignal): Promise<string> {
+  const w = await winShell();
+  await Promise.race([w.ready, new Promise((r) => setTimeout(r, 20_000))]);
+  return new Promise<string>((resolve) => {
+    const timer = setTimeout(() => done("err PowerShell didn't answer"), ms);
+    // Stopped: the PowerShell goes, and what it was typing with it; the next action starts another.
+    const stop = () => (w.p.kill(), done("err Stopped."));
+    signal?.addEventListener("abort", stop, { once: true });
+    function done(l: string) {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", stop);
+      const i = w.queue.indexOf(done);
+      if (i >= 0) w.queue.splice(i, 1);
+      resolve(l);
+    }
+    w.queue.push(done);
+    // Plain ASCII on the line, every other character as \\u: PowerShell reads its input in the console's old code page.
+    w.p.stdin.write(asciiJson(steps) + "\n");
+  });
+}
+
+// ── the person's own mouse and keys ──────────────────────────────────────────────────────────────────────────────────────────
+
+/** Tests: where the person's input is read from instead of the system (null puts the system back). */
+let idleSource: (() => Promise<number | null>) | null = null;
+export function setIdleSource(fn: (() => Promise<number | null>) | null): void {
+  idleSource = fn;
+}
+
+/**
+ * Milliseconds since anyone last used the mouse or keys on this computer, or null when it can't say (Wayland, a Linux without
+ * xprintidle): then nobody is waited on. Read in a few tens of milliseconds: macOS's HID idle time from ioreg (an osascript
+ * takes twice as long to start), Windows' GetLastInputInfo through the PowerShell that is open anyway, X's from xprintidle.
+ * The stand-in screen (FRIDAY_COMPUTER_FAKE) reads `<file>.person`: when the person last used it, in epoch ms, or later than now
+ * for someone using it still.
+ */
+export async function idleMs(): Promise<number | null> {
+  if (idleSource) return idleSource();
+  try {
+    if (fake()) {
+      const t = Number((await readFile(`${fake()}.person`, "utf8")).trim());
+      return Number.isFinite(t) && t > 0 ? Math.max(0, Date.now() - t) : null;
+    }
+    if (process.platform === "darwin") {
+      const r = await run("ioreg", ["-c", "IOHIDSystem", "-d", "4", "-r", "-k", "HIDIdleTime"], { timeout: 3000 });
+      const m = /"HIDIdleTime" = (\d+)/.exec(r.out.toString());
+      return m ? Math.round(Number(m[1]) / 1e6) : null;
+    }
+    if (process.platform === "win32") {
+      const m = /^ok (\d+)$/.exec(await winLine([{ t: "idle" }], 5000));
+      return m ? Number(m[1]) : null;
+    }
+    if (waylandSession()) return null;
+    const r = await run("xprintidle", [], { timeout: 3000 });
+    return r.code === 0 && /^\d+\s*$/.test(r.out.toString()) ? Number(r.out.toString().trim()) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** When Friday's own input last ended: the person's is whatever comes after it. */
+let ourInputAt = 0;
+/** Slack for the system's own clock and Friday's last event reaching it. */
+const SLACK_MS = 150;
+
+/** When the person last used the mouse or keys, if it was after `since` (and after Friday's own input); null when they haven't, or it can't be told. */
+async function personSince(since: number): Promise<number | null> {
+  const idle = await idleMs();
+  if (idle === null) return null;
+  const at = Date.now() - idle;
+  return at > since && at > ourInputAt + SLACK_MS ? at : null;
+}
+
+/**
+ * The person is using the computer: wait until they have left the mouse and keys alone for computerTiming.holdMs, or said carry on,
+ * or stopped it, or at most holdMaxMs. How it ended.
+ */
+async function holdForPerson(signal?: AbortSignal): Promise<"quiet" | "resumed" | "stopped" | "busy"> {
+  const start = Date.now();
+  const asked = resumedAt;
+  for (;;) {
+    if (signal?.aborted) return "stopped";
+    if (resumedAt !== asked) return "resumed";
+    const idle = await idleMs();
+    if (idle === null || idle >= computerTiming.holdMs) return "quiet";
+    if (Date.now() - start >= computerTiming.holdMaxMs) return "busy";
+    await nap(Math.min(computerTiming.pollMs, computerTiming.holdMs - idle), signal);
+  }
 }
 
 /** A Wayland desktop (GNOME, KDE and most new ones), where DISPLAY is often set too, for XWayland's windows only. */
@@ -683,14 +929,120 @@ export const OS_NAME: Record<string, string> = { darwin: "macOS", win32: "Window
  * One `computer` call, done here: the action, a moment for the screen to settle, and the screen as it is now as the answer, so
  * the agent sees what its action did without asking again. `last` is the screenshot its points are read against.
  */
-export async function act(a: ComputerAct, last: Screen | null, signal?: AbortSignal): Promise<{ answer: MeshAnswer; screen: Screen | null }> {
+export async function act(a: ComputerAct, last: Screen | null, signal?: AbortSignal, who: ComputerWho = { lane: "", name: null }): Promise<{ answer: MeshAnswer; screen: Screen | null }> {
+  listenControl();
   // One action at a time, whoever asks: two agents' clicks and typing mixed on one screen (and the clipboard a paste borrows) did
   // neither's work.
-  const turn = actQueue.then(() => actNow(a, last, signal));
+  const turn = actQueue.then(() => actNow(a, last, signal, who));
   actQueue = turn.then(() => undefined, () => undefined);
   return turn;
 }
 let actQueue: Promise<void> = Promise.resolve();
+
+/** An action in a few words, as the person watching reads it: the agent's own label, or one made from the action. */
+export function labelFor(a: ComputerAct): string {
+  const own = a.label?.replace(/\s+/g, " ").trim();
+  if (own) return own.length > 60 ? own.slice(0, 59).trimEnd() + "…" : own;
+  const t = (a.text ?? "").replace(/\s+/g, " ").trim();
+  switch (a.action) {
+    case "click":
+      return "Click";
+    case "double_click":
+      return "Double-click";
+    case "right_click":
+      return "Right-click";
+    case "move":
+      return "Point";
+    case "drag":
+      return "Drag";
+    case "scroll":
+      return `Scroll ${a.direction ?? "down"}`;
+    case "type":
+      return `Type “${t.length > 24 ? t.slice(0, 23).trimEnd() + "…" : t}”`;
+    case "key":
+      return `Press ${a.keys ?? ""}`.trim();
+    case "wait":
+      return "Wait";
+    case "screenshot":
+      return "Look at the screen";
+  }
+}
+
+/**
+ * Whether an action sends, posts, buys or deletes, so it waits a few seconds for the person to stop it: what the agent says
+ * (commits), or its label's words. Only a click or a key press commits anything: typing and pointing don't.
+ */
+export function commitKind(a: ComputerAct): CommitKind | null {
+  if (a.action !== "click" && a.action !== "double_click" && a.action !== "key") return null;
+  if (a.commits && COMMIT_KINDS.includes(a.commits)) return a.commits;
+  const l = a.label ?? "";
+  if (/\b(delete|remove|trash|erase|discard|uninstall|empty trash)\b/i.test(l)) return "delete";
+  if (/\b(buy|purchase|pay|checkout|check out|place order|subscribe|donate)\b/i.test(l)) return "buy";
+  if (/\b(post|publish|tweet)\b/i.test(l)) return "post";
+  if (/\b(send|submit)\b/i.test(l)) return "send";
+  return null;
+}
+
+/** How long the screen is given to settle before it is looked at again: an app answers a key or a click slower than a scroll. */
+export const SETTLE_MS: Record<ComputerAction, number> = { screenshot: 0, wait: 0, move: 120, scroll: 250, type: 250, key: 350, click: 450, double_click: 450, right_click: 450, drag: 450 };
+
+/** How long one action took, in its parts: waiting on the person, doing it, settling, and the screenshot after. */
+export interface ActTiming {
+  action: ComputerAction;
+  waitMs: number;
+  doMs: number;
+  settleMs: number;
+  shotMs: number;
+  totalMs: number;
+}
+const timings: ActTiming[] = [];
+/** The last actions' timings (up to 50), and their averages: the loop's speed, screenshot to action. */
+export function computerSpeed(): { n: number; avg: Omit<ActTiming, "action">; last: ActTiming | null } {
+  const n = timings.length;
+  const sum = (k: keyof Omit<ActTiming, "action">) => (n ? Math.round(timings.reduce((t, x) => t + x[k], 0) / n) : 0);
+  return { n, avg: { waitMs: sum("waitMs"), doMs: sum("doMs"), settleMs: sum("settleMs"), shotMs: sum("shotMs"), totalMs: sum("totalMs") }, last: timings.at(-1) ?? null };
+}
+
+/**
+ * The person used the computer after the agent last looked: wait for them, then look again. With the screen just as it was, the
+ * action goes on (null); otherwise the agent gets the screen now and nothing is done, its points being for a screen that's gone.
+ * `strict`: never go on, for a send or a delete the person may have reached over to stop.
+ */
+async function waitForPerson(last: Screen | null, signal: AbortSignal | undefined, who: ComputerWho, why: string, strict: boolean): Promise<{ answer: MeshAnswer; screen: Screen | null } | null> {
+  emit({ type: "held", lane: who.lane, name: who.name, ts: Date.now() });
+  const how = await holdForPerson(signal);
+  emit({ type: "resumed", lane: who.lane, ts: Date.now() });
+  if (how === "stopped") return { answer: { output: "Stopped.", isError: true }, screen: last };
+  if (how === "busy") return { answer: { output: `The person is using the computer, so nothing was done. Wait a little and try again, or ask them in the chat.`, isError: true }, screen: last };
+  const s = await screenshot();
+  if ("error" in s) return { answer: { output: `${why}, so nothing was done, and the screen couldn't be seen after: ${s.error}`, isError: true }, screen: null };
+  if (!strict && last && s.data === last.data) return null;
+  return {
+    answer: { content: [{ type: "image", data: s.data, mimeType: s.mimeType }, { type: "text", text: `${why}, so nothing was done: Friday waited until they stopped. This is the screen now, ${s.width}×${s.height}: look again, and ask again against it if it's still right.` }] },
+    screen: s,
+  };
+}
+
+/** The few seconds before a send, post, buy or delete, for the person to stop it. Null when it may go. */
+async function reviewFirst(id: string, a: ComputerAct, kind: CommitKind, at: Point | undefined, last: Screen | null, signal: AbortSignal | undefined, who: ComputerWho): Promise<{ answer: MeshAnswer; screen: Screen | null } | null> {
+  const start = Date.now();
+  const deadline = start + computerTiming.reviewMs;
+  const mine = { stopped: false };
+  reviewing = mine;
+  emit({ type: "review", id, lane: who.lane, name: who.name, action: a.action, ...(at ? { at } : {}), label: labelFor(a), kind, deadline });
+  try {
+    while (Date.now() < deadline) {
+      await nap(Math.min(computerTiming.pollMs, deadline - Date.now()), signal);
+      if (signal?.aborted) return { answer: { output: "Stopped.", isError: true }, screen: last };
+      if (mine.stopped) return { answer: { output: `The person stopped this before it went, so it wasn't done (${labelFor(a)}). Don't do it again, another way either, unless they ask you to.`, isError: true }, screen: last };
+      // Their hand on the mouse or keys meanwhile: maybe to stop it. It waits for them, and then doesn't go by itself.
+      if (await personSince(start)) return waitForPerson(last, signal, who, "The person used the computer in the seconds before it went", true);
+    }
+    return null;
+  } finally {
+    if (reviewing === mine) reviewing = null;
+  }
+}
 
 /** macOS's Accessibility as the desktop app last said, for a few seconds: without it the system drops input and says nothing. */
 let macInput: { ok: boolean; at: number } | null = null;
@@ -702,9 +1054,31 @@ async function macInputOk(): Promise<boolean> {
   return macInput.ok;
 }
 
-async function actNow(a: ComputerAct, last: Screen | null, signal?: AbortSignal): Promise<{ answer: MeshAnswer; screen: Screen | null }> {
+async function actNow(a: ComputerAct, last: Screen | null, signal: AbortSignal | undefined, who: ComputerWho): Promise<{ answer: MeshAnswer; screen: Screen | null }> {
   if (signal?.aborted) return { answer: { output: "Stopped.", isError: true }, screen: last };
-  let ref = last;
+  const id = randomUUID();
+  const t0 = Date.now();
+  let ok = false;
+  let told = false;
+  const r = await actSteps(a, last, signal, who, id, () => (told = true)).then((x) => ((ok = !x.answer.isError), x));
+  if (told) emit({ type: "done", id, lane: who.lane, ok, ms: Date.now() - t0 });
+  return r;
+}
+
+/** Pauses only (a wait), in this process, stopped with the signal. */
+async function pauseHere(ops: Op[], signal?: AbortSignal): Promise<string | null> {
+  const ms = ops.reduce((t, o) => t + (o.t === "pause" ? o.ms : 0), 0);
+  await new Promise<void>((resolve) => {
+    const done = () => (clearTimeout(t), signal?.removeEventListener("abort", done), resolve());
+    const t = setTimeout(done, ms);
+    signal?.addEventListener("abort", done, { once: true });
+  });
+  return signal?.aborted ? "Stopped." : null;
+}
+
+async function actSteps(a: ComputerAct, last: Screen | null, signal: AbortSignal | undefined, who: ComputerWho, id: string, acting: () => void): Promise<{ answer: MeshAnswer; screen: Screen | null }> {
+  const t0 = Date.now();
+  const ref = last;
   const pointing = a.action !== "screenshot" && a.action !== "wait" && a.action !== "type" && a.action !== "key";
   if (pointing && !ref) {
     // Points mean nothing before a screenshot: nothing is done, and the agent is shown the screen to give them against.
@@ -714,20 +1088,51 @@ async function actNow(a: ComputerAct, last: Screen | null, signal?: AbortSignal)
   }
   const ops = opsFor(a, (x, y) => (ref ? toScreen(ref, x, y) : { x, y }));
   if (typeof ops === "string") return { answer: { output: ops, isError: true }, screen: last };
-  if (ops.some((o) => o.t !== "pause") && !(await macInputOk()))
+  const input = ops.some((o) => o.t !== "pause");
+  if (input && !(await macInputOk()))
     return { answer: { output: "macOS isn't letting Friday use the mouse and keyboard: allow Friday under System Settings › Privacy & Security › Accessibility, then try again.", isError: true }, screen: last };
+  if (input) {
+    // The person always wins: their mouse or keys used since the agent last looked (or since Friday's own last input), and it
+    // waits for them. Only what came after counts: Friday's own events are behind ourInputAt.
+    const since = Math.max(last?.at ?? 0, resumedAt) || Date.now() - computerTiming.holdMs;
+    if (await personSince(since)) {
+      const held = await waitForPerson(last, signal, who, "The person was using the computer", false);
+      if (held) return held;
+    }
+  }
+  const waitMs = Date.now() - t0;
+  const moves = ops.filter((o): o is Extract<Op, { t: "move" }> => o.t === "move").map(({ x, y }) => ({ x, y }));
+  const at = moves[0];
+  if (input) {
+    const kind = commitKind(a);
+    if (kind) {
+      acting();
+      const stopped = await reviewFirst(id, a, kind, at, last, signal, who);
+      if (stopped) return stopped;
+    }
+    acting();
+    emit({ type: "act", id, lane: who.lane, name: who.name, action: a.action, ...(at ? { at } : {}), ...(a.action === "drag" && moves.length > 1 ? { to: moves.at(-1)! } : {}), label: labelFor(a), click: ops.some((o) => o.t === "click" || o.t === "down"), ts: Date.now() });
+  }
+  const t1 = Date.now();
   const mouse = ops.some((o) => o.t === "move" || o.t === "down" || o.t === "click" || o.t === "scroll");
   if (mouse) sayActing(true);
   let failed: string | null;
   try {
-    failed = await perform(ops, process.platform, signal);
+    // A wait is waited here: an osascript started only to sleep cost a tenth of a second more each time.
+    failed = input ? await perform(ops, process.platform, signal) : await pauseHere(ops, signal);
   } finally {
+    if (input) ourInputAt = Date.now();
     if (mouse) sayActing(false);
   }
   if (failed) return { answer: { output: failed, isError: true }, screen: last };
-  if (a.action !== "screenshot") await new Promise((r) => setTimeout(r, a.action === "wait" ? 0 : 450));
+  const t2 = Date.now();
+  if (SETTLE_MS[a.action]) await new Promise((r) => setTimeout(r, SETTLE_MS[a.action]));
   if (signal?.aborted) return { answer: { output: "Stopped.", isError: true }, screen: last };
+  const t3 = Date.now();
   const s = await screenshot();
+  const t4 = Date.now();
+  timings.push({ action: a.action, waitMs, doMs: t2 - t1, settleMs: t3 - t2, shotMs: t4 - t3, totalMs: t4 - t0 });
+  if (timings.length > 50) timings.shift();
   const cut = a.action === "type" && (a.text?.length ?? 0) > 4000 ? ` Only its first 4,000 characters were typed: type the rest in another call.` : "";
   if ("error" in s) return { answer: { output: a.action === "screenshot" ? s.error : `Done, but the screen couldn't be seen after: ${s.error}${cut}`, isError: a.action === "screenshot" }, screen: last };
   const said = a.action === "screenshot" ? "The screen now" : `Did ${a.action.replace("_", " ")}.${cut} The screen now`;
@@ -742,6 +1147,8 @@ async function actNow(a: ComputerAct, last: Screen | null, signal?: AbortSignal)
 /** What Settings › Computer says of computer use here: whether it's on, and what the system still needs before it works. */
 export interface ComputerStatus {
   on: boolean;
+  /** Used without asking first (computerUseFull). */
+  full: boolean;
   os: string;
   /** Things to do first, each a short line ("Allow Friday under … Accessibility"); none when it works as it is. */
   needs: string[];
@@ -774,7 +1181,7 @@ export async function computerStatus(): Promise<ComputerStatus> {
       if (!any.some(Boolean)) needs.push("Install a screenshot tool (sudo apt install imagemagick), so agents can see the screen.");
     }
   }
-  return { on, os, needs, canAllow };
+  return { on, full: on && (await computerUseFull()), os, needs, canAllow };
 }
 
 /** macOS: the system's prompts for what is missing, and its settings opened there. */

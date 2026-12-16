@@ -13,6 +13,8 @@ import { EngineMark } from "./BrandMarks.js";
 import { AccountPicker, preferredAccount } from "./Accounts.js";
 import { Icon } from "./icons.js";
 import { LoginNotice, MachineLine, NoMachine, hostApi, toolLabel, useMachine } from "./local.js";
+import { codeThread, SECOND_WRITER } from "../orchestration.js";
+import { offerLinked } from "./second-writer.js";
 import { isScratch, localSessionFolder } from "./quickConnect.js";
 import { loadRecentFolders, saveRecentFolder, type Identity } from "./storage.js";
 import { MoreTools, Picker, relTime, useDismiss } from "./ui.js";
@@ -269,6 +271,11 @@ export function ConnectDialog({
       if (ownPicked && where === MAIN_LANE && state.options.model !== ownPicked.choice) send({ type: "settings.update", model: ownPicked.choice });
       onClose();
     } catch (e) {
+      // Refused as a second writer (spec 31 F3): the linked thread is offered in its place.
+      if ((e as Error).message.includes(SECOND_WRITER) && tool && folder) {
+        offerLinked({ sid, tool, path: folder.path, title: state.title });
+        return onClose();
+      }
       setErr((e as Error).message);
       setBusy(false);
     }
@@ -530,7 +537,9 @@ export function ConnectDialog({
               </p>
             )}
             {found?.path && found.loggedIn === false && <LoginNotice identity={identity} tool={found} onRecheck={refresh} />}
-            {shares && (
+            {/* No line here for a Code thread (spec 31 phase 3, one agent per thread): another agent never reaches this dialog there,
+                it opens as a linked thread (second-writer-offer.tsx), and a swap replaces the agent. */}
+            {shares && !codeThread(state) && (
               <p className="cd-warn" id="cd-held">
                 <Icon name="users" size={13} />
                 {holderName} is in {folder!.name} too

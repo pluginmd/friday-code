@@ -76,6 +76,8 @@ export function pendingDraft(events: readonly SessionEvent[], lane: string): Dra
     if (e.body.type !== "agent.message") continue;
     const c = e.body.toolCalls.findLast((t) => /(^|__)propose_send$/.test(t.name));
     if (!c) continue;
+    // A standing rule covered it (agent-mesh.ts SEND_COVERED): it went out without a card.
+    if (events.some((r) => r.body.type === "tool.result" && r.body.callId === c.id && r.body.output.startsWith("Covered by your standing rule"))) return null;
     try {
       const a = JSON.parse(c.arguments || "{}") as Record<string, unknown>;
       const s = (k: string) => (typeof a[k] === "string" ? (a[k] as string) : "");

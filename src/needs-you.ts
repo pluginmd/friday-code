@@ -77,8 +77,10 @@ export interface NeedsDeps {
 /** A ticket that stopped, or a pull request's CI Friday gave up on. */
 export interface ShipAskLike {
   id: string;
-  kind: "ticket" | "ci";
+  kind: "ticket" | "ci" | "ship";
   title: string;
+  /** Its own answers (a ship: Merge, Ship anyway, Undo), "yes" the first; Try again and Leave it when it has none. */
+  choices?: { label: string; value: "yes" | "no" }[];
   text: string;
   detail: string;
   at: number;
@@ -128,6 +130,7 @@ type Act =
   | { do: "approve"; sid: string; lane: string; id: string }
   | { do: "plan"; sid: string; lane: string }
   | { do: "peer"; sid: string; lane: string; id: string }
+  | { do: "group"; sid: string; id: string }
   | { do: "control"; sid: string; lane: string; to: string }
   | { do: "retry"; sid: string; lane: string; text: string }
   | { do: "resume"; sid: string; lane: string; at: number }
@@ -289,6 +292,11 @@ export function needsIn(state: SessionState, events: SessionEvent[], me: string,
         ...tool,
         ask: !secret,
       });
+    } else if (a.kind === "decision" && !a.lane && Object.values(state.groupAsks ?? {}).some((g) => g.seq === a.seq)) {
+      // What a group of linked threads put to the person (group-run.ts): its two choices, as the card in the parent has them.
+      const [id, g] = Object.entries(state.groupAsks!).find(([, x]) => x.seq === a.seq)!;
+      const choices = g.kind === "budget" ? [{ label: "Double the budget", value: "raise" }, { label: "Keep it paused", value: "stop" }] : [{ label: "Try another tool", value: "tool" }, { label: "Take it over", value: "takeover" }];
+      out.push({ need: { ...base(a, "decision", g.title, g.what), choices, free: false }, act: { do: "group", sid: state.id, id } });
     } else if (a.kind === "decision" && state.decisions?.[lane]) {
       // A decision in prose at the end of a turn (decisions.ts): its options one tap each, sent as the dock over the box sends them.
       const d = state.decisions[lane]!;
@@ -556,9 +564,9 @@ export function shipNeed(a: ShipAskLike): Found {
       detail: a.detail,
       since: a.at,
       blocks: { agents: 0, tasks: 1 },
-      choices: [{ label: "Try again", value: "yes" }, { label: "Leave it", value: "no" }],
+      choices: a.choices ?? [{ label: "Try again", value: "yes" }, { label: "Leave it", value: "no" }],
       free: false,
-      noSuggestion: a.kind === "ci" ? "Whether to spend another try is your call." : "Whether to carry on is your call.",
+      noSuggestion: a.kind === "ship" ? "Shipping is your call." : a.kind === "ci" ? "Whether to spend another try is your call." : "Whether to carry on is your call.",
       ...(a.url ? { url: a.url } : {}),
     },
     act: { do: "ship", id: a.id },
@@ -754,6 +762,9 @@ export class NeedsYou {
           break;
         case "peer":
           await run(a.sid, { type: "peer.settle", id: a.id, deliver: answer === "yes", lane: a.lane });
+          break;
+        case "group":
+          await run(a.sid, { type: "group.act", action: "answer", id: a.id, choice: answer });
           break;
         case "control":
           await run(a.sid, answer === "yes" ? { type: "control.yield", to: a.to, lane: a.lane } : { type: "control.deny", to: a.to, lane: a.lane });

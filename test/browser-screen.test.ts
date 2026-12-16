@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { after, afterEach, test } from "node:test";
 import { browserCall, setBrowserDriver, type BrowserAsk } from "../src/browser-driver.js";
-import { askSignIn, forgetScreen, handBack, openSignIn, pauseScreen, resumeScreen, screenGate, screensIn, SIGN_IN_MARK, signInPage, signInStep, skipSignIn, takeScreen } from "../src/browser-screen.js";
+import { askSignIn, forgetScreen, handBack, openSignIn, pauseScreen, resumeScreen, screenGate, screensIn, setPersonAway, SIGN_IN_MARK, signInPage, signInStep, skipSignIn, takeScreen } from "../src/browser-screen.js";
 import { browserSteps, browsingNow, labelsIn, liveWords, stepOf } from "../src/browser-steps.js";
 import type { SessionEvent } from "../src/types.js";
 
@@ -90,7 +90,7 @@ test("a sign-in asked: the mate waits, Open the sign-in gives the person the pag
   setBrowserDriver({ act: async (_s, ask) => (ask.action === "type" ? { output: "", signIn: "https://x.com/i/flow/login" } : { output: `did ${ask.action}` }) });
   const r = await browserCall("s1", { action: "type", ref: 3, text: "arun" }, undefined, "ivy");
   assert.ok(r.output.startsWith(`${SIGN_IN_MARK} x.com.`), r.output);
-  assert.match(r.output, /never sign in for them/);
+  assert.match(r.output, /agents never do that for them/);
   assert.equal(screensIn("s1").ivy?.signin?.state, "asked");
   // Its next step hears to keep waiting, and does nothing.
   assert.match((await browserCall("s1", { action: "read" }, undefined, "ivy")).output, /Still waiting for the person to sign in to x\.com/);
@@ -167,4 +167,96 @@ test("a mate's steps: its latest ask's, oldest first, the one under way last; an
   assert.equal(browsingNow(events, "ivy", 20_000), true);
   assert.equal(browsingNow(events.slice(0, 8), "ivy", 8_000 + 60_000), false, "an hour-old answer isn't browsing now");
   assert.deepEqual(browserSteps(events, "rex").map((s) => s.words), ["Reading the page"]);
+});
+
+// ── Hand-overs: a robot check, a code, a passkey, the bank's check (spec 28, behaviour 4) ──────────────────────────────────────────
+
+import { handedBack, HANDED_FOR_MS, handOverKind, handOverOf, handOverStep } from "../src/browser-screen.js";
+import { HAND_OVER_HEAD, handOverBody } from "../src/hand-over-words.js";
+
+test("what a page asks of the person: robot check, bank, code, passkey, sign-in, or nothing", () => {
+  const base = { url: "https://app.example.com/home", password: false };
+  assert.equal(handOverKind({ ...base, frames: ["https://www.google.com/recaptcha/api2/anchor?k=1"] }), "captcha");
+  assert.equal(handOverKind({ ...base, frames: ["https://challenges.cloudflare.com/cdn-cgi/challenge-platform/turnstile"] }), "captcha");
+  assert.equal(handOverKind({ ...base, text: "Please verify you are human" }), "captcha");
+  assert.equal(handOverKind({ url: "https://example.com/login", password: true, text: "Sign in. I'm not a robot" }), "captcha", "a sign-in with a robot check is a robot check first");
+  assert.equal(handOverKind({ ...base, fields: ["one-time-code code"] }), "code");
+  assert.equal(handOverKind({ ...base, text: "Enter the 6-digit code from your authenticator app" }), "code");
+  assert.equal(handOverKind({ url: "https://github.com/sessions/two-factor", password: false }), "code");
+  assert.equal(handOverKind({ ...base, text: "Confirm this payment with your bank. Verified by Visa" }), "bank");
+  assert.equal(handOverKind({ url: "https://acs.bank.example/3ds2/challenge", password: false }), "bank");
+  assert.equal(handOverKind({ url: "https://codingsite.example/challenge/12", password: false }), null, "a coding challenge is not a robot check");
+  assert.equal(handOverKind({ url: "https://secure.example.com/3dsecure/start", password: false }), "bank");
+  assert.equal(handOverKind({ url: "https://accounts.example.com/login", password: false, text: "Use your passkey to sign in. Touch ID" }), "passkey");
+  assert.equal(handOverKind({ url: "https://example.com/login", password: true, text: "Sign in with a passkey instead. Use your password" }), "signin", "a sign-in that offers a passkey is a sign-in");
+  assert.equal(handOverKind({ url: "https://example.com/login", password: false }), "signin");
+  assert.equal(handOverKind({ ...base, text: "How captchas work: a blog about the web" }), null, "a page that only talks about it");
+  assert.equal(handOverKind({ ...base, text: "Welcome back. Your dashboard." , fields: ["search"] }), null);
+});
+
+test("a mate's step on such a page is the person's: typing or pressing on, not clicking away", () => {
+  const cap = { url: "https://app.example.com/x", password: false, frames: ["https://www.google.com/recaptcha/api2/anchor"] };
+  assert.equal(handOverStep("type", cap), "captcha");
+  assert.equal(handOverStep("click", { ...cap, label: "Verify" }), "captcha");
+  assert.equal(handOverStep("click", { ...cap, label: "Back to home" }), null, "going back is the mate's");
+  assert.equal(handOverStep("click", { ...cap, label: "Skip for now" }), null);
+  assert.equal(handOverStep("read", cap), null);
+  assert.equal(handOverStep("type", { url: "https://x.com/search", password: false }), null);
+  assert.equal(handOverStep("type", { url: "https://shop.com/pay", password: false, secret: true }), "signin");
+  assert.equal(handOverStep("type", { url: "https://shop.com/otp", password: false, secret: true, fields: ["one-time-code"] }), "code");
+  assert.equal(handOverStep("click", { url: "https://x.com/login", password: true, inForm: true, label: "Go" }), "signin");
+});
+
+test("a hand-over asked: one set of words, kept in the answer, and a person who is away parks it", async () => {
+  assert.equal(HAND_OVER_HEAD("zendesk.com"), "Sign in to zendesk.com to continue");
+  assert.equal(HAND_OVER_HEAD("zendesk.com", "captcha"), "zendesk.com needs you");
+  assert.match(handOverBody("captcha", "Ivy", false), /^Ivy hit a robot check to go on\./);
+  assert.match(handOverBody("signin", "Ivy", true), /left this step while you were away/);
+  setBrowserDriver({ act: async (_s, ask) => (ask.action === "type" ? { output: "", signIn: "https://zendesk.com/access/login", signInKind: "captcha" as const } : { output: "" }) });
+  const r = await browserCall("s9", { action: "type", ref: 1, text: "a" }, undefined, "ivy");
+  assert.deepEqual(handOverOf(r.output), { host: "zendesk.com", kind: "captcha" });
+  assert.equal(screensIn("s9").ivy?.signin?.kind, "captcha");
+  assert.equal(screensIn("s9").ivy?.signin?.parked, undefined);
+  assert.match((await browserCall("s9", { action: "read" }, undefined, "ivy")).output, /Still waiting for the person/);
+  // Away: parked, the mate does the rest (its other actions are not held), and the answer says so.
+  setPersonAway(async () => true);
+  const p = await browserCall("s10", { action: "type", ref: 1, text: "a" }, undefined, "ivy");
+  setPersonAway(null);
+  assert.match(p.output, /person is away[^]*leave this step, do everything else/);
+  assert.equal(screensIn("s10").ivy?.signin?.parked, true);
+  assert.equal((await browserCall("s10", { action: "read" }, undefined, "ivy")).output, "", "a parked step doesn't hold the rest");
+  assert.deepEqual(handOverOf("Opened https://zendesk.com"), null);
+  // Taking over the page answers the card: open, and I'm done is a robot check passed.
+  takeScreen("s9", "ivy");
+  assert.equal(screensIn("s9").ivy?.signin?.state, "open");
+  assert.match(handBack("s9", "ivy", { url: "https://zendesk.com/tickets" }).tell ?? "", /The person passed the robot check on zendesk\.com and handed the page back/);
+  forgetScreen("s9");
+  forgetScreen("s10");
+});
+
+test("an invisible reCAPTCHA badge on a form, or a docs page that only mentions two-factor, is not a hand-over (N-023, N-024)", () => {
+  const form = { url: "https://shop.example.com/contact", password: false, frames: ["https://www.google.com/recaptcha/api2/anchor?ar=1&k=xyz&size=invisible&cb=1"], text: "Contact us. Name Email Message Send", fields: ["email", "message"], label: "Message" };
+  assert.equal(handOverKind(form), null);
+  assert.equal(handOverStep("type", form), null);
+  assert.equal(handOverStep("click", { ...form, label: "Send" }), null);
+  assert.equal(handOverKind({ ...form, frames: ["https://newassets.hcaptcha.com/captcha/v1/x/static/hcaptcha.html#frame=checkbox-invisible&id=1"] }), null);
+  assert.equal(handOverKind({ ...form, frames: ["https://www.google.com/recaptcha/api2/anchor?ar=1&k=xyz&size=normal"] }), "captcha", "a visible one still is");
+  const doc = { url: "https://docs.example.com/security/2fa-guide", text: "Set up two-factor authentication: install an authenticator app...", fields: ["search"], label: "Search", password: false };
+  assert.equal(handOverStep("type", doc), null);
+  assert.equal(handOverKind({ url: "https://example.com/blog/why-two-factor", password: false, text: "Why two-factor matters" }), null);
+  assert.equal(handOverKind({ url: "https://app.example.com/verify", password: false, text: "Enter the 6-digit code we sent", fields: ["digit code"] }), "code", "a real code page still is");
+});
+
+test("after I'm done, the same kind of step on that host is not asked again (N-023)", async () => {
+  const page = { url: "https://shop.example.com/contact", password: false, frames: ["https://www.google.com/recaptcha/api2/anchor?ar=1&k=xyz&size=normal"] };
+  askSignIn("sx", "lx", page.url, 1, "captcha");
+  assert.equal(handedBack("sx", "lx", page.url, "captcha"), false, "not before it is done");
+  takeScreen("sx", "lx");
+  handBack("sx", "lx", { url: page.url });
+  assert.equal(handedBack("sx", "lx", page.url, "captcha"), true);
+  assert.equal(handedBack("sx", "lx", "https://www.shop.example.com/other", "captcha"), true, "any page of that host");
+  assert.equal(handedBack("sx", "lx", page.url, "code"), false, "another kind is asked");
+  assert.equal(handedBack("sx", "lx", "https://other.example.com/", "captcha"), false, "another host is asked");
+  assert.equal(handedBack("sx", "lx", page.url, "captcha", Date.now() + HANDED_FOR_MS + 1), false, "for a while");
+  forgetScreen("sx", "lx");
 });

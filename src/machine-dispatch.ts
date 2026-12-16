@@ -6,8 +6,9 @@ import { repoKey } from "./placement.js";
  * Sending one agent to another of your computers (machine-pool.ts picks which): what it needs there, and why it can't go.
  *
  * A lane there works in that computer's own clone of the same repo, in a copy (worktree) on a branch of its own made from the branch
- * this computer is on, fetched from the remote first. Nothing is copied over the link: the repo has to be cloned there and the branch pushed, and when
- * either isn't, an agent sent there by hand is refused with what to do, and one the pool would have sent stays here.
+ * this computer is on, fetched from the remote first. When that branch isn't pushed, or there is work not committed, the work goes
+ * along as a git bundle instead (spec 32 phase 5), so nothing ever has to be pushed. The repo has to be cloned there: when it isn't, an
+ * agent sent there by hand is refused with what to do, and one the pool would have sent stays here.
  *
  * Its output comes back as any lane's does: its runner there attaches to this Friday's session through the paired link, so the
  * thread shows it live, Stop reaches it, and the checks Friday runs on its folder run there, where the code is.
@@ -37,14 +38,14 @@ export async function repoHere(git: Git, cwd: string): Promise<RepoHere | null> 
 
 export type Placement =
   | { here: true; why?: string }
-  | { here: false; id: string; name: string; why: string[]; cwd: string; aside?: { branch: string; base: string; fetch: true } }
+  | { here: false; id: string; name: string; why: string[]; cwd: string; aside?: { branch: string; base: string; fetch: true }; /** Its base isn't pushed: this folder's work goes with it as a git bundle (spec 32 phase 5). */ bundle?: true }
   | { error: string };
 
 /**
  * Where one agent working in `cwd` (a folder on this computer) should run. `machine`: a computer picked by hand (its id), "any" for
  * whichever has room, or unset for the pool's own choice, which is this computer unless spreading is on.
  */
-export async function placeAgent(o: { list: PoolMachine[]; settings: PoolSettings; git: Git; cwd: string; tool?: string; machine?: string }): Promise<Placement> {
+export async function placeAgent(o: { list: PoolMachine[]; settings: PoolSettings; git: Git; cwd: string; tool?: string; machine?: string; /** Start from this folder as it is now, bundled, even when its branch is pushed (a linked thread carries its parent's work). */ bundle?: boolean }): Promise<Placement> {
   const byHand = !!o.machine && o.machine !== "any";
   if (!byHand && o.machine !== "any" && !o.settings.spread) return { here: true };
   if (byHand && o.list.find((m) => m.id === o.machine)?.here) return { here: true };
@@ -69,10 +70,11 @@ export async function placeAgent(o: { list: PoolMachine[]; settings: PoolSetting
     id = pick.id;
   }
   const m = o.list.find((x) => x.id === id)!;
-  // Its base is the branch this computer is on, which that computer can only start from once it is pushed.
-  if (r.branch && !r.pushed) return byHand || o.machine === "any" ? { error: `${r.branch} isn't pushed, so ${m.name} can't start from it. Push it, then send it again.` } : { here: true, why: "branch not pushed" };
   const cwd = repoOn(m.facts, r.repo)!;
   const [p] = rankPool([m], ask, o.settings);
+  // Its base not pushed (or the folder has work not committed): this folder's work goes along as a git bundle, the unpushed commits
+  // and a snapshot of what isn't committed, and that computer starts from exactly where this folder is (spec 32 phase 5).
+  if (!r.branch || !r.pushed || o.bundle) return { here: false, id, name: m.name, why: p?.why ?? [], cwd, bundle: true };
   // A branch of its own there, from origin's copy of this one, fetched first: the branch itself may be checked out in that clone.
   const own = `friday/${(o.tool ?? "agent").replace(/[^\w-]/g, "")}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
   return { here: false, id, name: m.name, why: p?.why ?? [], cwd, ...(r.branch ? { aside: { branch: own, base: `origin/${r.branch}`, fetch: true as const } } : {}) };

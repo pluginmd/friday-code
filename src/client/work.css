@@ -23,9 +23,6 @@
 .docs-find input::placeholder { color: var(--text-muted); }
 .docs-none { padding: 24px 8px; color: var(--text-muted); font-size: 13px; text-align: center; }
 
-
-
-
 .work-doc { display: flex; flex-direction: column; min-height: 0; flex: 1; }
 /* The reader's head: back, what it is, and its few actions, over one hairline. */
 .work-doc-head { display: flex; align-items: center; gap: 6px; padding: 8px 10px; border-bottom: 1px solid var(--border); }
@@ -130,20 +127,12 @@
 .gallery-strip button.on { opacity: 1; box-shadow: 0 0 0 2px var(--bg), 0 0 0 3.5px var(--ink); }
 .gallery-strip img { width: 100%; height: 100%; object-fit: cover; display: block; }
 
-
 /* The side panel's tabs share the header rather than scroll out of it: each shrinks to its icon and a cut name, the one showing kept whole. */
 .bench-tabrow { overflow-x: hidden; }
 .bench-tab { flex: 0 1 auto; min-width: 34px; }
 .bench-tab.on { flex: none; }
 .bench-tab-btn { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .bench-tab-btn svg { flex: none; }
-
-/* The sidebar's Code or Work, under search: the whole width, the side showing raised. */
-/* Code, Work, Crew: a plain three-item segmented control (2026-10-29 direction §9.2): a hairline round it, nothing filled but the
-   one you're in. */
-.work-seg.sb-work { display: flex; width: 100%; padding: 2px; border: 1px solid var(--border); border-radius: var(--r-md); background: transparent; }
-.work-seg.sb-work button { flex: 1; justify-content: center; height: 28px; border-radius: var(--r-sm); font-size: 13px; font-weight: 500; transition: background-color var(--t-hover) var(--ease-out), color var(--t-hover) var(--ease-out); }
-.work-seg.sb-work button.on { background: var(--hover-strong); color: var(--ink); box-shadow: none; }
 
 /* A picture or video an agent names in the chat, shown under its name. */
 .chat-media { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 6px; max-width: 100%; vertical-align: top; }
@@ -494,41 +483,18 @@ html.rail-docked .work-bar .wb-count, html.rail-docked .dock-plan { display: non
    (it sat mid-line with the text flowing round it). */
 .chat-media { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; width: fit-content; max-width: 100%; margin: 8px 0 10px; }
 
-/* A place with an agent at work, or one waiting on you, while you look at another: a small dot after its name, still (Arun,
-   2026-10-27: "get rid of the pulsing dot animation") (WorkMode.tsx SidebarWorkSwitch). */
-.sb-work-hint { position: relative; flex: none; width: 6px; height: 6px; margin-left: 1px; border-radius: 999px; background: var(--amber); }
-
-/* The sidebar folded (SideRail.tsx): a slim glass strip flush with the window's left edge, its foot and the header above it, the page moved over to make room for
-   it (Arun, 2026-10-27: "make sure this is flush with the left side", "flush with the bottom and top too to the header"). */
-.side-rail { position: fixed; z-index: 40; top: var(--band, 0px); bottom: 0; left: 0; display: flex; flex-direction: column; align-items: center; gap: 4px; width: 52px; padding: 8px 0; border: 0; border-right: 1px solid var(--tray-edge, var(--border)); border-radius: 0; background: var(--sidebar); }
 .shell:not(.with-panel):has(> .side-rail) .main { margin-left: 60px; }
 /* style.css sets the folded page's left margin to 0 with !important, at every width: the rail then covered the page's left edge
    from 561px to about 720px (2026-10-27 audit: "nch week", the box's + cut off). Flush with the rail's edge, and without the
    browser's 44px gutter for the old floating button, which the rail replaces. */
 html .shell:not(.with-panel):has(> .side-rail) > .main { margin-left: 52px !important; padding-left: 0 !important; }
 .shell:has(> .side-rail) > .nav-open { display: none; }
-.side-rail .rail-places { display: flex; flex-direction: column; gap: 2px; padding: 0; border-radius: 0; background: none; }
-.side-rail .rail-list { display: flex; flex: 1 1 auto; flex-direction: column; align-items: center; gap: 4px; min-height: 0; overflow-y: auto; scrollbar-width: none; }
 /* More of the list below than fits (a short window): its foot fades, so a face cut off reads as "scroll for more" (QA, 2026-10-28:
    the third teammate at 1000x600 was hidden with no sign). Only while it can scroll further; none when it all fits. */
 @supports (animation-timeline: scroll()) {
-  .side-rail .rail-list { animation: rail-more linear both; animation-timeline: scroll(self); }
   @keyframes rail-more { from { -webkit-mask-image: linear-gradient(#000 calc(100% - 28px), transparent); mask-image: linear-gradient(#000 calc(100% - 28px), transparent); } 97% { -webkit-mask-image: linear-gradient(#000 calc(100% - 28px), transparent); mask-image: linear-gradient(#000 calc(100% - 28px), transparent); } to { -webkit-mask-image: none; mask-image: none; } }
 }
-.rail-item { position: relative; display: grid; place-items: center; flex: none; width: 36px; height: 36px; padding: 0; border: 0; border-radius: var(--r-md); background: transparent; color: var(--text-muted); cursor: pointer; transition: background-color 120ms ease, color 120ms ease; }
-.rail-item:hover { background: var(--hover); color: var(--ink); }
-.rail-item[data-active="true"] { background: var(--hover-strong); color: var(--ink); box-shadow: none; }
-.rail-item:focus-visible { outline: 2px solid var(--focus-ring, var(--ink)); outline-offset: 1px; }
-.rail-places .rail-item { width: 34px; height: 34px; border-radius: var(--r-md); }
-.rail-hint { position: absolute; top: 6px; right: 6px; margin: 0; }
-/* A divider that reads at a glance, between places and the list, and between the rooms and the teammates (Arun, 2026-10-27:
-   "add visible dividing line between the teammates and room"). */
-.rail-sep { flex: none; width: 28px; height: 1.5px; margin: 6px 0; border-radius: 1px; background: color-mix(in srgb, var(--ink) 24%, transparent); }
-.rail-session { font-size: 13px; font-weight: 600; color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--border-strong, var(--border)); }
-/* The rail stays monochrome: a session's state is said in its tip, and only what needs you gets the amber count. */
-.rail-item .pr { pointer-events: none; }
-.rail-foot { display: flex; flex: none; flex-direction: column; align-items: center; gap: 2px; padding-top: 6px; border-top: 1px solid var(--border); }
-@media (max-width: 560px) { .side-rail { display: none; } html .shell:not(.with-panel):has(> .side-rail) > .main { margin-left: 0 !important; } }
+@media (max-width: 560px) { html .shell:not(.with-panel):has(> .side-rail) > .main { margin-left: 0 !important; } }
 /* A narrow browser window shows the list's button in a strip of its own above the page (style.css, max-width 1000px); with the
    rail there it was a second button for the same thing, and the strip 44px of nothing: the rail's own button is enough. */
 @media (min-width: 561px) and (max-width: 1000px) {
@@ -540,43 +506,6 @@ html .shell:not(.with-panel):has(> .side-rail) > .main { margin-left: 52px !impo
   .shell:has(> .side-rail) > .sb-panel { left: 52px; width: min(var(--panel-col), calc(100vw - 52px - 24px)); }
   .shell:has(> .side-rail) > .sb-backdrop { left: 52px; }
 }
-/* The rail's tooltips: a name, and under it a line on how it stands. */
-.side-rail-tip { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; max-width: 260px; padding: 7px 10px !important; text-align: left; text-wrap: pretty; }
-.side-rail-tip > b { font-size: 13px; font-weight: 600; }
-.side-rail-tip > span { opacity: 0.75; font-size: 12px; line-height: 1.35; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
-/* The rail's sessions panel (SideRail SessionsFly): beside the rail, a tray of the sessions by name, grouped, each a row. */
-.rail-fly-wrap { position: relative; }
-html:not(.dark) .rail-count { color: #fff; } /* white on the light theme's darker amber: 6.5:1, where the dark ink was 3.7:1 */
-.rail-count { position: absolute; top: 3px; right: 2px; min-width: 15px; height: 15px; padding: 0 4px; border-radius: 999px; background: var(--amber); color: var(--on-amber); font-size: 12px; font-weight: 600; line-height: 15px; text-align: center; font-variant-numeric: tabular-nums; box-shadow: 0 0 0 2px var(--sidebar); }
-/* The fly-out: the floating material (style.css), its groups a label and rows with no box, each row the sidebar's own: the
-   session's mark wearing its state, the name in ui ink and the live line in --ink-2 (2026-10-29 direction §5, §8; r5). */
-.rail-fly { position: fixed; z-index: 75; display: flex; flex-direction: column; gap: 4px; width: 300px; max-height: min(520px, calc(100vh - 16px)); padding: 6px; overflow-y: auto; border-radius: var(--r-lg); animation: r5-rise var(--t-open) var(--ease-out); }
-.rail-fly-head { padding: 6px 8px 2px; color: var(--ink); font-size: 13px; line-height: 18px; font-weight: 600; }
-.rail-fly-none { margin: 0; padding: 6px 8px; color: var(--text-muted); font-size: 12px; }
-.rail-fly-group { display: flex; flex-direction: column; gap: 0; padding: 0; }
-.rail-fly-group h4 { margin: 0; padding: 8px 8px 4px; color: var(--text-muted); font-size: 12px; line-height: 16px; font-weight: 500; }
-.rail-fly-row { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 5px 8px; border: 0; border-radius: var(--r-md); background: transparent; color: var(--ink); font: inherit; text-align: left; cursor: pointer; transition: background-color var(--t-hover) var(--ease-out); }
-.rail-fly-row:hover { background: var(--hover); }
-.rail-fly-mark { display: grid; flex: none; place-items: center; width: 24px; height: 24px; }
-.rail-fly-mark .pr { --pr-ground: var(--card); }
-.rail-fly-text { display: flex; flex-direction: column; gap: 0; min-width: 0; }
-.rail-fly-text > b { overflow: hidden; font-size: 13px; line-height: 18px; font-weight: 500; white-space: nowrap; text-overflow: ellipsis; }
-.rail-fly-text > span { overflow: hidden; color: var(--text-muted); font-size: 12px; line-height: 16px; white-space: nowrap; text-overflow: ellipsis; }
-.rail-fly-text > span:is([data-state="working"], [data-state="needs"]) { color: var(--ink-2); }
-/* The chosen place, session and teammate on the rail and in its panel: a fill, never an outline (style.css --sel-*). */
-html .rail-item[data-active="true"], html .rail-fly-row[data-active="true"] { background: var(--sel-bg, var(--hover-strong)) !important; box-shadow: none !important; color: var(--ink); }
-@media (prefers-reduced-motion: reduce) { .rail-fly { animation: none; } }
-/* In the desktop app the rail starts under the window's header (40px, its traffic lights and buttons), whether or not the page
-   has set --band yet: its edge ran up beside the traffic lights (Arun, 2026-10-27: "fix the line over extending into the
-   header"). */
-html.desktop .side-rail { top: 0; padding-top: calc(var(--band-top, 0px) + max(var(--band, 0px), 40px) + 8px); } /* until the page's own top is measured (SideRail) */
-/* Up behind the traffic lights, where there is nothing to press: the strip still moves the window, under the rail's own buttons. */
-html.desktop .side-rail::before { content: ""; position: absolute; z-index: -1; inset: 0 0 auto; height: var(--rail-head, 40px); -webkit-app-region: drag; }
-html.desktop .side-rail { border-top: 0; isolation: isolate; }
-/* Its top on the header's line, that line carried across it (Arun, 2026-10-27: "sit flush with the header horinztonal line"). */
-.side-rail { border-top: 1px solid var(--border); }
-/* Solid, not glass: the page's dotted backdrop showed through it (Arun, 2026-10-27: "make the side more opaque"). */
-.side-rail { background: color-mix(in srgb, var(--ink) 3%, var(--sidebar, var(--bg))) !important; backdrop-filter: none; }
 
 /* A phone's width has no room for the chat and the overview side by side: opened, the overview covers the chat, its head's fold
    button the way back, rather than leaving the chat a 120px column a letter or two a line (2026-10-27 audit, 420px). */
@@ -716,7 +645,6 @@ button.wr-source:not(.search) { grid-template-columns: 16px 24px minmax(0, 1fr);
 .gallery-act.tried-fail { color: var(--red); }
 @media (max-width: 720px) { .gallery-act > span { display: none; } .gallery-stage { padding: 8px 12px 16px; } .gallery-nav.prev { left: 6px; } .gallery-nav.next { right: 6px; } }
 
-
 /* The agent switcher over the chat on a narrower window sits on a row of its own, not floating on the transcript. */
 @media (max-width: 1000px) {
   html.work-session .feed-toolbar { position: relative; z-index: 3; background: var(--bg); box-shadow: 0 1px 0 var(--border); }
@@ -726,8 +654,6 @@ html.work-session .bench-panel .browser-url { font-family: var(--font); font-siz
 .work-prose [data-streamdown="code-block-body"] { margin: 0 !important; border: 0 !important; border-radius: 0 !important; background: transparent !important; box-shadow: none !important; padding: 12px 14px !important; }
 /* A piece in a right-to-left language reads from the right, its own way, in a card or a row (QA, 2026-10-28). */
 :is(.wa-card, .wr-doc) [dir="auto"] { text-align: start; }
-
-
 
 /* Buttons and chips are rounded squares, never pills, everywhere (Arun, 2026-11-14: "stop switching between like completely
    rounded buttons and only stick the square ones ... FOLLOW MY DESIGN LANGUAGE"). Dots, faces, switches and counts stay round. */

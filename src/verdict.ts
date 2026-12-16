@@ -73,6 +73,13 @@ export interface VerifyCheck {
   ok: boolean;
   /** It never ran (not installed, Manual mode, timed out): proves nothing either way. */
   ran: boolean;
+  /** It failed, but only on what was failing before the change (baseline.ts, or type errors in files it never touched): not held against it. `pre` names them. */
+  preOnly?: true;
+  pre?: string[];
+  /** Failed, then passed when Friday ran it once more with nothing changed: a flaky test, not the change. */
+  flaky?: true;
+  /** The agent's own run was of part of the suite (proof-honesty.ts narrowTestRun): Friday ran the whole of it too. */
+  narrow?: true;
   exit?: number;
   passed?: number;
   failed?: number;
@@ -223,26 +230,50 @@ const failuresOf = (failed: boolean, output: string): { failures?: TestFailure[]
 };
 
 /** What the verdict is, from what was claimed and what ran: the checks that count (Friday's run of a kind over the agent's). */
-export function decide(o: { claims: { kind: ClaimKind; words: string }[]; agent: VerifyCheck[]; friday: VerifyCheck[]; tries: number; review?: VerifyReview | undefined; walks?: readonly WalkResult[] | undefined }): { phase: Exclude<VerdictPhase, "checking">; why?: string; send: boolean } {
+export function decide(o: {
+  claims: { kind: ClaimKind; words: string }[];
+  agent: VerifyCheck[];
+  friday: VerifyCheck[];
+  tries: number;
+  review?: VerifyReview | undefined;
+  walks?: readonly WalkResult[] | undefined;
+  weakened?: readonly string[] | undefined;
+  /**
+   * A linked thread of a split (options.group): its group's ladder (group-run.ts) owns what comes after a failure, so Friday sends it
+   * back once, as the ladder's first step, and never puts it to the person from inside the thread. The parent's agent's hint and then
+   * the person, at the parent, come next. Both loops sent back and asked on their own, so a failing thread was handled twice.
+   */
+  group?: boolean | undefined;
+}): { phase: Exclude<VerdictPhase, "checking">; why?: string; send: boolean } {
   const counted = new Map<ClaimKind, VerifyCheck>();
-  for (const c of o.agent) counted.set(c.kind, c);
+  // Its run of part of the suite stands for nothing once Friday ran the whole: the whole counts, or, if it couldn't run, nothing does.
+  for (const c of o.agent) if (!c.narrow) counted.set(c.kind, c);
   for (const c of o.friday) if (c.ran || !counted.has(c.kind)) counted.set(c.kind, c);
   const all = [...counted.values()];
-  const failed = all.find((c) => c.ran && !c.ok);
+  const failed = all.find((c) => c.ran && !c.ok && !c.preOnly);
   const unbacked = o.claims.find((c) => !o.agent.some((a) => a.kind === c.kind));
-  const last = o.tries >= MAX_TRIES;
-  if (failed) return { phase: last ? "needs" : "failed", why: failedWhy(failed), send: !last };
+  const last = !o.group && o.tries >= MAX_TRIES;
+  const send = o.group ? o.tries <= 1 : !last;
+  if (failed) return { phase: last ? "needs" : "failed", why: failedWhy(failed), send };
   // A walk that failed fails the run as a failing test does (spec 19: a clip can now fail it).
   const walks = o.walks ?? [];
   const walkFailed = walks.find((w) => w.ok === false);
-  if (walkFailed) return { phase: last ? "needs" : "failed", why: walkWhy(walkFailed), send: !last };
-  if (unbacked) return { phase: last ? "needs" : "unproven", why: `it said ${claimWords(unbacked.kind)}, but no ${NOUN[unbacked.kind]} ran`, send: !last };
+  if (walkFailed) return { phase: last ? "needs" : "failed", why: walkWhy(walkFailed), send };
+  if (unbacked) return { phase: last ? "needs" : "unproven", why: `it said ${claimWords(unbacked.kind)}, but no ${NOUN[unbacked.kind]} ran`, send };
   const real = blockingIssues(o.review);
-  if (real.length) return { phase: last ? "needs" : "failed", why: `${o.review!.name ?? "the reviewer"} found ${real.length === 1 ? "an issue" : `${real.length} issues`}`, send: !last };
-  if (all.some((c) => c.ran && c.ok) || walks.some((w) => w.ok === true)) return { phase: "verified", send: false };
+  if (real.length) return { phase: last ? "needs" : "failed", why: `${o.review!.name ?? "the reviewer"} found ${real.length === 1 ? "an issue" : `${real.length} issues`}`, send };
+  // Passing checks prove nothing of a change that weakened them (a test switched off, an assertion loosened): a person looks first.
+  if (o.weakened?.length) return { phase: "unproven", why: o.weakened[0]!.charAt(0).toLowerCase() + o.weakened[0]!.slice(1), send: false };
+  // Verified only when everything it set out to check ran: a build that passed says nothing of tests that couldn't start.
   const couldnt = all.find((c) => !c.ran);
+  if (!couldnt && (all.some((c) => c.ran) || walks.some((w) => w.ok === true))) return { phase: "verified", ...(all.some((c) => c.preOnly) ? { why: preWhy(all) } : all.some((c) => c.flaky) ? { why: "a test failed once and passed when run again: flaky" } : {}), send: false };
   const unwalked = walks.find((w) => w.ok === null);
   return { phase: "unproven", why: couldnt ? (couldnt.unsure ? `${couldnt.command}: ${couldnt.why ?? "its result can't be told"}` : `${couldnt.command} couldn't run: ${couldnt.why ?? "it didn't start"}`) : unwalked ? `the page couldn't be walked: ${unwalked.why ?? "it didn't start"}` : "this project has no tests Friday knows", send: false };
+}
+/** "3 tests were failing before it": what a pass with old failures left standing says. */
+function preWhy(all: readonly VerifyCheck[]): string {
+  const n = all.filter((c) => c.preOnly).reduce((k, c) => k + (c.pre?.length ?? 0), 0);
+  return all.some((c) => c.preOnly && c.kind === "types") && !all.some((c) => c.preOnly && c.kind !== "types") ? "type errors elsewhere were there before it" : n ? `${n} ${n === 1 ? "test was" : "tests were"} failing before it` : "what fails was failing before it";
 }
 const NOUN: Record<ClaimKind, string> = { tests: "test", build: "build", lint: "linter", types: "type check" };
 

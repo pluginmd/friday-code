@@ -146,14 +146,27 @@ export function machineToken(): Promise<Found | null> {
  */
 export async function authEnv(): Promise<Record<string, string>> {
   const found = await machineToken();
-  if (!found || found.source !== "friday") return {};
-  return {
-    FRIDAY_GH_TOKEN: found.token,
-    GH_TOKEN: found.token,
-    GIT_CONFIG_COUNT: "1",
-    GIT_CONFIG_KEY_0: `credential.https://${HOST}.helper`,
-    GIT_CONFIG_VALUE_0: `!f() { test "$1" = get && printf 'username=x-access-token\\npassword=%s\\n' "$FRIDAY_GH_TOKEN"; }; f`,
-  };
+  const out: Record<string, string> = {};
+  let n = 0;
+  if (found && found.source === "friday") {
+    out.FRIDAY_GH_TOKEN = found.token;
+    out.GH_TOKEN = found.token;
+    out[`GIT_CONFIG_KEY_${n}`] = `credential.https://${HOST}.helper`;
+    out[`GIT_CONFIG_VALUE_${n}`] = `!f() { test "$1" = get && printf 'username=x-access-token\\npassword=%s\\n' "$FRIDAY_GH_TOKEN"; }; f`;
+    n++;
+  }
+  // The tokens Friday keeps for GitLab hosts push the same way (gitlab-auth.ts). None kept: nothing added, as it was.
+  const gl = await (await import("./gitlab-auth.js")).gitlabGitEnv().catch(() => null);
+  if (gl?.helpers.length) {
+    Object.assign(out, gl.vars);
+    for (const h of gl.helpers) {
+      out[`GIT_CONFIG_KEY_${n}`] = h.key;
+      out[`GIT_CONFIG_VALUE_${n}`] = h.value;
+      n++;
+    }
+  }
+  if (n) out.GIT_CONFIG_COUNT = String(n);
+  return out;
 }
 
 /** Look again next time: the login changed, or GitHub stopped accepting it. */

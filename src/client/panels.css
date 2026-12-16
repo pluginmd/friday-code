@@ -12,7 +12,7 @@
 /* The one showing: its words in ink and a line under it, on the row's own rule. */
 .chg-view[aria-selected="true"] { color: var(--ink); }
 .chg-view[aria-selected="true"]::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; border-radius: 2px 2px 0 0; background: var(--ink); }
-.chg-view:focus-visible { outline: none; box-shadow: var(--focus-ring); border-radius: var(--r-sm); }
+.chg-view:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--focus-ring); border-radius: var(--r-sm); }
 .chg-n { min-width: 18px; height: 17px; padding: 0 5px; border-radius: var(--r-md); background: var(--hover-strong); color: var(--ink-2); font-size: 11px; font-weight: 600; line-height: 17px; text-align: center; font-variant-numeric: tabular-nums; }
 .chg-view[aria-selected="true"] .chg-n { background: var(--ink); color: var(--bg); }
 .chg-body { display: flex; flex-direction: column; min-height: 0; flex: 1 1 auto; }

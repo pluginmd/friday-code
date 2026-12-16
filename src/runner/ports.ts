@@ -27,6 +27,8 @@ export interface LocalServer {
   cwd: string | null;
   /** It runs in this session's folder, a folder inside it, or an agent's copy of it. */
   here: boolean;
+  /** The thread whose tool started it, by the FRIDAY_THREAD tag on its process (spec 32 section 4.5), when it has one. */
+  thread?: string;
 }
 
 const run = (cmd: string, args: string[], timeout = 4000) =>
@@ -146,15 +148,43 @@ export function shortCommand(cmd: string): string {
 }
 
 /** Does the port answer HTTP? Any answer counts, a 404 included: only something that isn't a web server stays silent. */
-function answersHttp(host: string, port: number, ms = 600): Promise<boolean> {
+export function answersHttp(host: string, port: number, ms = 600): Promise<boolean> {
   return new Promise((resolve) => {
-    const req = http.get({ host, port, path: "/", timeout: ms, headers: { "User-Agent": "Friday-port-check" } }, (res) => {
-      res.resume();
+    const req = http.get({ host, port, path: "/", timeout: ms, headers: { "User-Agent": "Friday-port-check" } }, () => {
+      // Its first line is the answer; the body isn't read. A page that never ends (server-sent events, a stream) kept the idle
+      // limit from ever firing, and every scan left one more connection open to it.
+      req.destroy();
       resolve(true);
     });
     req.on("timeout", () => (req.destroy(), resolve(false)));
     req.on("error", () => resolve(false));
   });
+}
+
+/**
+ * The tags Friday puts on every process a thread's tool starts (runner.ts spawnOptions): FRIDAY_THREAD and FRIDAY_WORKSPACE_PATH,
+ * read from each process's environment (`ps -E` on a Mac, /proc on Linux; Windows has no reader and goes by folder as before).
+ */
+export function tagsIn(env: string): { thread?: string; workspace?: string } {
+  const t = /(?:^|[\s\0])FRIDAY_THREAD=([\w-]{1,64})/.exec(env)?.[1];
+  const w = /(?:^|[\s\0])FRIDAY_WORKSPACE_PATH=([^\0\n]+?)(?=\s+[A-Z_][A-Z0-9_]*=|\0|$)/.exec(env)?.[1];
+  return { ...(t ? { thread: t } : {}), ...(w ? { workspace: w.trim() } : {}) };
+}
+
+async function tagsOf(pids: number[]): Promise<Map<number, { thread?: string; workspace?: string }>> {
+  const out = new Map<number, { thread?: string; workspace?: string }>();
+  if (!pids.length || process.platform === "win32") return out;
+  if (process.platform === "linux") {
+    const { readFile } = await import("node:fs/promises");
+    await Promise.all(pids.map(async (pid) => out.set(pid, tagsIn(await readFile(`/proc/${pid}/environ`, "utf8").catch(() => "")))));
+    return out;
+  }
+  const text = await run("ps", ["-E", "-ww", "-o", "pid=,command=", "-p", pids.join(",")]);
+  for (const line of text.split("\n")) {
+    const m = /^\s*(\d+)\s+(.*)$/.exec(line);
+    if (m) out.set(Number(m[1]), tagsIn(m[2]!));
+  }
+  return out;
 }
 
 async function processes(pids: number[]): Promise<Map<number, { command: string; cwd: string | null }>> {
@@ -246,16 +276,23 @@ async function scan(folder: string): Promise<LocalServer[]> {
   const rows = raw.filter((r) => r.pid !== process.pid);
   const byPort = new Map<number, Raw>();
   for (const r of rows) if (!byPort.has(r.port)) byPort.set(r.port, r);
-  const procs = await processes([...new Set([...byPort.values()].map((r) => r.pid))]);
+  const pids = [...new Set([...byPort.values()].map((r) => r.pid))];
+  const [procs, tags] = await Promise.all([processes(pids), tagsOf(pids)]);
+  // Looked at from one of Friday's worktrees, another worktree's server is that thread's, not this one's: two previews at once never
+  // open each other's app (spec 32 section 4.5). From the person's own folder, its agents' copies still count as the project.
+  const trees = real(worktreeRoot());
+  const ownTree = inside(real(folder), trees) ? path.join(trees, path.relative(trees, real(folder)).split(path.sep)[0]!) : null;
   const found = await Promise.all(
     [...byPort.values()].map(async (r): Promise<LocalServer | null> => {
       const p = procs.get(r.pid);
       const command = p?.command || r.name;
-      const here = await belongs(p?.cwd ?? null, command, folder);
+      const tag = tags.get(r.pid) ?? {};
+      const elsewhere = !!ownTree && ((!!tag.workspace && !inside(real(tag.workspace), ownTree)) || (!!p?.cwd && inside(real(p.cwd), trees) && !inside(real(p.cwd), ownTree)));
+      const here = !elsewhere && (await belongs(p?.cwd ?? null, command, folder));
       if (!here && (!DEV.test(command) || NOT_DEV.test(command))) return null;
       const host = /::1/.test(r.host) ? "::1" : "127.0.0.1";
       if (!(await answersHttp(host, r.port))) return null;
-      return { port: r.port, url: `http://localhost:${r.port}`, pid: r.pid, command: shortCommand(command), cwd: p?.cwd ?? null, here };
+      return { port: r.port, url: `http://localhost:${r.port}`, pid: r.pid, command: shortCommand(command), cwd: p?.cwd ?? null, here, ...(tag.thread ? { thread: tag.thread } : {}) };
     }),
   );
   return found.filter((s): s is LocalServer => !!s).sort((a, b) => Number(b.here) - Number(a.here) || a.port - b.port);

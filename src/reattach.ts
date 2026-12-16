@@ -1,6 +1,7 @@
 import { pendingFor, runOf, type LaneEngine, type SessionState } from "./session/projection.js";
 import type { Role } from "./types.js";
 import { MAIN_LANE } from "./types.js";
+import { sameMachine } from "./machine-name.js";
 
 /**
  * The coding tools a computer brings back as it links (Arun, 2026-10-25: "the coding tools should auto connect to the
@@ -17,6 +18,11 @@ import { MAIN_LANE } from "./types.js";
 export const REATTACH_WINDOW_MS = 7 * 86_400_000;
 /** The most lanes one link brings back. */
 export const REATTACH_MAX = 8;
+/**
+ * A lane a restart cut off within this long is brought back at the next start, even when the start that cut it died before it
+ * could (store.markCut): two launches seconds apart, as an update's relaunch does, left the second thinking it was offline already.
+ */
+export const CUT_WINDOW_MS = 30 * 60_000;
 /** How long one lane's start is waited on before the next is started: it carries on meanwhile. */
 export const REATTACH_START_WAIT_MS = 45_000;
 
@@ -46,7 +52,8 @@ export function lanesToReattach(state: SessionState, hostId: string, machine?: s
     // ids that computer had before it was paired again (a re-pair of the same machine, LocalLinks.aliases).
     if (computer !== undefined && (e.computer ?? null) !== computer && !(e.computer && also.includes(e.computer))) continue;
     // Held on another machine by name (a lane from before computers were told apart by id): not brought back here either.
-    if (typeof computer !== "string" && machine && e.machine && e.machine !== machine) continue;
+    // By who it is, not how the name is written today: a Mac renamed by a clash on its network is still this one (machine-name.ts).
+    if (typeof computer !== "string" && machine && e.machine && !sameMachine(e.machine, machine)) continue;
     out.push({ lane, engine: e });
   }
   return out;

@@ -76,10 +76,23 @@ export interface Goal {
   steps: GoalStep[];
   /** Behind with nothing new to try, as the mate said: when, and the number then. Cleared when the number moves or the goal changes. */
   stuck?: { at: number; value?: number; note?: string };
+  /**
+   * What was tried toward it and didn't work, newest last (crew log audit, 2026-12-16: a goal's next check tried the same things
+   * again): a step that failed, or a loop Friday told the mate to get out of. Each check is told, so it takes another way.
+   */
+  tried?: GoalTried[];
   created: number;
 }
 
+/** Something tried toward a goal that didn't work: what, and when. */
+export interface GoalTried {
+  at: number;
+  what: string;
+}
+
 export const MAX_GOALS = 3;
+/** How many tried things a goal keeps: the newest. */
+export const MAX_TRIED = 8;
 export const MAX_READINGS = 60;
 export const MAX_STEPS = 20;
 /** How long the person's go on a step answers the go-ahead it needs (GoalStep.go). */
@@ -143,6 +156,7 @@ export function cleanGoal(v: unknown, id: string, now = Date.now()): Goal | null
   });
   const steps = (Array.isArray(g.steps) ? g.steps : []).flatMap((s, i) => cleanStep(s, `s${i}`, now) ?? []);
   const stuck = g.stuck && typeof g.stuck === "object" && typeof (g.stuck as { at?: unknown }).at === "number" ? (g.stuck as Goal["stuck"]) : undefined;
+  const tried = (Array.isArray(g.tried) ? g.tried : []).flatMap((x): GoalTried[] => (x && typeof x === "object" && typeof (x as GoalTried).at === "number" && line((x as GoalTried).what, 200) ? [{ at: (x as GoalTried).at, what: line((x as GoalTried).what, 200) }] : [])).slice(-MAX_TRIED);
   return {
     id: typeof g.id === "string" && /^[\w-]{4,24}$/.test(g.id) ? g.id : id,
     title,
@@ -163,8 +177,27 @@ export function cleanGoal(v: unknown, id: string, now = Date.now()): Goal | null
     readings: readings.sort((a, b) => a.at - b.at).slice(-MAX_READINGS),
     steps: steps.slice(-MAX_STEPS),
     ...(stuck ? { stuck: { at: stuck.at, ...(typeof stuck.value === "number" ? { value: stuck.value } : {}), ...(line(stuck.note, 200) ? { note: line(stuck.note, 200) } : {}) } } : {}),
+    ...(tried.length ? { tried } : {}),
     created: typeof g.created === "number" ? g.created : now,
   };
+}
+
+/** A goal with something more it tried that didn't work: kept once (the same words again move it to the end), the newest MAX_TRIED. */
+export function noteTried(g: Goal, what: string, now = Date.now()): Goal {
+  const w = line(what, 200);
+  if (!w) return g;
+  return { ...g, tried: [...(g.tried ?? []).filter((x) => x.what.toLowerCase() !== w.toLowerCase()), { at: now, what: w }].slice(-MAX_TRIED) };
+}
+
+/**
+ * The goals a mate's turn was working on, by id: the one whose check started it (goalCheckText names its title), else each live goal
+ * with a step it is doing. What it tried there that didn't work is kept on those.
+ */
+export function goalsWorkedOn(goals: readonly Goal[], cause = ""): string[] {
+  const live = goals.filter((g) => !g.done && !g.off);
+  const checked = isGoalCheck(cause) ? live.filter((g) => cause.startsWith(`${GOAL_MARK}Check on your goal "${g.title}"`)) : [];
+  if (checked.length) return checked.map((g) => g.id);
+  return live.filter((g) => g.steps.some((s) => s.state === "doing")).map((g) => g.id);
 }
 
 /** A goal's check as a routine, for checkInDue and describeCheckIn. */
@@ -287,6 +320,7 @@ export function goalCheckText(g: Goal, now = Date.now(), missed?: { due: string;
     `Where it stands: ${STATUS_WORDS[goalStatus(g, now)].toLowerCase()}.`,
     ...(open.length ? [`Steps not finished: ${open.map((s) => `[${s.id}] ${s.text} (${s.state}${s.needs ? `, needs the person's go` : ""})`).join("; ")}. Update them with manage_goal (action step).`] : []),
     ...(declined.length ? [`The person declined: ${declined.map((s) => s.text).join("; ")}. Don't suggest these again.`] : []),
+    ...(g.tried?.length ? [`Tried already, and it didn't work: ${g.tried.map((x) => x.what).join("; ")}. Don't repeat these: try something else.`] : []),
     g.suggest === false ? "Don't suggest steps for this goal: only record where it stands." : "If it is behind, or you see a reason to act, suggest up to three next steps with manage_goal (action steps), each saying how you'd do it, and whether it needs the person's go.",
     g.suggest === false ? "" : g.act === false ? "Don't do the steps yourself on this goal: the person starts each one." : "Do the steps that need no go-ahead yourself, marking each doing, then done. The rest wait for the person's go.",
     ...(g.stuck ? [`On ${new Date(g.stuck.at).toISOString().slice(0, 10)} you said you had nothing new to try${g.stuck.note ? ` (${g.stuck.note})` : ""}. Unless the number moved or something new came up, record the number and reply ${NO_UPDATE}.`] : ["If it is behind and you have nothing new to try, say so once with manage_goal (action stuck) and in one line here."]),

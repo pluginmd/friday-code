@@ -105,18 +105,25 @@ export const LEVEL_WORDS: Record<AppLevel, string> = {
   act: "can do it all, asking you before it speaks for you, ships or spends",
 };
 
-/** The lines a mate's note gets for its apps: which, at what level, and where; or that it has none and how to ask. */
-export function appsNote(apps: MateApps | undefined, named: (id: string) => string | null): string {
+/**
+ * The lines a mate's note gets for its apps: which, at what level, and where; or that it has none and how to ask. `here`: the
+ * apps connected on this computer it wasn't given, by name, so it knows what it may ask for and what the person must connect first.
+ */
+export function appsNote(apps: MateApps | undefined, named: (id: string) => string | null, here: readonly string[] = []): string {
   if (!apps) return "";
   const given = Object.entries(apps).flatMap(([id, a]) => {
     const n = named(id);
     return n ? [`${n} (${LEVEL_LABEL[a.level]}${a.scope ? `; only ${a.scope}` : ""})`] : [];
   });
   const how = "Read only looks; Draft also prepares things the person sends; Act does it all, still asking before it speaks for them, ships or spends.";
+  const more = here.length ? ` Connected on this computer, yours to ask for: ${here.join(", ")}. Any other app the person connects on the Plugins page first; request_app shows them a Connect button.` : " None are connected on this computer: request_app shows the person a Connect button.";
   return given.length
-    ? `Your apps: ${given.join(", ")}. ${how} Keep to the scope given. For an app you don't have, or a higher level, ask with Friday's request_app and end your turn.`
-    : "You have no apps (MCP servers) yet. When you need one (their email, calendar, Slack, GitHub…), ask with Friday's request_app and end your turn.";
+    ? `Your apps: ${given.join(", ")}. ${how} Keep to the scope given. For an app you don't have, or a higher level, ask with Friday's request_app and end your turn.${more}`
+    : `You have no apps (MCP servers) yet. When you need one (their email, calendar, Slack, GitHub…), ask with Friday's request_app and end your turn.${more}`;
 }
+
+/** How request_app's answer starts when the app isn't connected: the chat card offers to connect it (client/mate-apps.tsx). */
+export const APP_MISSING = "Not connected:";
 
 /** A connection matched to what a mate asked for by name: its own name, its directory entry's name or id, or one that starts so. */
 export function findApp<T extends { id: string; name: string; catalog?: string }>(list: readonly T[], asked: string, catalogName: (catalog: string) => string | undefined): T | undefined {

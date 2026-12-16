@@ -24,7 +24,7 @@ import "./mate-wakes.css";
  * (mate-wakes.ts). A Slack mention already reaches the mate through the Slack agent, so it shows here as a row of its own, read only.
  */
 
-type Kind = "email" | "event" | "issue" | "pr" | "ci" | "comment" | "review" | "linear" | "slack" | "page" | "folder" | "app";
+type Kind = "email" | "event" | "issue" | "pr" | "ci" | "comment" | "review" | "checks" | "linear" | "slack" | "page" | "folder" | "app";
 const KIND_LABEL: Record<Kind, string> = {
   email: "an email arrives",
   event: "an event is about to start",
@@ -33,6 +33,8 @@ const KIND_LABEL: Record<Kind, string> = {
   comment: "someone comments on GitHub",
   review: "a pull request is reviewed",
   ci: "a check fails",
+  // Set by a mate on its own pull request (manage_routine), not from this editor: shown, not offered.
+  checks: "its pull request's checks finish",
   linear: "in Linear",
   slack: "a Slack message lands",
   page: "a page changes",

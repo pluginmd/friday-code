@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { ConnectionView } from "../runner/connections.js";
-import { APP_ASKED, findApp, LEVEL_LABEL, within, type AppLevel, type MateApp, type MateApps } from "../mate-apps.js";
+import { APP_ASKED, APP_MISSING, findApp, LEVEL_LABEL, within, type AppLevel, type MateApp, type MateApps } from "../mate-apps.js";
 import type { SessionEvent, ToolCall } from "../types.js";
 import { MAIN_LANE } from "../types.js";
 import { api } from "./api.js";
 import { hostApi } from "./local.js";
 import { MCP_CATALOG, type CatalogEntry } from "./mcp-catalog.js";
-import { NOT_HERE_YET, OwnMark, ServiceMark } from "./mcp-directory.js";
+import { NOT_HERE_YET, OwnMark, ServiceMark, ServiceSheet } from "./mcp-directory.js";
+import { entryFor, missingFor, type Missing } from "../mate-setup.js";
+import { isLocal } from "./edition.js";
 import type { Identity } from "./storage.js";
-import { mateOn, refreshTeam, toolName, useTeamNow } from "./Teammates.js";
+import { foldersOf, mateOn, refreshTeam, toolName, useTeamNow } from "./Teammates.js";
 import type { TeammateView } from "../teammates.js";
 import { MenuButton, Segmented } from "./ui.js";
 import "./mcp-servers.css";
@@ -20,20 +22,32 @@ import "./mate-apps.css";
  * where it may use them, the rest Off; and the card a mate's request_app puts in its chat, "Give Ivy Google Calendar?".
  */
 
-type List = { servers: ConnectionView[] };
+type List = { servers: ConnectionView[]; builtInApps?: string[] };
 
-/** The apps connected on this computer, read from its runner (runner/connections.ts), and read again on coming back to the window. */
-function useConnected(identity: Identity): ConnectionView[] | null {
+/**
+ * The apps connected on this computer, read from its runner (runner/connections.ts), and read again on coming back to the window;
+ * with the providers Friday signs in to with its own app, and a way to read them again (the sign-in sheet's onChanged).
+ */
+function useConnections(identity: Identity): { list: ConnectionView[] | null; builtIn: string[]; reload: () => Promise<ConnectionView[]> } {
   const [list, setList] = useState<ConnectionView[] | null>(null);
-  const load = useCallback(() => void hostApi<List>(identity, "/api/runner/connections").then((l) => setList(l.servers), () => setList((x) => x ?? [])), [identity]);
+  const [builtIn, setBuiltIn] = useState<string[]>([]);
+  const reload = useCallback(
+    () =>
+      hostApi<List>(identity, "/api/runner/connections").then(
+        (l) => (setList(l.servers), setBuiltIn(l.builtInApps ?? []), l.servers),
+        () => (setList((x) => x ?? []), [] as ConnectionView[]),
+      ),
+    [identity],
+  );
   useEffect(() => {
-    load();
-    const again = () => document.visibilityState === "visible" && load();
+    void reload();
+    const again = () => document.visibilityState === "visible" && void reload();
     document.addEventListener("visibilitychange", again);
     return () => document.removeEventListener("visibilitychange", again);
-  }, [load]);
-  return list;
+  }, [reload]);
+  return { list, builtIn, reload };
 }
+const useConnected = (identity: Identity) => useConnections(identity).list;
 
 const entryOf = (c: Pick<ConnectionView, "catalog">): CatalogEntry | undefined => (c.catalog ? MCP_CATALOG.find((e) => e.id === c.catalog) : undefined);
 /** What the person calls it: its directory entry's name, or the name it was added under. */
@@ -50,7 +64,7 @@ const BY_TOOL = new Set(["claude", "codex", "friday"]);
 
 const SHORT: Record<AppLevel, string> = { read: "Reads only", draft: "Reads, drafts; you send", act: "Does it all; asks before it sends" };
 
-/** Opens the MCP servers page, where apps are connected, from wherever this is (App.tsx reads the address on popstate). */
+/** Opens the Plugins page, where apps are connected, from wherever this is (App.tsx reads the address on popstate). */
 const openServers = () => {
   history.pushState(null, "", "/?view=mcp");
   dispatchEvent(new PopStateEvent("popstate"));
@@ -212,16 +226,17 @@ function ScopeField({ name, start, onDone }: { name: string; start: string; onDo
 
 // ── The card in the chat ────────────────────────────────────────────
 
-type Asked = { id: string; app: string; level: AppLevel; why: string };
+type Asked = { id: string; app: string; level: AppLevel; why: string; /** Not connected here when it asked (mate-apps.ts APP_MISSING): the card offers to connect it. */ missing?: true };
 
-/** request_app calls in a reply that were shown to the person (the answer said so: mate-apps.ts APP_ASKED). */
+/** request_app calls in a reply that were shown to the person (the answer said so: mate-apps.ts APP_ASKED, or APP_MISSING). */
 export function appAsksIn(calls: readonly ToolCall[], output: (id: string) => string | undefined): Asked[] {
   return calls.flatMap((c) => {
-    if (!/(^|__)request_app$/.test(c.name) || !output(c.id)?.startsWith(APP_ASKED)) return [];
+    const out = output(c.id);
+    if (!/(^|__)request_app$/.test(c.name) || !(out?.startsWith(APP_ASKED) || out?.startsWith(APP_MISSING))) return [];
     try {
       const a = JSON.parse(c.arguments || "{}") as Record<string, unknown>;
       const level = (["read", "draft", "act"] as const).find((l) => l === a.level) ?? "read";
-      return [{ id: c.id, app: String(a.app ?? ""), level, why: typeof a.why === "string" ? a.why : "" }];
+      return [{ id: c.id, app: String(a.app ?? ""), level, why: typeof a.why === "string" ? a.why : "", ...(out!.startsWith(APP_MISSING) ? { missing: true as const } : {}) }];
     } catch {
       return [];
     }
@@ -235,7 +250,8 @@ export function appAsksIn(calls: readonly ToolCall[], output: (id: string) => st
  */
 export function AppAskCards({ identity, events, lane, calls, output, after, send }: { identity: Identity; events: readonly SessionEvent[]; lane: string; calls: readonly ToolCall[]; output: (id: string) => string | undefined; /** The seq of the reply that asked: a word from the person after it answered. */ after: number; send: (text: string) => Promise<unknown> }) {
   const asks = appAsksIn(calls, output);
-  const connected = useConnected(identity);
+  const conns = useConnections(identity);
+  const connected = conns.list;
   useTeamNow();
   const m = mateOn(lane);
   const answered = useMemo(() => events.some((e) => e.seq > after && (e.lane ?? MAIN_LANE) === lane && e.body.type === "instruction" && e.actor.kind === "human"), [events, events.length, after, lane]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -248,9 +264,57 @@ export function AppAskCards({ identity, events, lane, calls, output, after, send
           a.app,
           catalogName,
         );
-        return c ? <AppAskCard key={a.id} identity={identity} m={m} c={c} ask={a} answered={answered} send={send} /> : null;
+        if (c) return <AppAskCard key={a.id} identity={identity} m={m} c={c} ask={a} answered={answered} send={send} />;
+        // Not connected here: connect it from the card, the sign-in in place; once it's back the card asks to give it.
+        const e = a.missing ? entryFor(MCP_CATALOG, a.app) : undefined;
+        return e ? <ConnectAskCard key={a.id} identity={identity} m={m} entry={e} ask={a} answered={answered} send={send} conns={conns} /> : null;
       })}
     </div>
+  );
+}
+
+/** What an app is called when it can't be had in this edition: "Email isn't available…". */
+const notHereName = (e: CatalogEntry) => (e.id === "gmail" ? "Email" : e.id === "google-calendar" ? "Calendar" : e.name);
+
+/**
+ * A mate asking for an app that isn't connected on this computer: Connect opens its sign-in sheet right here (mcp-directory.tsx
+ * ServiceSheet), and once it's connected the card becomes "Give Ivy GitHub?". One this edition can't have yet (Gmail, Calendar:
+ * mcp-directory.tsx NOT_HERE_YET) says so, with Not now.
+ */
+function ConnectAskCard({ identity, m, entry, ask, answered, send, conns }: { identity: Identity; m: TeammateView; entry: CatalogEntry; ask: Asked; answered: boolean; send: (text: string) => Promise<unknown>; conns: ReturnType<typeof useConnections> }) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const notHere = isLocal() && NOT_HERE_YET.has(entry.id);
+  const no = async () => {
+    setBusy(true);
+    await send(notHere ? `${notHereName(entry)} isn't available in this edition yet. Carry on without it.` : `Not now: no ${entry.name} for this. Carry on without it, or tell me what you'd need it for.`).catch(() => {});
+    setBusy(false);
+  };
+  return (
+    <section className="maa" aria-label={notHere ? `${notHereName(entry)} isn't available` : `Connect ${entry.name} for ${m.name}?`} data-done={answered ? "" : undefined}>
+      <header className="maa-head">
+        <ServiceMark entry={entry} size={13} tile={22} />
+        <b>{answered ? `${entry.name} not connected` : notHere ? `${notHereName(entry)} isn't available in this edition yet` : `${m.name} needs ${entry.name}`}</b>
+        {!answered && !notHere && <span className="maa-where">Not connected</span>}
+      </header>
+      {!answered && (
+        <>
+          {ask.why && <p className="maa-why maa-why-last">{ask.why}</p>}
+          <footer className="maa-foot">
+            <span>{notHere ? `${m.name} carries on without it.` : `Connect it, then choose how far ${m.name} may go.`}</span>
+            <button type="button" className={notHere ? "maa-btn primary" : "maa-btn"} disabled={busy} onClick={() => void no()}>
+              {notHere ? "OK" : "Not now"}
+            </button>
+            {!notHere && (
+              <button type="button" className="maa-btn primary" disabled={busy} onClick={() => setOpen(true)}>
+                Connect {entry.name}
+              </button>
+            )}
+          </footer>
+        </>
+      )}
+      {open && <ServiceSheet identity={identity} entry={entry} servers={conns.list ?? []} builtIn={!!entry.needsClient && conns.builtIn.includes(entry.needsClient)} onClose={() => setOpen(false)} onChanged={conns.reload} />}
+    </section>
   );
 }
 
@@ -310,3 +374,67 @@ function AppAskCard({ identity, m, c, ask, answered, send }: { identity: Identit
     </section>
   );
 }
+
+// ── What a mate still needs for its job ─────────────────────────────
+
+/**
+ * The top of a crew mate's chat, while its job lacks something (mate-setup.ts missingFor): "Needs: Gmail · a repo · a schedule",
+ * each a button. An app connected here is given at Read in one press; one not connected opens its sign-in in place and is given
+ * at Read once it's back; a repo and a schedule open its settings there. Nothing at all once it has what it needs.
+ */
+export function MateNeeds({ identity, lane, onRepo, onSchedule, none = null }: { identity: Identity; lane: string; onRepo: () => void; onSchedule: () => void; /** Shown when it lacks nothing. */ none?: ReactNode }) {
+  useTeamNow();
+  const m = mateOn(lane);
+  const conns = useConnections(identity);
+  const [open, setOpen] = useState<CatalogEntry | null>(null);
+  const [err, setErr] = useState("");
+  if (!m || !isLocal()) return <>{none}</>;
+  if (!conns.list) return null;
+  const job = m.role ?? "";
+  const missing = missingFor(job, { ...(m.apps ? { apps: m.apps } : {}), projects: foldersOf(m).length, routines: (m.checkins ?? []).filter((c) => !c.off).length }, conns.list);
+  if (!missing.length) return <>{none}</>;
+  const give = (id: string) => (setErr(""), void save(identity, m, { ...(m.apps ?? {}), [id]: { level: "read", at: Date.now() } }).catch((e: Error) => setErr(e.message || "That didn't save. Try again.")));
+  const item = (x: Missing) => {
+    if (x.kind === "repo") return { key: "repo", label: "a repo", title: `Pick a project for ${m.name} to work in`, on: onRepo };
+    if (x.kind === "schedule") return { key: "schedule", label: "a schedule", title: `Set when ${m.name} does this by itself`, on: onSchedule };
+    const e = MCP_CATALOG.find((c) => c.id === x.catalog);
+    const name = e?.name ?? x.catalog;
+    if (x.connection) return { key: x.catalog, label: name, title: `Give ${m.name} ${name}, read only`, on: () => give(x.connection!), entry: e };
+    if (!e || (NOT_HERE_YET.has(e.id) && isLocal())) return { key: x.catalog, label: name, title: `${e ? notHereName(e) : name} isn't available in this edition yet`, entry: e };
+    return { key: x.catalog, label: name, title: `Connect ${name}, then ${m.name} gets it, read only`, on: () => setOpen(e), entry: e };
+  };
+  // Once its sign-in is back, the app goes to this mate at Read.
+  const changed = async () => {
+    const list = await conns.reload();
+    const c = open && list.find((x) => x.catalog === open.id && x.enabled && x.status?.ok);
+    if (c && !m.apps?.[c.id]) give(c.id);
+    return list;
+  };
+  const all = missing.map(item);
+  const can = all.filter((x) => x.on);
+  // Apps this edition can't have yet (Gmail, Calendar): said once under the line, not offered.
+  const cant = all.filter((x) => !x.on);
+  return (
+    <div className="mneeds" role="status">
+      {can.length > 0 && (
+        <p className="mneeds-line">
+          <span className="mneeds-label">
+            <i aria-hidden="true" />
+            Needs
+          </span>
+          {can.map((x) => (
+            <button key={x.key} type="button" className="mneeds-btn" title={x.title} onClick={x.on}>
+              {x.label}
+            </button>
+          ))}
+        </p>
+      )}
+      {cant.length > 0 && <p className="mneeds-off">{listOf(cant.map((x) => ("entry" in x && x.entry ? notHereName(x.entry) : x.label)))} isn't available in this edition yet.</p>}
+      {err && <p className="mapps-err">{err}</p>}
+      {open && <ServiceSheet identity={identity} entry={open} servers={conns.list} builtIn={!!open.needsClient && conns.builtIn.includes(open.needsClient)} onClose={() => setOpen(null)} onChanged={changed} />}
+    </div>
+  );
+}
+
+/** "Email", "Email and Calendar". */
+const listOf = (xs: string[]) => (xs.length < 2 ? (xs[0] ?? "") : `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}`);

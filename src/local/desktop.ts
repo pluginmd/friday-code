@@ -3,12 +3,12 @@
  * its own instead of a browser tab. Built by scripts/build-local-desktop.mts and packaged by electron-builder; released from
  * GitHub Actions (.github/workflows/release.yml).
  */
+import { webviewSrcOk } from "./webview-src.js";
 import { execFile } from "node:child_process";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, powerMonitor, safeStorage, session, shell, systemPreferences } from "electron";
-import { powerSaveBlocker } from "electron";
 import { MAC_CSS, THEME_WATCH, WIN_CSS } from "../desktop-chrome.js";
 import { registerNative } from "../desktop-native.js";
 import { feedbackUrl, osName } from "../feedback.js";
@@ -26,7 +26,7 @@ import { registerPageTools } from "./desktop-devtools.js";
 import { registerHosts } from "./desktop-hosts.js";
 import { registerScreen } from "../desktop-screen.js";
 import { registerTerminal, stopTerminals } from "../desktop-terminal.js";
-import { beforeInstall, registerUpdates } from "../desktop-update.js";
+import { beforeInstall, busyNow, registerUpdates } from "../desktop-update.js";
 import { killTools } from "../runner/spawn-cli.js";
 import { setBrowserCaches, sizeOf } from "../runner/storage.js";
 import { watchBorrowed } from "./borrowed.js";
@@ -77,6 +77,8 @@ let win: BrowserWindow | null = null;
 let alwaysOn: ReturnType<typeof registerAlwaysOn> | null = null;
 const sessionWins = new Set<BrowserWindow>();
 let trayRef: { tell: (title: string, text: string) => void } | null = null;
+/** Beside you's hidden page (desktop-beside.ts), made only while Friday's own window is gone: that window keeps the mark itself. */
+let besideRef: { start: () => void; stop: () => void } | null = null;
 /** Quitting: the window going isn't a crash to recover from. */
 let quitting = false;
 
@@ -107,23 +109,6 @@ function recoverPage(reason: string, exitCode: number): void {
  * app's: the error page's buttons are answered for it only, and neither gets the app's header styles or its theme watch.
  */
 const onErrorPage = (wc: Electron.WebContents) => wc.getURL().startsWith("data:text/html");
-
-// ── Keeping the computer awake while the team works and the person is away ──────────────────────────────────────────────
-//
-// As the product app keeps it awake while an agent runs (desktop/main.ts syncAwake): here, while away mode is on and the team has
-// work in hand (a turn running or queued, a resume or wake due within two hours, a board being worked on), the Mac is kept from
-// sleeping when idle, and the app from App Nap (prevent-app-suspension). Closing the lid still sleeps it, which the away switch
-// says (Arun, 2026-10-28: "we need to ensure teams can work basically while you are away"). Asked every half minute.
-let blocker: number | null = null;
-async function syncAwake() {
-  const want = !!friday && !!(await friday.awake?.().catch(() => false));
-  if (want && blocker === null) blocker = powerSaveBlocker.start("prevent-app-suspension");
-  else if (!want && blocker !== null) {
-    powerSaveBlocker.stop(blocker);
-    blocker = null;
-  }
-}
-setInterval(() => void syncAwake(), 30_000).unref();
 
 /**
  * The window's own buttons: on Windows and Linux the title bar is hidden and its minimise, maximise and close drawn over the page's
@@ -215,7 +200,8 @@ function dressSessionWindow(child: BrowserWindow, own: (u: string) => boolean): 
     sessionWins.delete(child);
     alwaysOn?.windowClosed();
   });
-  wc.on("will-attach-webview", (_e, prefs) => {
+  wc.on("will-attach-webview", (e, prefs, params) => {
+    if (!webviewSrcOk(params.src)) return void e.preventDefault();
     prefs.partition = "persist:preview";
     prefs.nodeIntegration = false;
     prefs.nodeIntegrationInSubFrames = false;
@@ -261,6 +247,7 @@ function open(url: string) {
     if (process.platform === "darwin") app.focus({ steal: true });
     return win.focus();
   }
+  besideRef?.stop();
   win = new BrowserWindow({
     width: 1440,
     height: 920,
@@ -288,7 +275,8 @@ function open(url: string) {
   // A preview's <webview> is somebody's dev server's page: its own cookie jar, nothing of Node's, and no permissions (location,
   // camera, external apps), whatever the page that made it asked for (lockPreview, set when the app starts). As in the product
   // app (desktop/main.ts).
-  win.webContents.on("will-attach-webview", (_e, prefs) => {
+  win.webContents.on("will-attach-webview", (e, prefs, params) => {
+    if (!webviewSrcOk(params.src)) return void e.preventDefault();
     prefs.partition = "persist:preview";
     prefs.nodeIntegration = false;
     prefs.nodeIntegrationInSubFrames = false;
@@ -381,6 +369,7 @@ function open(url: string) {
   win.on("closed", () => {
     win = null;
     alwaysOn?.windowClosed();
+    if (!quitting) besideRef?.start();
   });
   void win.loadURL(url);
 }
@@ -474,7 +463,7 @@ async function begin(): Promise<boolean> {
     } catch (e) {
       console.error("[friday] no system store for its secrets:", (e as Error).message);
     }
-    friday = await startLocal({ atComputer: () => powerMonitor.getSystemIdleTime() < 120 });
+    friday = await startLocal({ atComputer: () => powerMonitor.getSystemIdleTime() < 120, version: app.getVersion() });
     await letIn(friday);
   } catch (e) {
     console.error("[friday] couldn't start:", e instanceof Error ? (e.stack ?? e.message) : e);
@@ -655,6 +644,11 @@ else {
     toggleBox: () => quick?.toggle(),
   });
   trayRef = tray;
+  besideRef = beside;
+  ipcMain.on("friday:tray-state", (e, working: unknown, needs: unknown) => {
+    if (!win || win.isDestroyed() || e.sender !== win.webContents) return;
+    tray.setState(Math.max(0, Math.min(99, Number(working) || 0)), Math.max(0, Math.min(99, Number(needs) || 0)));
+  });
   quick = registerQuickStart({ origin: () => friday?.url ?? null, preload: path.join(here, "preload.cjs"), openSession: openThread, trusted: fromApp, pill: beside });
   // Point at it's pictures (desktop-point.ts).
   registerPointCapture(fromApp);
@@ -738,6 +732,8 @@ else {
     keepCachesSmall();
     alwaysOn = registerAlwaysOn({
       crew: () => friday?.crew ?? null,
+      // Away mode with work in hand, plugged in or not: the lid still sleeps it, which the away switch says (2026-10-28).
+      awake: async () => !!friday && !!(await friday.awake?.().catch(() => false)),
       trusted: fromApp,
       closeWindows: () => {
         for (const w of sessionWins) if (!w.isDestroyed()) w.destroy();
@@ -753,6 +749,7 @@ else {
         return w && !w.isDestroyed() ? w : null;
       },
       onCrew: (n) => tray.setCrew(n),
+      running: () => friday?.running?.() ?? Promise.resolve(0),
     });
     // An update installing quits outright, whatever the crew has in hand: it comes straight back on the new version.
     beforeInstall.push(() => alwaysOn?.allowQuit());
@@ -798,11 +795,12 @@ else {
     powerMonitor.on("resume", () => resumed("woke from sleep"));
     powerMonitor.on("unlock-screen", () => resumed("was unlocked"));
     tray.start();
-    // Beside you's window from the start, hidden: its page reads Settings › Beside you and how threads stand, and Friday at the
-    // notch shows at once (it was only made when its first card came, so a place picked in Settings had no window to tell).
-    beside?.start();
+    // Beside you's page, hidden, only while Friday's own window isn't there (started at login): it reads how threads stand for the
+    // menu bar's mark. With the window open, the window's page says so itself (App.tsx trayState).
+    if (!win || win.isDestroyed()) beside?.start();
     app.on("activate", () => friday && open(friday.url));
     // Updates as the product app has them (desktop-update.ts): checked in the background, downloaded, and offered once ready.
+    busyNow.push(() => friday?.running?.() ?? Promise.resolve(0));
     registerUpdates(fromApp);
   });
   app.on("window-all-closed", () => {

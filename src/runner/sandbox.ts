@@ -9,8 +9,9 @@
  * - Signing in: the tool's own token, never this computer's keychain. Values come from ~/.friday/sandbox.env (KEY=value lines, read
  *   by Docker itself with --env-file, so no value is ever on a command line), or the tool's saved login file is copied into the
  *   lane's home (Codex's auth.json, Claude Code's .credentials.json where it keeps one).
- * - Not inside yet: Friday's own MCP server and the tool's hooks (they post to this runner on 127.0.0.1, which a container can't
- *   reach), so a sandboxed agent doesn't talk to the session's other agents.
+ * - Friday's own MCP server inside too (spec 32 phase 4): reached as host.docker.internal, its shim and URL file mounted read-only
+ *   (friday-mcp.ts boxedMcp), so a sandboxed agent talks to the session's other agents. The workspace's ports are published on
+ *   127.0.0.1 only. The tool's hooks still post to 127.0.0.1 and are not given inside.
  */
 import { createHash } from "node:crypto";
 import { execFile, spawn } from "node:child_process";
@@ -93,9 +94,20 @@ export function sandboxLaunch(o: {
   volumes?: string[];
   /** A shell line run instead of the tool (the folder's first command). */
   run?: string;
+  /** Files mounted read-only at the same path: Friday's MCP shim and its URL file (friday-mcp.ts boxedMcp). */
+  readOnly?: string[];
+  /** The workspace's port block, published on this computer's loopback only, so its Preview opens like a local copy's (spec 32). */
+  ports?: [number, number];
+  /** host.docker.internal reaches this computer's loopback (Friday's MCP server): Docker Desktop has it, Colima and Linux need it added. */
+  hostGateway?: boolean;
 }): SandboxLaunch {
   const platform = o.platform ?? process.platform;
   const mounts = [o.cwd, ...(o.dirs ?? []).filter((d) => d !== o.cwd)].flatMap((d) => ["-v", `${d}:${d}`]);
+  const extra = [
+    ...(o.readOnly ?? []).flatMap((f) => ["-v", `${f}:${f}:ro`]),
+    ...(o.ports && o.network ? ["-p", `127.0.0.1:${o.ports[0]}-${o.ports[1]}:${o.ports[0]}-${o.ports[1]}`] : []),
+    ...(o.hostGateway ? ["--add-host", "host.docker.internal:host-gateway"] : []),
+  ];
   return {
     command: "docker",
     prefix: [
@@ -106,6 +118,7 @@ export function sandboxLaunch(o: {
       ...(o.label ? ["--label", `friday.sandbox=${o.label}`] : []),
       ...(o.lane ? ["--label", `friday.lane=${o.lane}`] : []),
       ...mounts,
+      ...extra,
       "-v",
       o.files ? `${o.files}:${o.files}:ro` : `${tmpdir()}:${tmpdir()}:ro`,
       "-v",

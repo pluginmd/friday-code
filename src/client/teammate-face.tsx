@@ -14,7 +14,7 @@
  *
  */
 import { memo, useEffect, useRef } from "react";
-import { isV2, shapeSeed, teamColour } from "./teammate-block.js";
+import { faceSeed, isV2, shapeSeed, teamColour } from "./teammate-block.js";
 import { reducedMotion } from "./presence.js";
 
 const hash = (seed: string) => [...seed].reduce((h, c) => (Math.imul(h, 31) + c.charCodeAt(0)) >>> 0, 2166136261);
@@ -263,32 +263,66 @@ function EyesOf({ look, eyes, size }: { look: Look; eyes: Eyes; size: number }) 
  * svg, which the compositor can't run) kept the window drawing and rastering 60 frames a second on any page with a face on it, idle
  * or not (2026-11-28 perf pass: Settings with three faces drew 180 frames in 3 s; with no blink running, none). One timer for all.
  */
-const blinkers = new Map<SVGSVGElement, { every: number; next: number }>();
+const blinkers = new Map<SVGSVGElement, { every: number; next: number; phase: number }>();
 let blinkTimer: ReturnType<typeof setInterval> | null = null;
 const BLINK_MS = 270;
+/**
+ * Faces blink while someone is using Friday: the window focused and a key or the pointer moved in the last 30 s. At rest or behind
+ * another app they hold still, since each blink is a clip the compositor can't run and redraws the window; ten faces on Home kept
+ * the GPU at 5% with nobody there (2026-12-13 rest bench, bench/desktop-launch.cjs). One face blinks per tick, never several.
+ */
+const AWAKE_MS = 30_000;
+let usedAt = 0;
+let watchingUse = false;
+let resting = false;
+const used = () => void (usedAt = performance.now());
+// The browser sends a pointer move of its own when the page under a still pointer changes (a blink did), which kept the faces awake
+// forever: only a move to somewhere else counts.
+let px = -1;
+let py = -1;
+const moved = (e: PointerEvent) => {
+  if (e.clientX === px && e.clientY === py) return;
+  px = e.clientX;
+  py = e.clientY;
+  used();
+};
 function blinkTick() {
-  if (document.visibilityState === "hidden") return;
   const now = performance.now();
+  if (document.visibilityState === "hidden" || !document.hasFocus() || now - usedAt > AWAKE_MS) return void (resting = true);
+  // Back from rest: each face's next blink spread out again from now, not all of them due at once.
+  if (resting) {
+    resting = false;
+    for (const b of blinkers.values()) b.next = now + b.phase;
+  }
   for (const [el, b] of blinkers) {
     if (now < b.next) continue;
     b.next = now + b.every;
     el.classList.add("tm-blinking");
     setTimeout(() => el.classList.remove("tm-blinking"), BLINK_MS + 30);
+    return;
   }
 }
 function watchBlink(el: SVGSVGElement, seed: string): () => void {
   let h = 0;
   for (let i = 0; i < seed.length; i++) h = (h * 31 + seed.charCodeAt(i)) >>> 0;
   const every = 5500 + (h % 30) * 100;
-  blinkers.set(el, { every, next: performance.now() + ((h % 70) * 100) % every });
+  const phase = ((h % 70) * 100) % every;
+  blinkers.set(el, { every, next: performance.now() + phase, phase });
   blinkTimer ??= setInterval(blinkTick, 250);
+  if (!watchingUse) {
+    watchingUse = true;
+    used();
+    addEventListener("pointermove", moved, { passive: true, capture: true });
+    for (const ev of ["pointerdown", "keydown", "wheel"]) addEventListener(ev, used, { passive: true, capture: true });
+  }
   return () => {
     blinkers.delete(el);
     if (!blinkers.size && blinkTimer) (clearInterval(blinkTimer), (blinkTimer = null));
   };
 }
 
-export const BlobFace = memo(function BlobFace({ seed, size, eyes = "open", breathing = false, letters, crowned = false, dozing = false, hat = false }: { seed: string; size: number; eyes?: Eyes; breathing?: boolean; letters?: string; /** The lead: its crown is on its head, so nothing else is. */ crowned?: boolean; /** Asleep at rest: eyes shut until hovered (Teammates.tsx useDozing). */ dozing?: boolean; /** A project Manager: its captain's hat, sat on its head (Managers.tsx). */ hat?: boolean }) {
+export const BlobFace = memo(function BlobFace({ seed: saved, size, eyes = "open", breathing = false, letters, crowned = false, dozing = false, hat = false }: { seed: string; size: number; eyes?: Eyes; breathing?: boolean; letters?: string; /** The lead: its crown is on its head, so nothing else is. */ crowned?: boolean; /** Asleep at rest: eyes shut until hovered (Teammates.tsx useDozing). */ dozing?: boolean; /** A project Manager: its captain's hat, sat on its head (Managers.tsx). */ hat?: boolean }) {
+  const seed = faceSeed(saved);
   const look = lookOf(seed);
   const shape = shapeOf(seed);
   const fill = teamColour(seed);

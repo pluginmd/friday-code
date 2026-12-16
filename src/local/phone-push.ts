@@ -192,7 +192,8 @@ export interface DoneItem {
 
 /** The choices for "done" pushes, in minutes: 0 off, 1 each as it happens, else at most one every so many minutes. */
 export const DONE_EVERY = [0, 1, 15, 30, 60] as const;
-export const DEFAULT_DONE_EVERY = 15;
+/** Off unless the person turns it on: a finished task never pushes on its own (spec 28 behaviour 9). */
+export const DEFAULT_DONE_EVERY = 0;
 
 /** Several finished pieces of work as one notification: "3 done" over each in a line, the newest first, two at most and how many more. */
 export function doneSummary(items: readonly DoneItem[]): PushNote {
@@ -230,9 +231,9 @@ export class DoneBatch {
   private now = () => this.o.now?.() ?? Date.now();
 
   /** A piece of work finished. Resolves once it is queued (or sent, for "each"). */
-  async add(item: DoneItem): Promise<void> {
+  async add(item: DoneItem, every?: number): Promise<void> {
     if (!this.o.push.on) return;
-    const every = await this.o.every();
+    every ??= await this.o.every();
     if (every <= 0) return;
     if (every === 1) return void (await this.o.push.done(`done:${item.once}`, doneSummary([item])));
     if (this.items.some((i) => i.once === item.once)) return;

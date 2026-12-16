@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { answerable, AWAY_ANSWER, CHECK_BEFORE_DONE, ASK_LESS, doneInTask, doneNudge, failedVerdicts, parseDone, readRepoFacts, repoBriefText, riskyChange, splitHold, splitWay, strayFiles, switchNote, turnEvidence, wantsDone } from "../src/agentic.js";
+import { answerable, AWAY_ANSWER, CHECK_BEFORE_DONE, ASK_LESS, doneInTask, doneNudge, failedVerdicts, parseDone, readRepoFacts, repoBriefText, riskyChange, splitHold, splitWay, madeFolder, emptyMadeFolder, strayFiles, switchNote, turnEvidence, wantsDone } from "../src/agentic.js";
 import { SYSTEM_NOTE } from "../src/engine/hub.js";
 import { keepGoingNote, mayKeepGoing, MAX_KEEP_GOING } from "../src/keep-going.js";
 import { project } from "../src/session/projection.js";
@@ -67,6 +67,19 @@ test("item 3: a heavy task splits by itself only under Full access, is offered o
   assert.equal(splitWay({ ...base, mode: "full", hub: "running" }), null);
   assert.equal(splitWay({ ...base, mode: "full", lane: "l2" }), null);
   assert.equal(splitWay({ ...base, mode: "full", heavy: false }), null);
+});
+
+test("item 3: a thread with no folder isn't split while the folder Friday made for it is still empty", () => {
+  const made = "/home/ada/Friday/Projects/launch-app-3";
+  assert.equal(madeFolder(made), true);
+  assert.equal(madeFolder("C:\\Users\\ada\\Friday\\Projects\\launch-app"), true, "Windows paths too");
+  assert.equal(madeFolder("/home/ada/code/shop"), false, "the person's own folder is theirs to split");
+  assert.equal(emptyMadeFolder(made, "$ git ls-files\n(exited 0)\n(no output)"), true, "only its Starting point commit");
+  assert.equal(emptyMadeFolder(made, "$ git ls-files\r\n(exited 0)\r\n"), true);
+  assert.equal(emptyMadeFolder(made, null), true, "couldn't be read: not split");
+  assert.equal(emptyMadeFolder(made, "$ git ls-files\n(exited 128)\nfatal: not a git repository"), true);
+  assert.equal(emptyMadeFolder(made, "$ git ls-files\n(exited 0)\npackage.json\nsrc/main.ts"), false, "something built there already");
+  assert.equal(emptyMadeFolder("/home/ada/code/shop", null), false);
 });
 
 test("item 3: the message a plan was made from is held while it waits, taken once it runs, and given back if cancelled", () => {

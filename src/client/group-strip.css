@@ -1,0 +1,204 @@
+/* Linked threads as a group (group-strip.tsx, spec 31 phase 3). One strip over the parent's box: quiet, one line, the state in a mark.
+   Cobalt (--live) for working and the one action; amber only for what waits on the person; green and red only from the marks. */
+.grp { margin: 0 0 8px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--card, var(--bg)); font-size: 13px; line-height: 20px; color: var(--ink); overflow: hidden; }
+.grp-bar { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 6px 0 4px; }
+.grp-sum { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; height: 32px; padding: 0 8px; border: 0; border-radius: var(--r-sm); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.grp-sum:hover { background: var(--hover); }
+.grp-sum:focus-visible, .grp-row:focus-visible, .grp-lrow:focus-visible, .grp-crumb:focus-visible { outline: 2px solid var(--live); outline-offset: -2px; }
+.grp-sum > svg:last-child { flex: none; color: var(--text-muted); }
+.grp-marks { flex: none; display: inline-flex; gap: 6px; }
+.grp-mark { position: relative; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 6px; background: var(--hover); color: var(--ink-2); }
+.grp-mark > :last-child { position: absolute; right: -3px; bottom: -3px; border-radius: 50%; background: var(--card, var(--bg)); box-shadow: 0 0 0 2px var(--card, var(--bg)); }
+.grp-words { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.grp-words b { font-weight: 500; }
+.grp-dim { color: var(--text-muted); }
+.grp-end { flex: none; display: flex; align-items: center; gap: 8px; }
+.grp-budget { display: inline-flex; align-items: center; gap: 0; font-size: 12.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.grp-spent { color: var(--ink); font-weight: 500; }
+.grp-meter { position: relative; display: inline-block; width: 64px; height: 6px; margin-left: 8px; border-radius: 3px; background: color-mix(in srgb, var(--ink) 12%, transparent); overflow: visible; }
+.grp-meter i { position: absolute; inset: 0 auto 0 0; border-radius: 3px; background: var(--live); transition: width .4s ease; }
+.grp-meter em { position: absolute; top: -2px; width: 1.5px; height: 10px; border-radius: 1px; background: var(--text-muted); }
+.grp-budget.is-paused .grp-meter i { background: var(--amber-mark); }
+.grp-rows { list-style: none; margin: 0; padding: 4px; border-top: 1px solid var(--border); display: grid; gap: 1px; }
+.grp-row { width: 100%; display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 8px; border: 0; border-radius: var(--r-sm); background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.grp-row:hover:not(:disabled) { background: var(--hover); }
+.grp-row:disabled { cursor: default; }
+.grp-row > svg:last-child { flex: none; color: var(--text-muted); }
+.grp-rows > li { animation: grp-in 180ms ease-out both; }
+@keyframes grp-in { from { opacity: 0; transform: translateY(-2px); } }
+@media (prefers-reduced-motion: reduce) { .grp-rows > li { animation: none; } }
+.grp-face { position: relative; flex: none; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 7px; background: var(--hover); color: var(--ink-2); }
+.grp-face > :last-child { position: absolute; right: -3px; bottom: -3px; border-radius: 50%; background: var(--card, var(--bg)); box-shadow: 0 0 0 2px var(--card, var(--bg)); }
+.grp-two { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 18px; }
+.grp-sub { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--text-muted); font-size: 12px; }
+.grp-sub > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.grp-sub code { font-family: var(--font-mono, ui-monospace, monospace); font-size: 11.5px; }
+.grp-lines { flex: none; display: inline-flex; gap: 6px; font-variant-numeric: tabular-nums; }
+.grp-add { color: var(--green); }
+.grp-del { color: var(--red); }
+.grp-title { flex: none; max-width: 40%; overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.grp-two .grp-title { max-width: none; }
+.grp-does { flex: 1; min-width: 0; overflow: hidden; color: var(--ink-2); text-overflow: ellipsis; white-space: nowrap; }
+.grp-word { flex: none; color: var(--text-muted); font-size: 12.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.grp-word.is-needs { color: var(--ink); font-weight: 500; }
+.grp-cost { flex: none; width: 44px; color: var(--text-muted); font-size: 12px; font-variant-numeric: tabular-nums; text-align: right; }
+.grp-ask { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 4px 6px 4px 12px; border-bottom: 1px solid var(--border); background: color-mix(in srgb, var(--amber-mark) 6%, transparent); }
+.grp-ask-w { flex: 1; min-width: 0; color: var(--ink); }
+.grp-ask-acts { flex: none; display: flex; gap: 6px; }
+.grp-err { margin: 0; padding: 6px 12px 8px; color: var(--t-red, #b91c1c); font-size: 12.5px; }
+
+/* A linked thread's way back, at the top of its chat and in its Details panel. */
+.grp-crumb { align-self: center; display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-height: 28px; margin: 2px 0 8px; padding: 0 10px; border: 1px solid var(--border); border-radius: var(--r-sm); background: none; color: var(--text-muted); font: 12.5px/18px var(--font); cursor: pointer; }
+.grp-crumb b { overflow: hidden; color: var(--ink); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.grp-crumb:hover:not(:disabled) { background: var(--hover); }
+.grp-crumb:disabled { cursor: default; }
+
+/* The Details panel: the one agent, its linked threads under it. */
+.grp-linked { display: grid; gap: 1px; margin: 4px 0 2px; }
+.grp-linked .grp-crumb { justify-self: start; margin: 0 0 4px; }
+.grp-lrow { display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 0 8px 0 6px; border: 0; border-radius: var(--r-sm); background: none; color: var(--ink); font: 13px/18px var(--font); text-align: left; cursor: pointer; }
+.grp-lrow:hover:not(:disabled) { background: var(--hover); }
+.grp-lrow .grp-title { flex: 1; max-width: none; }
+.grp-elbow { flex: none; width: 10px; height: 12px; margin: -8px 0 0 8px; border-left: 1px solid var(--border-strong, var(--border)); border-bottom: 1px solid var(--border-strong, var(--border)); border-bottom-left-radius: 4px; }
+
+/* The end check, in the parent's chat. */
+.grp-end-rows > li { gap: 8px; }
+.grp-end-rows .tsp-does { color: var(--ink-2); }
+.grp-how { margin: 10px 0 0; padding: 10px 12px 10px 28px; border: 1px solid var(--border); border-radius: var(--r-md); color: var(--ink-2); font-size: 12.5px; line-height: 18px; }
+.grp-how b { color: var(--ink); font-weight: 500; }
+
+/* An old thread's other agent, typed to (migration rule 2): one calm line over the box. */
+.grp-move { display: flex; align-items: center; gap: 8px; min-height: 40px; margin: 0 0 8px; padding: 4px 6px 4px 12px; border: 1px solid var(--border); border-radius: var(--r-md); color: var(--ink-2); font-size: 13px; line-height: 18px; }
+.grp-move > svg { flex: none; color: var(--text-muted); }
+.grp-move-w { flex: 1; min-width: 0; }
+.grp-move-w b { color: var(--ink); font-weight: 500; }
+
+@media (max-width: 560px) {
+  .grp-bar { flex-wrap: wrap; padding: 4px; }
+  .grp-sum { flex: 1 1 100%; }
+  .grp-end { flex: 1 1 100%; justify-content: flex-end; padding: 0 4px 4px; }
+  .grp-budget { margin-right: auto; }
+  .grp-does, .grp-cost { display: none; }
+  .grp-title { flex: 1; max-width: none; }
+  .grp-ask { flex-wrap: wrap; padding: 8px 10px; }
+  .grp-ask-acts { flex: 1 1 100%; justify-content: flex-end; }
+  .grp-move { flex-wrap: wrap; padding: 8px 10px; }
+  .grp-move > button { margin-left: auto; }
+  /* The words take their own line and the button sits under them: squeezed beside it, they wrapped a word a line under the button. */
+  .grp-move-w { flex: 1 1 calc(100% - 24px); }
+}
+
+.grp.is-open .grp-marks { display: none; }
+.grp-end-rows > li.is-link { cursor: pointer; }
+.grp-end-rows > li.is-link:hover { background: var(--hover); }
+.grp-bring { display: inline-flex; }
+.grp-bring > button:disabled { pointer-events: none; }
+@media (max-width: 560px) {
+  .grp-row { overflow: hidden; }
+  .grp-word { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .grp-sub code { max-width: 140px; overflow: hidden; text-overflow: ellipsis; }
+}
+
+.grp-details { gap: 6px; }
+.grp-shared { display: grid; gap: 1px; margin-top: 4px; }
+.grp-shared-cap { padding: 2px 8px; color: var(--text-muted); font-size: 12px; }
+
+/* The link from both ends (Orca's "Started worker ↗", "Update from worker ↗", "Task from coordinator ↗"): one quiet bordered line in the
+   chat, the thread's name a press away, its time and a chevron; an update's short result under it. */
+/* A thread's name is a name, not code: the UI font, as the sidebar row says it. Mono stays for branches and files (2026-12-14 review). */
+.grp-link .ui-tclc__name { font-family: var(--font); font-weight: 500; letter-spacing: 0; }
+.grp-link { max-width: 640px; margin: 4px 0; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--card, var(--bg)); font-size: 13px; line-height: 20px; color: var(--ink-2); }
+.grp-link-head { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 8px 0 12px; }
+.grp-link-mark { flex: none; display: grid; place-items: center; width: 18px; color: var(--text-muted); }
+.grp-link-what { flex: none; color: var(--text-muted); }
+.grp-link-name { display: inline-flex; align-items: center; gap: 3px; min-width: 0; padding: 0 4px; margin: 0 -4px; border: 0; border-radius: 5px; background: none; color: var(--ink); font: 500 13px/20px var(--font); cursor: pointer; }
+.grp-link-name:hover { background: var(--hover); }
+.grp-link-name:focus-visible, .grp-link-chev:focus-visible { outline: 2px solid var(--live); outline-offset: 1px; }
+.grp-link-name > svg { flex: none; color: var(--text-muted); }
+.grp-link-gap { flex: 1; }
+.grp-link-time { flex: none; color: var(--text-muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.grp-link-chev { flex: none; display: grid; place-items: center; width: 24px; height: 24px; border: 0; border-radius: 6px; background: none; color: var(--text-muted); cursor: pointer; }
+.grp-link-chev:hover { background: var(--hover); color: var(--ink); }
+.grp-link-said { margin: -6px 0 0; padding: 0 12px 10px 38px; color: var(--ink); }
+.grp-link-strong { margin: 0; padding: 0; font-weight: 500; }
+.grp-link-body { padding: 0 12px 10px 38px; color: var(--ink-2); font-size: 12.5px; }
+.grp-link-body p { margin: 0; }
+.grp-pre { white-space: pre-wrap; }
+.grp-link-acts { display: flex; align-items: center; gap: 8px; padding: 0 8px 8px 38px; }
+.grp-dim { color: var(--text-muted); font-size: 12px; }
+.grp-link-acts .grp-dim { margin-right: auto; }
+.grp-link.is-needs { border-color: color-mix(in srgb, var(--amber-mark) 45%, var(--border)); }
+.grp-link.is-needs > .grp-link-head + .grp-link-said { padding-top: 0; }
+.grp-link.is-failed { border-color: color-mix(in srgb, var(--t-red, #b91c1c) 35%, var(--border)); }
+@media (max-width: 560px) {
+  .grp-link-what { display: none; }
+  .grp-link-said, .grp-link-body, .grp-link-acts { padding-left: 12px; }
+}
+.grp-shared { margin: 4px 8px 0; }
+.grp-shared-cap { padding: 2px 8px 2px 0; }
+
+.grp-n { display: inline-flex; align-items: center; gap: 3px; margin-left: 8px; color: var(--text-muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+/* What the group asks the person, over Details' groups, in the panel's width: the words, then the answers under them. */
+.grs-asks .grp-ask { flex-wrap: wrap; align-items: flex-start; padding: 10px 10px 8px 12px; gap: 8px; }
+.grs-asks .grp-ask:last-child { border-bottom: 0; }
+.grs-asks .grp-ask-w { flex: 1 1 calc(100% - 30px); }
+.grs-asks .grp-ask-acts { flex: 1 1 100%; justify-content: flex-end; }
+
+/* The link cards are affectUI's tool-call card (ToolCallCard); here only the time and Open at its end, and the actions under it. */
+.grp-link { max-width: 640px; margin: 4px 0; border: 0; background: none; }
+.grp-link-side { display: inline-flex; align-items: center; gap: 6px; }
+.grp-link > .grp-link-acts { padding: 6px 4px 0 4px; }
+.grp-esc { max-width: 640px; }
+.grp-meter { margin-left: 8px; }
+.grp-words .grp-n { margin-left: 6px; }
+.grp-crumb { max-width: 100%; min-width: 0; }
+.grp-crumb > span { flex: none; white-space: nowrap; }
+.grp-crumb > b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.grp-shared .grp-lrow { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; box-sizing: border-box; }
+.grp-shared .grp-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.grp-shared .grp-word { flex: none; white-space: nowrap; }
+
+.grp-link-mark { display: inline-grid; place-items: center; width: 16px; height: 16px; }
+.grp-link-note { margin: 6px 4px 0; color: var(--text-muted); font-size: 12px; line-height: 16px; }
+
+/* A split's threads as one live card (SplitLive): mark, name, what it runs on, where it stands; the row opens the thread. */
+.grp-live-rows > li { gap: 8px; }
+.grp-live-on { flex: 1; min-width: 0; display: inline-flex; align-items: center; gap: 5px; overflow: hidden; color: var(--text-muted); font-size: 12px; white-space: nowrap; }
+.grp-live-on > span { overflow: hidden; text-overflow: ellipsis; }
+.grp-live-word { flex: none; color: var(--text-muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.grp-live-word.is-needs { color: var(--ink); font-weight: 500; }
+.grp-live-word.is-failed { color: var(--red, #b91c1c); }
+@media (max-width: 480px) { .grp-live-on > span { display: none; } }
+
+/* Details' Linked threads, grouped by state (GroupByState; design B, Arun 2026-12-14). The caption line holds the count, Bring together and
+   ⋯ and never wraps; a group's head is a quiet word and count; the queued ones fold into one line. Cobalt for the working clocks only. */
+.grs-cap { display: flex; align-items: center; gap: 6px; min-height: 28px; }
+.grs-n { padding: 0 6px; border-radius: 999px; background: var(--hover); color: var(--ink-2); font-size: 11px; font-variant-numeric: tabular-nums; line-height: 16px; }
+.grs-sp { flex: 1; }
+.grs-cap .grp-bring .ui-btn, .grs-cap .grp-bring button { white-space: nowrap; }
+.grs-asks { margin: 0 0 6px; }
+.grs-card { display: grid; gap: 2px; padding: 2px 4px 4px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--card, var(--bg)); }
+.grs-group { display: grid; gap: 1px; min-width: 0; }
+.grs-group + .grs-group { padding-top: 2px; border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
+.grs-head { display: flex; align-items: center; gap: 6px; padding: 8px 8px 4px; color: var(--text-muted); font-size: 11.5px; font-weight: 500; line-height: 16px; }
+.grs-count { color: var(--text-faint, var(--text-muted)); font-weight: 400; font-variant-numeric: tabular-nums; }
+.grs-row { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 30px; padding: 0 8px; border: 0; border-radius: var(--r-sm); background: none; color: var(--ink); font: 13px/18px var(--font); text-align: left; cursor: pointer; animation: grp-in 180ms ease-out both; }
+.grs-row:hover:not(:disabled) { background: var(--hover); }
+.grs-row:disabled { cursor: default; color: var(--ink-2); }
+.grs-row:focus-visible, .grs-qline:focus-visible { outline: 2px solid var(--live); outline-offset: -2px; }
+.grs-tool { flex: none; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 6px; background: var(--hover); color: var(--ink-2); }
+.grs-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.grs-word { flex: none; max-width: 55%; overflow: hidden; color: var(--text-muted); font-size: 12px; font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
+.grs-word.is-live { color: var(--live); }
+.grs-word.is-needs { color: var(--ink); font-weight: 500; }
+.grs-qline { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 32px; padding: 0 8px; border: 0; border-radius: var(--r-sm); background: none; color: var(--ink-2); font: 12.5px/18px var(--font); text-align: left; cursor: pointer; }
+.grs-qline:hover { background: var(--hover); }
+.grs-qline > svg { flex: none; color: var(--text-muted); }
+.grs-faces { flex: none; display: inline-flex; }
+.grs-face { display: grid; place-items: center; width: 20px; height: 20px; margin-left: -5px; border-radius: 50%; background: var(--hover); box-shadow: 0 0 0 2px var(--card, var(--bg)); color: var(--ink-2); }
+.grs-face:first-child { margin-left: 0; }
+.grs-more { font-size: 10px; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--text-muted); }
+.grs-why { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Their hover fades like the sidebar's rows beside them, not a snap. */
+.grs-row, .grs-qline { transition: background-color var(--t-hover) var(--ease-out), color var(--t-hover) var(--ease-out); }
+@media (prefers-reduced-motion: reduce) { .grs-row { animation: none; } }

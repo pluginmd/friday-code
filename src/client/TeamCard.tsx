@@ -301,7 +301,7 @@ const openSession = (sid: string, invite?: string) => dispatchEvent(new CustomEv
  * agents opening threads): one line where it happened, its ring and Open, and the thread filed with the project's others, so it
  * is a tab and a sidebar row at once.
  */
-export function OpenedThread({ ev, state }: { ev: SessionEvent; state: SessionState }) {
+export function OpenedThread({ ev, state, quiet = false, left = false }: { ev: SessionEvent; state: SessionState; /** Filed with the project, its line left to a split card. */ quiet?: boolean; /** Unlinked or closed since (a later thread.unlinked): never filed again. */ left?: boolean }) {
   const threads = useContext(ThreadsCtx);
   const b = ev.body.type === "thread.started" ? ev.body : null;
   // Filed in this thread's project, as soon as that is known: on the list without it (from the session list, or before this
@@ -312,10 +312,12 @@ export function OpenedThread({ ev, state }: { ev: SessionEvent; state: SessionSt
   // Filed once: after that App.tsx remember keeps this project first whatever folder the thread itself works in.
   const filedIn = !!child && (child.openedFrom === state.id || !!child.repos?.some((x) => x.path === repo?.path));
   useEffect(() => {
-    if (!b || !threads || filedIn || !repo) return;
-    threads.remember({ sid: b.sid, title: b.title, invite: b.invite, role: "owner", openedAt: ev.ts, openedFrom: state.id, ...(here?.projectId ? { projectId: here.projectId } : {}), repos: [{ ...repo, live: true, worktree: true }] });
+    // Not one closed or taken off the list: it was filed back as the list dropped it, dropped again, and so on, and the sidebar's
+    // groups kept resizing while its row came and went as a blank one (Arun, 2026-12-15, closing the finished linked threads).
+    if (!b || !threads || filedIn || !repo || left || threads.dropped?.(b.sid)) return;
+    threads.remember({ sid: b.sid, title: b.title, invite: b.invite, role: "owner", openedAt: ev.ts, openedFrom: state.id, ...(!state.options.team ? { parent: state.id } : {}), ...(b.shared ? { shared: true } : {}), ...(here?.projectId ? { projectId: here.projectId } : {}), repos: [{ ...repo, live: true, worktree: true }] });
   }, [b?.sid, filedIn, repo?.path]); // eslint-disable-line react-hooks/exhaustive-deps
-  if (!b) return null;
+  if (!b || quiet) return null;
   return (
     <div className="opened-thread">
       <span className="opened-ring">{threads?.ring(b.sid, false)}</span>

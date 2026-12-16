@@ -118,32 +118,56 @@ export async function packVsix(): Promise<Buffer> {
 }
 
 export type EditorName = "VS Code" | "Cursor" | "Windsurf";
-const EDITORS: { name: EditorName; app: string; cli: string[]; ext: string }[] = [
-  {
-    name: "VS Code",
-    app: "visual-studio-code",
-    ext: ".vscode",
-    cli: ["/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code", path.join(os.homedir(), "Applications/Visual Studio Code.app/Contents/Resources/app/bin/code"), "/usr/local/bin/code", "/opt/homebrew/bin/code", "/usr/bin/code", "/snap/bin/code", path.join(process.env.LOCALAPPDATA ?? "", "Programs/Microsoft VS Code/bin/code.cmd")],
-  },
-  {
-    name: "Cursor",
-    app: "cursor",
-    ext: ".cursor",
-    cli: ["/Applications/Cursor.app/Contents/Resources/app/bin/cursor", path.join(os.homedir(), "Applications/Cursor.app/Contents/Resources/app/bin/cursor"), "/usr/local/bin/cursor", "/usr/bin/cursor", path.join(process.env.LOCALAPPDATA ?? "", "Programs/cursor/resources/app/bin/cursor.cmd")],
-  },
-  {
-    name: "Windsurf",
-    app: "windsurf",
-    ext: ".windsurf",
-    cli: ["/Applications/Windsurf.app/Contents/Resources/app/bin/windsurf", "/usr/local/bin/windsurf", "/usr/bin/windsurf", path.join(process.env.LOCALAPPDATA ?? "", "Programs/Windsurf/bin/windsurf.cmd")],
-  },
+const EDITORS: { name: EditorName; ext: string; bin: string }[] = [
+  { name: "VS Code", ext: ".vscode", bin: "code" },
+  { name: "Cursor", ext: ".cursor", bin: "cursor" },
+  { name: "Windsurf", ext: ".windsurf", bin: "windsurf" },
 ];
+
+/**
+ * Where each editor's command line is, in the order tried: where it installs on this system, then on PATH. On Windows the per-user
+ * install (%LOCALAPPDATA%\Programs) and the system-wide one (Program Files) both; an unset LOCALAPPDATA used to make a relative
+ * path, looked for in whatever folder Friday ran from.
+ */
+export function editorClis(name: EditorName, platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env, home = os.homedir()): string[] {
+  const bin = EDITORS.find((e) => e.name === name)!.bin;
+  const out: string[] = [];
+  if (platform === "win32") {
+    const w = path.win32;
+    const user = env.LOCALAPPDATA ? w.join(env.LOCALAPPDATA, "Programs") : "";
+    const sys = [env.ProgramFiles, env["ProgramFiles(x86)"]].filter((r): r is string => !!r);
+    const dirs = { "VS Code": ["Microsoft VS Code", "bin"], Cursor: ["cursor", "resources", "app", "bin"], Windsurf: ["Windsurf", "bin"] }[name];
+    for (const root of [...(user ? [user] : []), ...sys]) out.push(w.join(root, ...dirs, `${bin}.cmd`));
+    for (const d of (env.PATH ?? env.Path ?? "").split(";").filter(Boolean)) out.push(w.join(d, `${bin}.cmd`));
+    return out;
+  }
+  const p = path.posix;
+  if (platform === "darwin") {
+    const app = { "VS Code": "Visual Studio Code", Cursor: "Cursor", Windsurf: "Windsurf" }[name];
+    for (const root of ["/Applications", p.join(home, "Applications")]) out.push(p.join(root, `${app}.app`, "Contents", "Resources", "app", "bin", bin));
+  }
+  out.push(`/usr/local/bin/${bin}`, `/opt/homebrew/bin/${bin}`, `/usr/bin/${bin}`, `/snap/bin/${bin}`);
+  for (const d of (env.PATH ?? "").split(":").filter(Boolean)) out.push(p.join(d, bin));
+  return [...new Set(out)];
+}
+
+/**
+ * The install, as it is run. On Windows the command line is a .cmd, which only runs through the shell, and the shell splits an
+ * unquoted path at its spaces ("C:\Users\Ada Lovelace\…", "Microsoft VS Code"): the whole line is given quoted, as one string
+ * (Windows paths can't hold a quote). Elsewhere the program is run directly, its arguments as they are.
+ */
+export function installCommand(cli: string, vsix: string, platform: NodeJS.Platform = process.platform): { file: string; args: string[]; shell: boolean } {
+  if (platform === "win32") return { file: `"${cli}" --install-extension "${vsix}" --force`, args: [], shell: true };
+  return { file: cli, args: ["--install-extension", vsix, "--force"], shell: false };
+}
+
+const cliOf = (name: EditorName) => editorClis(name).find((c) => existsSync(c));
 
 /** The editors on this computer, and whether Friday's extension is in each. */
 export async function editorsHere(): Promise<{ name: EditorName; added: boolean }[]> {
   const out: { name: EditorName; added: boolean }[] = [];
   for (const e of EDITORS) {
-    if (!e.cli.some((c) => c && existsSync(c))) continue;
+    if (!cliOf(e.name)) continue;
     let added = false;
     try {
       added = (await readFile(path.join(os.homedir(), e.ext, "extensions", "extensions.json"), "utf8")).includes(`"${EXT_ID}"`);
@@ -156,14 +180,15 @@ export async function editorsHere(): Promise<{ name: EditorName; added: boolean 
 /** Packed and installed with the editor's own command line; the editor picks it up in its open windows within a few seconds. */
 export async function addToEditor(name: EditorName): Promise<{ ok: boolean; error?: string }> {
   const e = EDITORS.find((x) => x.name === name);
-  const cli = e?.cli.find((c) => c && existsSync(c));
+  const cli = e && cliOf(e.name);
   if (!e || !cli) return { ok: false, error: `${name} isn't installed here.` };
   await mkdir(besideDir(), { recursive: true });
   const vsix = path.join(besideDir(), `friday-beside-${EXT_VERSION}.vsix`);
   await writeFile(vsix, await packVsix());
+  const run = installCommand(cli, vsix);
   return new Promise((done) =>
-    execFile(cli, ["--install-extension", vsix, "--force"], { timeout: 60_000, shell: process.platform === "win32" }, (err, _out, stderr) =>
-      done(err ? { ok: false, error: (String(stderr).trim().split("\n").pop() || err.message).slice(0, 200) } : { ok: true }),
+    execFile(run.file, run.args, { timeout: 60_000, shell: run.shell, windowsHide: true }, (err, _out, stderr) =>
+      done(err ? { ok: false, error: (String(stderr).trim().split(/\r?\n/).pop() || err.message).slice(0, 200) } : { ok: true }),
     ),
   );
 }

@@ -4,6 +4,7 @@ import { Icon } from "./icons.js";
 import { SetMore, SetRow, SetSection, Status } from "./settings/kit.js";
 import { Button, Choice, Switch } from "./settings-kit.js";
 import { CopyMark } from "./SettingsOutside.js";
+import { JoinProgress, useJoinSetup } from "./HostsSettings.js";
 import { call } from "./Computers.js";
 import { openOutside } from "./openOutside.js";
 
@@ -104,14 +105,29 @@ const osWord = (os: string) => OS[os.toLowerCase()] ?? os;
 
 export function TailnetSection({ onAdded }: { onAdded?: () => void }) {
   const [t, setT] = useState<Tailnet | null>(null);
+  const setup = useJoinSetup();
+  const [setupId, setSetupId] = useState("");
+  const [failure, setFailure] = useState("");
   const [busy, setBusy] = useState("");
   const [said, setSaid] = useState<{ id: string; text: string; bad?: boolean; code?: string; command?: string } | null>(null);
-  const read = () => void call<Tailnet>("/api/computers/tailnet").then(setT, () => setT({ installed: false, running: false, peers: [] }));
+  const read = () => void call<Tailnet>("/api/computers/tailnet").then((data) => { setT(data); setFailure(""); }, (e: Error) => setFailure(e.message));
   useEffect(() => {
     read();
     const iv = setInterval(read, 15_000);
     return () => clearInterval(iv);
   }, []);
+  useEffect(() => {
+    if (!setup.job?.done) return;
+    read();
+    onAdded?.();
+  }, [setup.job]);
+  if (failure) return (
+    <SetSection id="tailnet" title="Tailscale">
+      <SetRow label="Couldn’t load computers" sub={failure}>
+        <Button size="sm" variant="outline" onClick={read}>Retry</Button>
+      </SetRow>
+    </SetSection>
+  );
   if (!t) return null;
   // No Tailscale installed, and Friday has its own: that one, on by itself (spec 21).
   if (t.builtin?.available && !t.running)
@@ -138,6 +154,7 @@ export function TailnetSection({ onAdded }: { onAdded?: () => void }) {
       </SetSection>
     );
   const act = async (p: Peer) => {
+    setSetupId("");
     setBusy(p.id);
     setSaid(null);
     try {
@@ -145,10 +162,8 @@ export function TailnetSection({ onAdded }: { onAdded?: () => void }) {
         const r = await call<{ name: string; code: string }>("/api/computers/nearby/link", { method: "POST", body: JSON.stringify({ id: p.nearbyId }) });
         setSaid({ id: p.id, text: `On ${r.name}, press Allow and type this code:`, code: r.code });
       } else if (p.action === "ssh") {
-        setSaid({ id: p.id, text: `Setting up ${p.name} over SSH: installing Friday there and starting it. This can take a few minutes.` });
-        const r = await call<{ ok: boolean; error?: string; warn?: string; linked?: string }>("/api/computers/add", { method: "POST", body: JSON.stringify({ how: "ssh", host: p.dns || p.ips[0] }) });
-        setSaid(r.ok ? { id: p.id, text: `${p.name} is set up and linked${r.linked ? ` as ${r.linked}` : ""}.${r.warn ? ` ${r.warn}` : ""}` } : { id: p.id, text: r.error ?? "It didn't finish.", bad: true });
-        onAdded?.();
+        setSetupId(p.id);
+        await setup.start(p.dns || p.ips[0]!);
       } else if (p.action === "command") {
         const r = await call<{ windows?: string; unix?: string }>("/api/computers/add", { method: "POST", body: JSON.stringify({ how: "command" }) });
         setSaid({ id: p.id, text: `Paste this in a terminal on ${p.name}. It works once, for ten minutes.`, command: (/windows/i.test(p.os) ? r.windows : r.unix) ?? "" });
@@ -163,9 +178,9 @@ export function TailnetSection({ onAdded }: { onAdded?: () => void }) {
   const status = (p: Peer) =>
     p.friday === "linked" ? <Status tone="info">Linked</Status> : !p.mine ? <Status tone="neutral">Not yours</Status> : !p.online ? <Status tone="neutral">Offline</Status> : p.friday === "open" ? <Status tone="info">Friday open</Status> : p.friday === "listening" ? <Status tone="info">Friday running</Status> : null;
   const button = (p: Peer) =>
-    p.action && (
-      <Button type="button" variant="outline" size="sm" disabled={!!busy} onClick={() => void act(p)}>
-        {busy === p.id ? "Working…" : p.action === "link" ? "Link" : p.action === "ssh" ? "Set up" : "Get command"}
+    p.action && !(setupId === p.id && setup.job?.ok) && (
+      <Button type="button" variant="outline" size="sm" disabled={!!busy || setup.busy} onClick={() => void act(p)}>
+        {setupId === p.id && setup.busy ? "Setting up…" : busy === p.id ? "Working…" : p.action === "link" ? "Link" : p.action === "ssh" ? (setupId === p.id && (setup.err || setup.job?.error) ? "Try again" : "Set up") : "Get command"}
       </Button>
     );
   const mine = t.peers.filter((p) => p.mine);
@@ -177,7 +192,7 @@ export function TailnetSection({ onAdded }: { onAdded?: () => void }) {
       label={p.name}
       meta={[osWord(p.os), p.dns || p.ips[0], !p.online && p.lastSeen ? `seen ${relTime(p.lastSeen)} ago` : ""].filter(Boolean).join(" · ")}
       sub={
-        said?.id === p.id ? (
+        setupId === p.id ? <JoinProgress setup={setup} /> : said?.id === p.id ? (
           <span className={said.bad ? "set-row-sub-bad" : undefined}>
             {said.text}
             {said.code && <strong className="pool-code"> {said.code}</strong>}
@@ -189,7 +204,7 @@ export function TailnetSection({ onAdded }: { onAdded?: () => void }) {
             )}
           </span>
         ) : p.action === "ssh" ? (
-          "No Friday found there. Set it up with your own SSH."
+          "Reachable on Tailscale. Set up Friday over SSH."
         ) : p.why && p.why !== "Offline" ? (
           p.why
         ) : undefined

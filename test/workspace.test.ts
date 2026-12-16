@@ -107,6 +107,9 @@ test("a CLI started from inside a Claude app session doesn't inherit that sessio
   assert.equal(env.CLAUDE_CODE_OAUTH_TOKEN, "user-set");
   assert.equal(env.CLAUDE_CODE_USE_BEDROCK, "1");
   // Outside a host session, a person's own proxy setting is theirs to keep.
+  // Started from inside a Claude Code session: its config dir (CLAUDE.md, memory, sign-in) is not handed to the tools; a person's own stays.
+  assert.equal(childEnv({ PATH: "/usr/bin", CLAUDECODE: "1", CLAUDE_CONFIG_DIR: "/Users/x/.claude-seat3" }).CLAUDE_CONFIG_DIR, undefined);
+  assert.equal(childEnv({ PATH: "/usr/bin", CLAUDE_CONFIG_DIR: "/Users/x/.claude-work" }).CLAUDE_CONFIG_DIR, "/Users/x/.claude-work");
   assert.equal(childEnv({ PATH: "/usr/bin", ANTHROPIC_BASE_URL: "http://localhost:8080" }).ANTHROPIC_BASE_URL, "http://localhost:8080");
   // Security L10: Friday's own server's secrets are not an agent's to read; a model's key is.
   const local = childEnv({ PATH: "/usr/bin", SESSION_SECRET: "signs-every-session", TOKEN_ENCRYPTION_KEY: "seals-tokens", OPENROUTER_API_KEY: "or-key" });

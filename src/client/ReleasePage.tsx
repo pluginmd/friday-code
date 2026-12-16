@@ -5,7 +5,7 @@
 // (runner/release.ts); what is pure is release-gates.ts. On the kit's Button, Badge, AlertDialog, Dialog, TextField and CodeBlock;
 // the gate rows are Friday's own in the kit's style (step-mark.tsx).
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { clock } from "../land-plan.js";
+import { clock } from "../merge-settle.js";
 import { releaseState, type Checklist, type Gate, type GateResult } from "../release-gates.js";
 import { Badge } from "./components/affect/badge.js";
 import { Button } from "./components/affect/button.js";

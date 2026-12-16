@@ -113,7 +113,23 @@ export const BRIEF_BUDGET = 2400;
 export { repoKeyOf, repoNameOf } from "./repo-key.js";
 import { repoKeyOf } from "./repo-key.js";
 
-const words = (s: string) => new Set(s.toLowerCase().split(/[^a-z0-9_.-]+/).filter((w) => w.length > 3));
+// A word's own dots and dashes stay (app.ts, e2e-every-path) but not a sentence's ("tests." is "tests"), and a plain word's plural is
+// the word ("nudges" touches "nudge"); a file's name is left as it is.
+const words = (s: string) =>
+  new Set(
+    s
+      .toLowerCase()
+      .split(/[^a-z0-9_.-]+/)
+      .map((w) => w.replace(/^[._-]+|[._-]+$/g, ""))
+      .map((w) => (/^[a-z]{5,}$/.test(w) && w.endsWith("s") && !w.endsWith("ss") ? w.slice(0, -1) : w))
+      .filter((w) => w.length > 3),
+  );
+/** Words any message has: sharing one says nothing about what a lesson and a task have in common. */
+const COMMON = new Set(
+  "this that with from what when where which while have they them then there their these those about into like make just also more some only will would should could does done need want good nice okay lets look help really think stuff thing things please each every other than been being because after before over under work working here were your yours know sure fine able going doing well much many most very even still same down back first last next take used uses using want".split(" "),
+);
+/** On a later turn, the most a briefing adds: what bears on the new task, not the repo's whole memory again. */
+export const LATER_MAX = 3;
 const KIND_TITLE: Record<BrainKind, string> = { correction: "Corrected before: don't do these again", decision: "Decided", pitfall: "Tried before, and why it didn't work", convention: "How it's done here", fact: "Worth knowing" };
 
 /**
@@ -121,18 +137,31 @@ const KIND_TITLE: Record<BrainKind, string> = { correction: "Corrected before: d
  * coming up, then what is newest, as far as the budget goes. Grouped by kind so it reads as a briefing, not a log. A mistake
  * someone had to correct weighs most after a pin, the more so the more often it came back; a retired lesson is left out.
  */
-export function pickBrief(entries: BrainEntry[], task: string, budget = BRIEF_BUDGET): BrainEntry[] {
+export function pickBrief(entries: BrainEntry[], task: string, budget = BRIEF_BUDGET, o: { onTopic?: boolean } = {}): BrainEntry[] {
   const asked = words(task);
   const now = Date.now();
+  const overlapOf = (e: BrainEntry) => [...words(e.text)].filter((w) => asked.has(w)).length;
   const score = (e: BrainEntry) => {
-    const overlap = [...words(e.text)].filter((w) => asked.has(w)).length;
+    const overlap = overlapOf(e);
     const days = (now - e.at) / DAY;
     const corrected = e.kind === "correction" ? 15 + Math.min(e.seen ?? 1, 5) * 5 : 0;
     return (e.pinned ? 1000 : 0) + overlap * 20 + Math.min(e.uses, 20) * 2 + Math.max(0, 10 - days) + (e.kind === "pitfall" ? 3 : 0) + corrected;
   };
+  /**
+   * A later turn (hub.ts, a person's new message on a lane already briefed): only lessons that share what the task is about, two of
+   * its uncommon words or a file's name, besides pinned ones, and a few at most. Filled to the budget as a first turn is, the most
+   * used lessons rode along whatever was asked: a research question heard seven lines on other threads' test runs (Arun,
+   * 2026-12-15, after comparing Orca and Paradev, which only say what bears on the moment).
+   */
+  const onTopic = (e: BrainEntry) => {
+    if (e.pinned) return true;
+    const shared = [...words(e.text)].filter((w) => asked.has(w) && !COMMON.has(w));
+    return shared.length >= 2 || shared.some((w) => /[._-]/.test(w));
+  };
   const out: BrainEntry[] = [];
   let used = 0;
-  for (const e of [...entries].filter((x) => !x.retired).sort((a, b) => score(b) - score(a))) {
+  for (const e of [...entries].filter((x) => !x.retired && (!o.onTopic || onTopic(x))).sort((a, b) => score(b) - score(a))) {
+    if (o.onTopic && out.length >= LATER_MAX) break;
     if (used + e.text.length + 4 > budget) continue;
     out.push(e);
     used += e.text.length + 4;
@@ -261,7 +290,8 @@ export function correctionOf(events: SessionEvent[], lane: string, since: number
   }
   const said = opening.find((e) => e.actor.kind === "human" && e.body.type === "instruction" && !e.body.handoff && !e.body.peer && !e.body.mesh && !e.body.approval && !e.body.keepGoing);
   const ended = events.find((e) => e.seq === since);
-  if (!said || said.body.type !== "instruction" || !ended || ended.body.type !== "run.ended" || ended.body.outcome !== "done") return "";
+  // The run before ended in an error too: what the person wrote next can still say it went wrong.
+  if (!said || said.body.type !== "instruction" || !ended || ended.body.type !== "run.ended" || ended.body.outcome === "waiting") return "";
   const before = events.findLast((e) => e.seq < since && on(e) && e.body.type === "agent.message" && e.body.text.trim());
   const last = before?.body.type === "agent.message" ? `The agent had ended its previous run saying: "${clipText(before.body.text.trim(), 600)}"\n` : "";
   return `${last}Then ${said.actor.name} wrote: "${clipText(said.body.text.trim(), 800)}"\nIf that says the previous run got something wrong, this run is its correction; if it is only the next ask, it is no correction.`;
@@ -536,10 +566,10 @@ export class BrainRegistry {
   }
 
   /** A briefing for an agent starting on `task` here, counting each entry it used. Null when there is nothing yet. */
-  async brief(repo: string, task: string): Promise<Brief | null> {
+  async brief(repo: string, task: string, o: { onTopic?: boolean } = {}): Promise<Brief | null> {
     const all = await this.list(repo);
     if (!all.length) return null;
-    const chosen = pickBrief(all, task);
+    const chosen = pickBrief(all, task, BRIEF_BUDGET, o);
     if (!chosen.length) return null;
     const raw = await this.redis.hget(this.reposKey, repo);
     const meta = raw ? (JSON.parse(raw) as { name: string; sids?: string[] }) : { name: repo, sids: [] };

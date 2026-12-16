@@ -74,9 +74,12 @@ test("CREW-4: told to keep going with nothing to show for it, a teammate isn't t
     [tool, { type: "instructions.delivered", seqs: [7] }],
     [tool, said("Done: I added a **Notes** section.")],
   ];
-  // The first nudge got new words: on.
+  // The first nudge got new words but no work: new words alone are not progress (d750287b0, 2026-12-14), so it isn't told again.
   const e1 = log(rows);
-  assert.ok(keepGoingNote(project("s", e1), e1, "main"));
+  assert.equal(keepGoingNote(project("s", e1), e1, "main"), null, "new words alone are nothing to show for it");
+  // The first nudge got work done, and a step of its plan is still open: on.
+  const worked = log([...rows.slice(0, 8), [tool, { type: "agent.message", text: "", toolCalls: [{ id: "e", name: "Edit", arguments: "{}" }] }], rows[8]!]);
+  assert.ok(keepGoingNote(project("s", worked), worked, "main"), "work since the nudge is something to show");
   // The second got the same words again and no step done: stop.
   const e2 = log([...rows, [friday, nudge], [tool, { type: "instructions.delivered", seqs: [10] }], [tool, said("Done: I added a Notes section.")]]);
   assert.equal(keepGoingNote(project("s", e2), e2, "main"), null);

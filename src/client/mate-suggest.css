@@ -1,0 +1,23 @@
+/* A crew mate's suggestion, one row under its reply (MateSuggestion.tsx): an icon tile, what it is, what would be added, Not now and Add. */
+.sg-row { display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; align-items: center; gap: 11px; width: min(620px, 100%); margin-top: 6px; padding: 8px 10px 8px 8px; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--card); color: var(--ink); }
+.rsp-drawn > .sg-row:first-child, .rsp-drawn > div:first-child > .sg-row:first-child { margin-top: 8px; }
+.sg-tile { display: grid; place-items: center; width: 32px; height: 32px; border-radius: var(--r-md); background: var(--hover); box-shadow: inset 0 0 0 1px var(--border); color: var(--ink-2); }
+.sg-tile svg { width: 16px; height: 16px; }
+.sg-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.sg-name { font-size: 13px; font-weight: 500; line-height: 18px; color: var(--ink); }
+.sg-line { font-size: 12px; line-height: 16px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sg-acts { display: flex; align-items: center; gap: 6px; }
+.sg-acts .btn { justify-content: center; }
+.sg-acts .btn.ghost { min-width: 70px; }
+.sg-acts .btn.primary { min-width: 62px; }
+.sg-done { display: inline-flex; align-items: center; gap: 5px; padding: 0 8px; font-size: 12.5px; color: var(--text-muted); white-space: nowrap; }
+.sg-done svg { width: 13px; height: 13px; color: var(--green); }
+.sg-row.is-dismissed, .sg-row.is-expired { background: transparent; }
+.sg-row.is-dismissed .sg-name, .sg-row.is-expired .sg-name { color: var(--ink-2); font-weight: 400; }
+@media (max-width: 520px) { .sg-row { grid-template-columns: 32px minmax(0, 1fr); } .sg-acts { grid-column: 2; justify-content: flex-end; } }
+
+/* An offer of work (MateSuggestion.tsx OfferCard): the go-ahead card, its buttons from the left as Take this on? reads. */
+.mp.mp-offer { max-width: 560px; margin-top: 6px; }
+.mp.mp-offer .mp-acts { justify-content: flex-start; }
+.mp.mp-offer .mp-wait.solo { margin: 0; font: 400 12px/16px var(--font); color: var(--faint); }
+.mp.mp-offer.done { background: transparent; }

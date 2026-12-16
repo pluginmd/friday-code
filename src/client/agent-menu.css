@@ -59,15 +59,6 @@ html .amm-sets { flex: none; padding: 4px 8px; border-top: 1px solid var(--borde
 html .amm-set { display: grid; grid-template-columns: 88px minmax(0, 1fr); align-items: center; height: 36px; padding: 0 8px; }
 html .amm-lab { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--text-muted); white-space: nowrap; }
 html .amm-after { color: var(--text-muted); font-size: 10.5px; line-height: 14px; }
-html .amm-seg { display: grid; height: 28px; box-sizing: border-box; padding: 2px; border-radius: var(--r-md); background: color-mix(in srgb, var(--ink) 5%, transparent); }
-html .amm-seg button { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-width: 0; padding: 0 2px; border: 0; border-radius: var(--r-sm); background: none; color: var(--text-muted); font: 12px/16px var(--font, inherit); white-space: nowrap; overflow: hidden; cursor: pointer; transition: color .12s ease, background-color .12s ease; }
-html .amm-seg button > span { overflow: hidden; text-overflow: ellipsis; }
-html .amm-seg button:hover:not(:disabled) { color: var(--ink); }
-html .amm-seg button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
-html .amm-seg button[data-on] { background: var(--card); color: var(--ink); box-shadow: 0 0 0 1px var(--border), 0 1px 2px rgb(0 0 0 / .08); }
-html .amm-seg button[data-queued] { color: var(--ink); outline: 1px dashed var(--text-muted); outline-offset: -3px; }
-html .amm-seg button[data-locked] { opacity: .5; }
-html .amm-seg button:disabled { opacity: .45; cursor: default; }
 html .amm-acct { display: flex; align-items: center; gap: 8px; width: 100%; height: 28px; box-sizing: border-box; padding: 0 8px 0 10px; border: 1px solid var(--border); border-radius: var(--r-md); background: none; color: var(--ink); font: inherit; cursor: pointer; }
 html .amm-acct:hover:not(:disabled) { background: var(--mm-fill); }
 html .amm-acct:disabled { cursor: default; opacity: .6; }
@@ -91,3 +82,9 @@ html .amm-held { display: inline-grid; place-items: center; flex: none; color: v
 html .amm-word { flex: none; margin-left: auto; color: var(--text-muted); font-size: 12px; }
 html .amm-word[data-needs] { color: var(--amber); }
 html .amm-add .amm-name { color: var(--ink-2); }
+/* Effort and Access are the kit's Segmented Control (components/affect/segmented-control.tsx), its look the kit's: it fills its cell. */
+html .amm-seg-kit { min-width: 0; }
+/* Six efforts in the menu's 260px cell: the kit's control at its own size, its options' least width and padding brought in so all six
+   fit without the sideways scroll (Max was off the end). */
+html .amm-seg-kit .ui-segc { --ui-segc-px: 4px; }
+html .amm-seg-kit .ui-segc[data-full] .ui-segc__track { grid-auto-columns: minmax(0, 1fr); }

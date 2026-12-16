@@ -81,7 +81,7 @@ test("committing with a pull request hands the session's account to the publish 
     }
     return { output: "" };
   };
-  const core = new SessionCore(store, () => {}, undefined, undefined, undefined, folder as never, "https://friday.test");
+  const core = new SessionCore(store, () => {}, undefined, undefined, folder as never, "https://friday.test");
   await store.create("s1", "Dark mode", { ...ada, role: "owner" }, {}, "w");
   assert.equal((await core.handle("s1", ada, { type: "instruct", text: "Move settings onto tokens." })).ok, true);
 
@@ -189,7 +189,7 @@ test("the recording link goes into a pull request for a private repository, and 
     return { output: "" };
   };
   const replay = () => "https://friday.test/?replay=s1&t=tok";
-  const core = new SessionCore(store, () => {}, undefined, undefined, undefined, folder as never, "https://friday.test", undefined, replay);
+  const core = new SessionCore(store, () => {}, undefined, undefined, folder as never, "https://friday.test", undefined, replay);
   await store.create("s1", "Dark mode", { ...ada, role: "owner" }, {}, "w");
   assert.equal((await core.handle("s1", ada, { type: "instruct", text: "Move settings onto tokens." })).ok, true);
   const opened = async (visibility: "public" | "private" | null) => {

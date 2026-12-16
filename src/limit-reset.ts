@@ -26,7 +26,9 @@ export function clockUntil(at: number, now = Date.now()): string {
  * ("Not logged in · Please run /login") or the runner's explanation of them (runner/adapters.ts explain). Not a limit.
  */
 export function signedOut(error: string | undefined): boolean {
-  return !!error && /isn't (signed|logged) in on the computer it runs on|login has expired|not logged in|please run \/login|not authenticated/i.test(error);
+  // Claude Code's own words for an expired sign-in too: "API Error: 401 … authentication_error … OAuth token has expired" (crew log
+  // audit, 2026-12-16: eleven mates' turns ended so on 12-03, each was tried again three times, and none was handed on).
+  return !!error && /isn't (signed|logged) in on the computer it runs on|login has expired|not logged in|please run \/login|not authenticated|oauth token (?:has expired|is expired|(?:was |has been )?revoked|is invalid)|"type"\s*:\s*"authentication_error"|invalid api key|invalid bearer token/i.test(error);
 }
 
 /**

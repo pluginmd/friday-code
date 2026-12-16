@@ -1,6 +1,7 @@
 import { HostSwitcher } from "./HostSwitcher.js";
 // Park and Resume (park.ts) load when used: the first screen stays inside its budget (test/client-bundle.test.ts).
 const parkActions = () => import("./park-actions.js");
+import { numberMark, parseChangeUrl } from "../forge/detect.js";
 import { openSessionWindow } from "./session-window.js";
 import { ChevronRightIcon, FolderGit2Icon, ListFilterIcon, PinIcon, PlusIcon, SearchIcon, SettingsIcon, LogOutIcon, MoonIcon, SunIcon, XIcon } from "lucide-react";
 import "./working-dot.css";
@@ -47,6 +48,7 @@ import { currentLook, loadRecentFolders, loadSectionOrder, saveSectionOrder } fr
 import { flipGroup, Fold, useGroupOpen } from "./sidebar-fold.js";
 import type { Identity, Project, RecentSession } from "./storage.js";
 import { ContextMenu, InlineEdit, MenuButton, relTime, useConfirm, type Confirmation, type MenuItem } from "./ui.js";
+import { StatusMark } from "./status-mark.js";
 import type { WorkspaceUsage } from "./workspace-types.js";
 import { isLocal, planLimits, planNow } from "./edition.js";
 import type { SessionSummary } from "../board.js";
@@ -56,7 +58,7 @@ import { agentLine, lowerWord } from "../agent-line.js";
 import { agentWord, CrewMark, CrewTools } from "./crew-marks.js";
 import { namedBranch } from "./branch-names.js";
 import { ENGINE_NAMES, type EngineTool } from "../types.js";
-import { liveWords, QUIET_AFTER_MS, quietFor } from "../step-words.js";
+import { liveWords, QUIET_AFTER_MS, quietFor, workingStep } from "../step-words.js";
 import { useSettledOrder } from "./sidebar-order.js";
 import { shortcut } from "./Shortcuts.js";
 import { choosePlace, CodeCrewToggle, isWorkSid, useWorkSessions } from "./WorkMode.js";
@@ -65,8 +67,10 @@ import { ScreenDot } from "./screen-store.js";
 import { Face, isTeamSid, MateRing, mateOn, mateStatus, newTeammate, openRoom, openTeammate, ownOf, refreshTeam, RoomDialog, roomNow, roomsOf, RoomFaces, SidebarTeammates, useTeam, useTeamTab, type RoomView } from "./Teammates.js";
 import { roleWord, rowState } from "./team-status.js";
 import { ALL as ALL_AGENTS, useFocusedAgent } from "./agentFocus.js";
+import { checkingTitle, checkingWord, type CheckingNow } from "../checking-words.js";
 import { byState, DoneRing, LiveClock, reducedMotion, StateRing, useFlip, useNow, type Presence } from "./presence.js";
 import { Shine } from "./shine.js";
+import { MateLast } from "./MateLast.js";
 import { api } from "./api.js";
 import { continueOnItems, hasOtherComputers } from "./continue-on.js";
 import { markUnread, useUnread } from "./unread.js";
@@ -438,7 +442,18 @@ const onlyLimited = (a: Crew["agents"]) => a.some((x) => x.state === "limited") 
  * spinning circle ring thing to the right of the tab session title name"): the turning ring while its agents work, amber while
  * it waits on you, red when a run failed. A quiet session has none, so the ones at work stand out.
  */
-function SessionRing({ state, crew, working, title, unread = false, stopped = false, quiet, idleRing = false }: { state: "needs" | "working" | "idle"; crew: Crew | null; working: Working | null; title?: string | undefined; /** A sidebar row: an idle thread shows a grey ring in the ring's place rather than nothing. */ idleRing?: boolean; /** Its agents finished while you were elsewhere (unread.ts). */ unread?: boolean; /** What waits on you is a run that stopped on an error: the red ring, as everywhere a stop shows. */ stopped?: boolean; /** Its agents are working but haven't been heard from in a while: how long, for the dashed ring's tip. */ quiet?: string | undefined }) {
+/** An idle thread's quiet grey ring: never a check, silence isn't done. Its row and its parent's "N linked" count draw the same one. */
+function IdleRing({ title = "Idle", label = true }: { title?: string; label?: boolean }) {
+  return (
+    <span className="state-ring sb-idle" {...(label ? { role: "img", "aria-label": "Idle", title } : { "aria-hidden": true })}>
+      <svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true">
+        <circle cx="6" cy="6" r="4.375" />
+      </svg>
+    </span>
+  );
+}
+
+function SessionRing({ state, crew, working, title, unread = false, stopped = false, quiet, idleRing = false }: { state: "needs" | "working" | "checking" | "idle"; crew: Crew | null; working: Working | null; title?: string | undefined; /** A sidebar row: an idle thread shows a grey ring in the ring's place rather than nothing. */ idleRing?: boolean; /** Its agents finished while you were elsewhere (unread.ts). */ unread?: boolean; /** What waits on you is a run that stopped on an error: the red ring, as everywhere a stop shows. */ stopped?: boolean; /** Its agents are working but haven't been heard from in a while: how long, for the dashed ring's tip. */ quiet?: string | undefined }) {
   const a = crew?.agents ?? [];
   // Working, but nothing heard for a while: a still, dashed ring in place of the turning one, so it doesn't pass for busy (Orca's
   // "unconfirmed", Arun 2026-11-03). Never a check: silence isn't done.
@@ -450,7 +465,7 @@ function SessionRing({ state, crew, working, title, unread = false, stopped = fa
         </svg>
       </span>
     );
-  const pr: Presence | null = state === "needs" ? (stopped && !working ? "error" : "needs") : state === "working" ? "working" : a.some((x) => x.state === "failed") ? "error" : onlyLimited(a) ? "limited" : a.some((x) => x.state === "waiting") ? "queued" : null;
+  const pr: Presence | null = state === "needs" ? (stopped && !working ? "error" : "needs") : state === "working" ? "working" : state === "checking" ? "checking" : a.some((x) => x.state === "failed") ? "error" : onlyLimited(a) ? "limited" : a.some((x) => x.state === "waiting") ? "queued" : null;
   // Finished: a green ring where the ring turned (Arun, 2026-11-03: "add something to show that it was finished"; 2026-11-04:
   // "also can they make this just a green ring instead"), the size and place of the other rings, lit while you haven't opened it
   // since, quieter once you have.
@@ -460,14 +475,7 @@ function SessionRing({ state, crew, working, title, unread = false, stopped = fa
     );
   // Idle, in the sidebar: a quiet grey ring, the finished ring's size and place, so every thread hangs off the tree by a ring (Arun,
   // 2026-11-24: "also add a grey circle or something for the idle chats too").
-  if (!pr && idleRing)
-    return (
-      <span className="state-ring sb-idle" role="img" aria-label="Idle" title={title ?? "Idle"}>
-        <svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true">
-          <circle cx="6" cy="6" r="4.375" />
-        </svg>
-      </span>
-    );
+  if (!pr && idleRing) return <IdleRing title={title ?? "Idle"} />;
   return <StateRing state={pr} title={title} />;
 }
 
@@ -478,9 +486,21 @@ export function ThreadRing({ attention: a, sid, active }: { attention: Attention
   const needs = a.items.find((i) => i.sid === sid) ?? null;
   const working = a.working.get(sid) ?? null;
   const crew = a.crews.get(sid) ?? null;
-  const state = needs || (a.needSids.has(sid) && !working) ? "needs" : working ? "working" : "idle";
+  // A linked thread its parent asks about (stopped short, checks failed) is amber here too, as its sidebar row is.
+  const asked = !working && a.items.some((i) => i.about === sid);
+  const checking = a.checking.get(sid);
+  const state = needs || asked || (a.needSids.has(sid) && !working) ? "needs" : working ? "working" : checking ? "checking" : "idle";
   const quiet = working && !needs && crewQuiet(crew, now) && working.heardAt ? quietFor(working.heardAt, now) : undefined;
-  return <SessionRing state={state} crew={crew} working={working} unread={unread && !active && state === "idle"} stopped={needs?.kind === "stopped"} quiet={quiet} title={needs ? `${needs.kind === "stopped" ? "" : "Needs you: "}${shortPaths(needs.detail ?? needs.text)}` : working ? `Working now: ${working.what}` : undefined} />;
+  return <SessionRing state={state} crew={crew} working={working} unread={unread && !active && state === "idle"} stopped={needs?.kind === "stopped"} quiet={quiet} title={needs ? `${needs.kind === "stopped" ? "" : "Needs you: "}${shortPaths(needs.detail ?? needs.text)}` : working ? workingTitle(working, crew) : checking ? checkingTitle(checking) : undefined} />;
+}
+
+/**
+ * A working ring's hover, the same on a thread's tab and its sidebar row, and in the words the tab's line says (threads.tsx
+ * workingStep): its agent's step under way, else where it is between steps. The tab's said the lane's "what" while its row said the step.
+ */
+export function workingTitle(working: { what: string }, crew: Crew | null | undefined): string {
+  const step = workingStep(crew?.agents);
+  return `Working now: ${step ? shortPaths(step) : working.what}`;
 }
 
 /** A working agent unheard for QUIET_AFTER_MS: said as quiet, never as working or done (step-words.ts). */
@@ -628,13 +648,15 @@ function Head({ p }: { p: SidebarProps }) {
 }
 
 
+const SB_FILTER_WORD: Record<SbFilter, string> = { all: "All", needs: "Needs you", working: "Working", unread: "Unread" };
+
 /** The Code list's filter button (Head): its menu the four choices with their counts; lit, with the choice's count, while it narrows. */
 function ListFilter({ p }: { p: SidebarProps }) {
   const filter = useSbFilter();
   const unread = useUnread();
   const sids = p.recents.filter((r) => !isTeamSid(r.sid)).map((r) => r.sid);
   const n = { all: sids.length, needs: sids.filter((x) => p.attention.needSids.has(x)).length, working: sids.filter((x) => p.attention.working.has(x)).length, unread: sids.filter((x) => unread.has(x)).length };
-  const word: Record<SbFilter, string> = { all: "All", needs: "Needs you", working: "Working", unread: "Unread" };
+  const word = SB_FILTER_WORD;
   const on = filter !== "all";
   return (
     <MenuButton
@@ -1322,11 +1344,8 @@ function CrewList({ p }: { p: SidebarProps }) {
                     {roleWord(m.role ?? "") && <span className="crew-one-role">{roleWord(m.role ?? "")}</span>}
                     {/* Browsing now, on its screen (MateScreen.tsx): a quiet dot, no pop-up. */}
                     <ScreenDot mine={(l) => mateOn(l)?.id === m.id} />
-                    {tone && st.line && view.density !== "compact" && (
-                      <span className={`crew-one-line s-${tone}`} title={st.line}>
-                        {tone === "live" ? <Shine on>{st.line}</Shine> : st.line}
-                      </span>
-                    )}
+                    {/* After its name: the step under way, "Needs you", a failure, or its last words with an unread dot (MateLast.tsx). */}
+                    {view.density !== "compact" && <MateLast m={m} tone={tone} line={st.line} active={p.activeSid === t.sid && focused === m.lane} />}
                   </span>
                 </button>
                 {m.status === "working" && <WorkingOrb who={m.name} />}
@@ -1365,12 +1384,12 @@ function CrewList({ p }: { p: SidebarProps }) {
               <>
                 {rooms.length > 0 && (
                   <div className="oss-crew-label">
-                    <span>Rooms</span>
+                    <span>Chats</span>
                   </div>
                 )}
                 {rooms.map(roomRow)}
                 <div className="oss-crew-label">
-                  <span>Your crew</span>
+                  <span>Mates</span>
                   <MovingCount className="oss-crew-count" n={ownOf(t).length} />
                 </div>
                 {mates.map((m) => mateRow(m))}
@@ -1720,11 +1739,29 @@ function ProjectFacts({ chats, linked = 0, facts, prs }: { chats: readonly Recen
  * A card's threads: five, then "Show N more", which opens the rest in place (Arun, 2026-11-27, the approved mock). The open thread is
  * never hidden behind it.
  */
-function CardRows({ rows, row, active }: { rows: readonly RecentSession[]; row: (r: RecentSession) => ReactNode; active: string | null }) {
+function CardRows({ rows: all, row: one, active, stand }: { rows: readonly RecentSession[]; row: (r: RecentSession) => ReactNode; active: string | null; /** Where each stands: a parent's linked threads stay open while one works or waits on you, and their control counts them. */ stand?: (sid: string) => Stand }) {
   const [more, setMore] = useState<boolean | null>(null);
+  const { top: rows, row } = nested(all, one, active, stand);
+  // Orca's machine heading (spec 32 section 5): only when this card's threads are on more than one computer.
+  const machines = [...new Set(rows.map((r) => r.machine ?? ""))];
+  if (machines.length > 1)
+    return (
+      <>
+        {machines
+          .sort((a, b) => (a === "" ? -1 : b === "" ? 1 : a.localeCompare(b)))
+          .map((m) => (
+            <Fragment key={`m:${m}`}>
+              <div className="sb-machine" role="heading" aria-level={4}>
+                {m || "This computer"}
+              </div>
+              {rows.filter((r) => (r.machine ?? "") === m).map(row)}
+            </Fragment>
+          ))}
+      </>
+    );
   const cut = rows.length > 6 ? 5 : rows.length;
   const rest = rows.slice(cut);
-  const open = more ?? rest.some((r) => r.sid === active);
+  const open = more ?? rest.some((r) => r.sid === active || all.some((k) => k.parent === r.sid && k.sid === active));
   return (
     <>
       {rows.slice(0, cut).map(row)}
@@ -1740,6 +1777,84 @@ function CardRows({ rows, row, active }: { rows: readonly RecentSession[]; row: 
         </>
       )}
     </>
+  );
+}
+
+/**
+ * Linked threads filed under their parent (spec 31 phase 3; T3's thread groups): a parent's row with its linked threads nested under it,
+ * one status each, folded to one line when none is working or waiting on you. Only where the parent is in the same list.
+ */
+function nested(rows: readonly RecentSession[], row: (r: RecentSession) => ReactNode, active: string | null, stand?: (sid: string) => Stand): { top: RecentSession[]; row: (r: RecentSession) => ReactNode } {
+  const here = new Set(rows.map((r) => r.sid));
+  const kids = new Map<string, RecentSession[]>();
+  for (const r of rows) if (r.parent && here.has(r.parent)) kids.set(r.parent, [...(kids.get(r.parent) ?? []), r]);
+  for (const r of rows) if (r.planned?.length && !kids.has(r.sid)) kids.set(r.sid, []);
+  // Every row the same element, with linked threads or without: a parent whose last linked thread was closed used to turn from a
+  // Fragment into its bare row, so React built the row again and the card jumped (Arun, 2026-12-15: "it keeps like resizing the
+  // project groups" as threads were closed).
+  return {
+    top: rows.filter((r) => !(r.parent && here.has(r.parent))),
+    row: (r) => {
+      const k = kids.get(r.sid);
+      return (
+        <Fragment key={r.sid}>
+          {row(r)}
+          {k && <LinkedKids kids={k} planned={r.planned ?? []} row={row} active={active} stand={stand} />}
+        </Fragment>
+      );
+    },
+  };
+}
+
+type Stand = "needs" | "failed" | "working" | "done" | "idle";
+/**
+ * A parent's linked threads (Orca's agents under their worktree): one line each, a step in under the parent's title, no tree line.
+ * Open, each on its own line, whether they work, wait on you or are done.
+ */
+function LinkedKids({ kids, planned: queued, row, active, stand }: { kids: RecentSession[]; /** Its queued ones, not started yet: counted, and quiet rows under the started. */ planned: string[]; row: (r: RecentSession) => ReactNode; active: string | null; stand?: ((sid: string) => Stand) | undefined }) {
+  // One that has started is a row, not also a queued one: the list of the queued can lag its start a moment, and "4 linked threads"
+  // was read for three (the fast-checks walk).
+  const started = new Set(kids.map((k) => k.title.trim().toLowerCase()));
+  const planned = queued.filter((t) => !started.has(t.trim().toLowerCase()));
+  const of = (k: RecentSession) => stand?.(k.sid) ?? "done";
+  // Open by default, done or not (Arun, 2026-12-16: "have the child threads be open by default on the side bar"): folded, finished
+  // ones hid behind "4 linked threads" and took a press to reach.
+  const [open, setOpen] = useState<boolean | null>(null);
+  const shown = open ?? true;
+  const counts = (["needs", "failed", "working", "done", "idle"] as const).map((st) => [st, kids.filter((k) => of(k) === st).length] as const).filter(([, n]) => n);
+  const WORDS: Record<Stand, string> = { needs: "need you", failed: "failed", working: "working", done: "done", idle: "idle" };
+  const said = [...counts.map(([st, n]) => `${n} ${st === "needs" && n === 1 ? "needs you" : WORDS[st]}`), ...(planned.length ? [`${planned.length} queued`] : [])].join(", ");
+  // Needs you, then failed, then working, then done, then by recency (Orca's smart sort), the family kept together under its parent.
+  const RANK = ["needs", "failed", "working", "done", "idle"];
+  const order = [...kids].sort((a, b) => RANK.indexOf(of(a)) - RANK.indexOf(of(b)) || b.openedAt - a.openedAt);
+  return (
+    <div className="sb-kids" role="group" aria-label="Linked threads">
+      {/* Folded: one quiet line, "3 linked threads", an amber mark only when one waits on you (Arun, 2026-12-14: the counts line and
+          tree line "look so ugly"). Open: the threads alone, one line each, no header. */}
+      {!shown && (
+        <button type="button" className="sb-kids-fold" aria-expanded={false} title={said} onClick={() => setOpen(true)}>
+          <span>{kids.length + planned.length} linked {kids.length + planned.length === 1 ? "thread" : "threads"}</span>
+          {counts.some(([st]) => st === "needs") && <StatusMark state="needs" size="sm" label="" />}
+          <ChevronRightIcon className="sb-fold-chev size-3 shrink-0" />
+          <span className="sr-only">{said}</span>
+        </button>
+      )}
+      {shown ? order.map(row) : null}
+      {shown
+        ? planned.map((t, i) => (
+            <div key={`q${i}`} className="dass-row sb-row sb-queued" aria-label={`${t}, queued`}>
+              <div className="flex min-w-0 items-center gap-2">
+                <span className="sb-lead" aria-hidden="true">
+                  <StatusMark state="queued" size="sm" label="" />
+                </span>
+                <span className="dass-row-title">{t}</span>
+                <span className="sb-row-gap" aria-hidden="true" />
+                <span className="sb-age">Queued</span>
+              </div>
+            </div>
+          ))
+        : null}
+    </div>
   );
 }
 
@@ -1851,6 +1966,8 @@ function SessionsList({ p }: { p: SidebarProps }) {
   const liveIds = new Set(p.projects.map((x) => x.id));
   // Deleting a project is the one thing in this list that is not undoable, so it asks first.
   const [ask, confirmUI] = useConfirm();
+  /** The thread a New linked thread… was asked for from its row (spec 31 phase 3): the dialog's tool pick, then it opens. */
+  const [linkFor, setLinkFor] = useState<RecentSession | null>(null);
   // Show only what needs you, what works or what finished unseen (Arun, 2026-11-19: "Filter and keys"), set from the filter button
   // beside New thread (Head).
   const filter = useSbFilter();
@@ -1993,7 +2110,19 @@ function SessionsList({ p }: { p: SidebarProps }) {
   // a moment after (sidebar-order.ts). New and gone rows come and go at once.
   const orderIds = useSettledOrder(activeIds, pointerIn || focusIn);
   const byId = new Map(beds.active.map((r) => [r.sid, r]));
-  const sorted = orderIds.map((id) => byId.get(id)!);
+  // A linked thread is filed where its parent is (spec 31 phase 3, Orca's agents under their worktree): its own copy of the repository
+  // is in another folder, which would have put it on a card of its own. Its own folders and branch stay its row's.
+  const filedWith = (r: RecentSession): RecentSession => {
+    const up = r.parent ? byId.get(r.parent) : undefined;
+    if (!up) return r;
+    // The same object while neither changed, so its row isn't drawn again for nothing (ChatRow's memo).
+    const kept = filedRows.get(r.sid);
+    if (kept && kept.r === r && kept.up === up) return kept.out;
+    const out = { ...r, projectId: up.projectId, repos: [...(up.repos?.slice(0, 1) ?? []).map((u) => ({ ...u, branch: r.repos?.[0]?.branch ?? "" })), ...(r.repos ?? []).filter((u) => u.name !== up.repos?.[0]?.name)] };
+    filedRows.set(r.sid, { r, up, out });
+    return out;
+  };
+  const sorted = orderIds.map((id) => filedWith(byId.get(id)!));
   const projectIds = new Set(p.projects.map((x) => x.id));
   // Pinned ones sit in Pinned, in the order pinned, and only there (Herdr's pins, 2026-11-01).
   const pinned = sorted.filter((r) => r.pinnedAt).sort((a, b) => a.pinnedAt! - b.pinnedAt!);
@@ -2148,29 +2277,30 @@ function SessionsList({ p }: { p: SidebarProps }) {
         body: `${pr.title} goes into ${pr.base || "its base branch"} in ${pr.repo}. This can't be undone from here.`,
         action: "Squash and merge",
         danger: false,
+        // Its promise, so the dialog stays open and busy while it merges and says there if it couldn't: closed at once, Merge could
+        // be pressed again while the first ran, then said "Couldn't merge" after it had.
         onConfirm: () =>
-          void hostApi<{ note?: string }>(p.identityForApi, "/api/runner/pr.act", { method: "POST", body: JSON.stringify({ url: pr.url, action: "merge", method: "squash", head: pr.head, id: pr.id }) }).then(
-            (r) => sayNotice(r.note ?? `Merged #${pr.number}.`),
-            (e: Error) => sayNotice(`Couldn't merge #${pr.number}: ${e.message}`),
-          ),
+          hostApi<{ note?: string }>(p.identityForApi, "/api/runner/pr.act", { method: "POST", body: JSON.stringify({ url: pr.url, action: "merge", method: "squash", head: pr.head, id: pr.id }) }).then((r) => sayNotice(r.note ?? `Merged #${pr.number}.`)),
       });
     return [
-      { heading: urls.length === 1 ? "Pull request" : "Pull requests" },
+      { heading: urls.some((u) => parseChangeUrl(u)?.kind === "gitlab") && urls.every((u) => parseChangeUrl(u)?.kind === "gitlab") ? (urls.length === 1 ? "Merge request" : "Merge requests") : urls.length === 1 ? "Pull request" : "Pull requests" },
       ...urls.slice(0, 4).map((url): MenuItem => {
         const pr = known.get(url);
-        const m = /github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/.exec(url);
-        const where = m ? `${m[1]} #${m[2]}` : url;
+        const found = parseChangeUrl(url);
+        const mark = numberMark(found?.kind);
+        const m = found ? ([url, found.project, String(found.number)] as const) : null;
+        const where = m ? `${m[1]} ${mark}${m[2]}` : url;
         const isMerged = !!pr && (!!pr.mergedAt || (github?.merged ?? []).some((x) => x.url === url));
         const ready = !!pr && !isMerged && !pr.draft && pr.mergeable !== false;
         // A pull request as GitHub draws it (Arun, 2026-12-06: "design this better please"): its mark in its state's colour, the
         // title on one line, then number, repo and state; one ready to merge says Merge in words at its end.
         const state = isMerged ? "merged" : pr?.draft ? "draft" : "open";
-        const repo = m ? m[1]!.split("/")[1] : "";
+        const repo = m ? m[1]!.split("/").at(found?.kind === "gitlab" ? -1 : 1) : "";
         return {
           label: pr?.title ?? where,
           title: pr?.title ?? url,
           mark: <Icon name={isMerged ? "gitMerge" : "gitPullRequest"} size={16} className={`menu-pr-mark ${state}`} />,
-          sub: [m ? `#${m[2]}` : "", repo, isMerged ? "Merged" : pr?.draft ? "Draft" : "Open"].filter(Boolean).join(" · "),
+          sub: [m ? `${mark}${m[2]}` : "", repo, isMerged ? "Merged" : pr?.draft ? "Draft" : "Open"].filter(Boolean).join(" · "),
           onSelect: () => openOutside(url),
           ...(ready ? { action: { icon: "gitMerge" as const, text: "Merge", label: `Squash and merge #${pr!.number}`, onSelect: () => merge(pr!) } } : {}),
         };
@@ -2178,7 +2308,38 @@ function SessionsList({ p }: { p: SidebarProps }) {
       { heading: "Session" },
     ];
   };
+  /** Linked threads (spec 31 phase 3): a say over a thread's group from its row, sent as that thread's group.act. */
+  const groupAct = (sid: string, invite: string, body: Record<string, unknown>) =>
+    fetch(`/api/sessions/${encodeURIComponent(sid)}/group?invite=${encodeURIComponent(invite)}`, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+      .then((x) => x.json() as Promise<{ ok: boolean; error?: string; sid?: string; invite?: string }>)
+      .catch(() => ({ ok: false, error: "Friday didn't answer." }));
+  const kidsOf = (sid: string) => sorted.filter((x) => x.parent === sid);
+  /** Where a thread stands, in a word, for its parent's linked-threads control and roll-up. */
+  const standOf = (sid: string): Stand => {
+    const n = p.attention.items.find((i) => i.sid === sid);
+    // An ask at its parent about this thread (a group's escalation) counts here too, so the "N linked" marks agree with Details.
+    const asked = p.attention.items.some((i) => i.about === sid);
+    if (n?.kind === "stopped") return "failed";
+    if (needSet.has(sid) || asked) return "needs";
+    if (p.attention.working.has(sid) || p.attention.checking.has(sid)) return "working";
+    // Done only as its own row says done (a finished agent, or finished while you were away); one that hasn't finished anything yet,
+    // just started or opened with nothing to do, is idle, as its row's grey ring says: "3 linked ✓3" read done over a thread starting.
+    return p.attention.crews.get(sid)?.agents.some((x) => x.state === "done") || unreadNow.has(sid) ? "done" : "idle";
+  };
+  /**
+   * A linked thread's own row says what its parent asks about it: amber when it stopped short or failed its checks, as Details does, never
+   * the done tick its ended run alone would give (Arun, 2026-12-14: the sidebar ticked threads Details called stopped short or failed).
+   */
+  const ownAsk = (sid: string): "needs" | undefined => (p.attention.items.some((i) => i.about === sid) ? "needs" : undefined);
+  /** A parent's ring speaks for its linked threads too: one that needs you or failed shows on it (the roll-up). */
+  const rollupOf = (sid: string): "needs" | "failed" | undefined => {
+    const k = kidsOf(sid).map((x) => standOf(x.sid));
+    return k.includes("needs") ? "needs" : k.includes("failed") ? "failed" : undefined;
+  };
   const chatMenu = (r: RecentSession): MenuItem[] => [
+    // A linked thread from here, or out of its group (the research's creation flow: from a thread's menu; the link only groups).
+    isLocal() && r.role !== "viewer" && !r.parent ? { label: "New linked thread…", icon: "gitBranch" as const, onSelect: () => setLinkFor(r) } : null,
+    isLocal() && r.role !== "viewer" && r.parent ? { label: "Unlink from its parent", icon: "x" as const, onSelect: () => { const up = byId.get(r.parent!); if (up) void groupAct(up.sid, up.invite, { action: "unlink", sid: r.sid }).then((x) => (x.ok ? p.updateRecent(r.sid, { parent: undefined }) : sayNotice(x.error ?? "It didn't unlink."))); } } : null,
     ...prItems(r.sid),
     // In a window of its own (session-window.ts), ⌘⇧N on the open one: the desktop app refused the tab this used to open.
     { label: "Open in new window", icon: "external", ...(r.sid === p.activeSid ? { hint: "⌘⇧N" } : {}), onSelect: () => openSessionWindow(r.sid, r.invite) },
@@ -2192,7 +2353,28 @@ function SessionsList({ p }: { p: SidebarProps }) {
     isLocal() && r.role !== "viewer"
       ? r.park
         ? { label: "Resume", icon: "play" as const, sub: "Parked", onSelect: () => void parkActions().then((m) => m.resumeChat(r)) }
-        : { label: "Park", icon: "pause" as const, sub: "Come back to it from Home", onSelect: () => void parkActions().then((m) => (m.parkChat(r), p.onNew(r.projectId))) }
+        : kidsOf(r.sid).length
+          ? // Put away with or without its linked threads, as Delete asks (phase 3 leftover): this one alone leaves them in the
+            // sidebar as they are; with them, each is parked too and comes back from Home with it.
+            {
+              label: "Park",
+              icon: "pause" as const,
+              onSelect: () => {},
+              submenu: () => [
+                { label: "This one", sub: "Its linked threads stay in the sidebar", onSelect: () => void parkActions().then((m) => (m.parkChat(r), p.onNew(r.projectId))) },
+                {
+                  label: `With linked threads (${kidsOf(r.sid).length})`,
+                  sub: "Each comes back from Home",
+                  onSelect: () =>
+                    void parkActions().then((m) => {
+                      for (const k of kidsOf(r.sid)) if (!k.park) m.parkChat(k);
+                      m.parkChat(r);
+                      p.onNew(r.projectId);
+                    }),
+                },
+              ],
+            }
+          : { label: "Park", icon: "pause" as const, sub: "Come back to it from Home", onSelect: () => void parkActions().then((m) => (m.parkChat(r), p.onNew(r.projectId))) }
       : null,
     { label: "Rename session", icon: "pencil", onSelect: () => setRenaming({ kind: "session", id: r.sid }) },
     // New again on every device, as a mail list's "Mark as unread" (Herdr's most-asked-for, 2026-11-01): its last finished turn unread.
@@ -2242,13 +2424,54 @@ function SessionsList({ p }: { p: SidebarProps }) {
           label: "Delete session",
           icon: "trash",
           danger: true,
-          onSelect: () =>
-            ask({
-              title: `Delete ${r.alias || r.title || "this session"}?`,
-              body: deleteBody(r),
-              action: "Delete session",
-              onConfirm: () => void p.deleteSession(r.sid).then((e) => e && sayNotice(e)),
-            }),
+          onSelect: () => {},
+          // With linked threads: this one (they stay, as threads of their own), or all of them, children first.
+          ...(kidsOf(r.sid).length
+            ? {
+                submenu: () => [
+                  {
+                    label: "This one",
+                    sub: "Its linked threads stay, as threads of their own",
+                    onSelect: () =>
+                      ask({
+                        title: `Delete ${r.alias || r.title || "this session"}?`,
+                        body: `${deleteBody(r) ?? ""} Its ${kidsOf(r.sid).length} linked thread${kidsOf(r.sid).length === 1 ? "" : "s"} stay, as threads of their own.`.trim(),
+                        action: "Delete session",
+                        onConfirm: async () => {
+                          for (const k of kidsOf(r.sid)) await groupAct(r.sid, r.invite, { action: "unlink", sid: k.sid }).then((x) => x.ok && p.updateRecent(k.sid, { parent: undefined }));
+                          const e = await p.deleteSession(r.sid);
+                          if (e) sayNotice(e);
+                        },
+                      }),
+                  },
+                  {
+                    label: `With linked threads (${kidsOf(r.sid).length})`,
+                    danger: true,
+                    onSelect: () =>
+                      ask({
+                        title: `Delete ${r.alias || r.title || "this session"} and its ${kidsOf(r.sid).length} linked thread${kidsOf(r.sid).length === 1 ? "" : "s"}?`,
+                        body: "Each goes for everyone in it, with its history. Branches with work not brought in are kept in the repository.",
+                        action: "Delete them",
+                        onConfirm: async () => {
+                          // Its linked threads all at once, so their rows leave together, not one a server answer apart while the
+                          // card shrank a row at a time (Arun, 2026-12-15); the parent after them, as before.
+                          const errs = await Promise.all(kidsOf(r.sid).map((k) => p.deleteSession(k.sid)));
+                          const e = errs.find(Boolean) ?? (await p.deleteSession(r.sid));
+                          if (e) sayNotice(e);
+                        },
+                      }),
+                  },
+                ],
+              }
+            : {
+                onSelect: () =>
+                  ask({
+                    title: `Delete ${r.alias || r.title || "this session"}?`,
+                    body: deleteBody(r),
+                    action: "Delete session",
+                    onConfirm: () => void p.deleteSession(r.sid).then((e) => e && sayNotice(e)),
+                  }),
+              }),
         }
       : { label: "Remove from recents", icon: "x", onSelect: () => p.removeRecent(r.sid) },
   ];
@@ -2329,8 +2552,10 @@ function SessionsList({ p }: { p: SidebarProps }) {
   };
 
   // What a row's clicks do, now: a row drawn again only when what it shows changes (ChatRow's memo) still acts on today's list.
-  const act = useRef({ open: p.onOpen, rename: renameSession, pickWith, pin, chatMenu });
-  act.current = { open: p.onOpen, rename: renameSession, pickWith, pin, chatMenu };
+  // A thread dropped on another: linked to it, and filed under it at once (the server says no to one with links of its own).
+  const link = (r: RecentSession, child: string) => groupAct(r.sid, r.invite, { action: "adopt", sid: child }).then((x) => (x.ok ? p.updateRecent(child, { parent: r.sid }) : sayNotice(x.error ?? "It didn't link.")));
+  const act = useRef({ open: p.onOpen, rename: renameSession, pickWith, pin, chatMenu, link });
+  act.current = { open: p.onOpen, rename: renameSession, pickWith, pin, chatMenu, link };
   const row = (r: RecentSession, compact = false, quiet?: string, group?: string, linkedFrom?: string) => (
     <ChatRow
       key={linkedFrom ? `linked:${r.sid}` : r.sid}
@@ -2363,16 +2588,22 @@ function SessionsList({ p }: { p: SidebarProps }) {
       onPin={() => act.current.pin(r)}
       menu={() => act.current.chatMenu(r)}
       inCard={!!group}
+      {...(isLocal() && !r.parent && !linkedFrom && r.role !== "viewer" ? { onLink: (child: string) => void act.current.link(r, child) } : {})}
+      {...((r.parent ? ownAsk(r.sid) : rollupOf(r.sid)) ? { rollup: r.parent ? ownAsk(r.sid) : rollupOf(r.sid) } : {})}
+      {...(p.attention.checking.get(r.sid) ? { checking: p.attention.checking.get(r.sid) } : {})}
     />
   );
 
   // Sessions waiting on you, pulled to the top: what needs you first (Dass: "what needs you rises"). Closed with its ×, it
   // stays closed for the ones waiting then, and comes back with any session that starts waiting after (Arun, 2026-10-20).
   const needsIds = [...needSet];
-  const needing = needsIds.flatMap((sid) => sorted.filter((r) => r.sid === sid)).filter((r) => !dismissed.includes(r.sid));
+  // A linked thread stays under its parent, never pulled up to Needs you on its own: its parent's ring says it (the roll-up).
+  const needing = needsIds.flatMap((sid) => sorted.filter((r) => r.sid === sid)).filter((r) => !dismissed.includes(r.sid) && !(r.parent && byId.has(r.parent)));
   // Said once: a session in Needs you leaves its own group (pinned, project, folder or Recent) while it waits, and goes back
   // when it stops waiting or Needs you is closed (audit CODE-1 B, Arun 2026-11-04).
-  const inNeeds = new Set(needing.map((r) => r.sid));
+  // A parent waiting on you brings its linked threads with it: a family moves as one block (Orca's smart sort).
+  const needingFamily = needing.flatMap((r) => [r, ...sorted.filter((k) => k.parent === r.sid)]);
+  const inNeeds = new Set(needingFamily.map((r) => r.sid));
   const pinnedShown = pinned.filter((r) => !inNeeds.has(r.sid));
   // A closed session that has stopped waiting is forgotten, so the next time it waits it shows again.
   const waitingKey = needsIds.join(",");
@@ -2589,7 +2820,7 @@ function SessionsList({ p }: { p: SidebarProps }) {
                     </div>
                   )}
                   {/* A project you made can hold threads from several folders, so its rows still say theirs. */}
-                  <CardRows rows={items} row={(r) => row(r)} active={p.activeSid} />
+                  <CardRows rows={items} row={(r) => row(r)} active={p.activeSid} stand={standOf} />
                 </div>
                 )}
                 </>
@@ -2651,6 +2882,7 @@ function SessionsList({ p }: { p: SidebarProps }) {
             )}
             <SidebarGroupAction
               title={`New thread in ${shown} (${/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘N" : "Ctrl+N"})`}
+              aria-label={`New thread in ${shown}`}
               className="sb-thr-add top-1"
               onClick={() => {
                 // Home's box, in the folder its newest thread works in: the one new-thread screen (the 2026-12-09 audit's fix 7).
@@ -2664,7 +2896,7 @@ function SessionsList({ p }: { p: SidebarProps }) {
           ) : undefined
         }
       >
-        <CardRows rows={g.chats} row={(x) => row(x, false, undefined, g.key)} active={p.activeSid} />
+        <CardRows rows={g.chats} row={(x) => row(x, false, undefined, g.key)} active={p.activeSid} stand={standOf} />
         {(linkedBy.get(g.key) ?? []).map((x) => row(x, false, undefined, g.key, folderName({ name: x.repos![0]!.name, path: "" })))}
       </Group>
       </div>,
@@ -2677,7 +2909,7 @@ function SessionsList({ p }: { p: SidebarProps }) {
     "recent",
     <div className="sb-recent-drop rounded-lg" data-idle-hidden={(unfiled.length === 0 && elsewhere) || undefined} {...dropZone(null)}>
       <Group label="Recent" fold="recent" count={unfiled.length || undefined} status={<GroupState working={unfiled.filter((c) => p.attention.working.has(c.sid)).length} />} drag={dragSection("recent")}>
-        {unfiled.length === 0 && !elsewhere ? <p className="px-2 py-1 text-xs text-[var(--text-muted)]">Sessions you start or join appear here.</p> : unfiled.map((x) => row(x))}
+        {unfiled.length === 0 && !elsewhere ? <p className="px-3 py-1 text-xs text-[var(--text-muted)]">{isLocal() ? "Threads you start appear here." : "Sessions you start or join appear here."}</p> : ((n) => n.top.map(n.row))(nested(unfiled, (x) => row(x), p.activeSid, standOf))}
       </Group>
     </div>,
   );
@@ -2717,6 +2949,11 @@ function SessionsList({ p }: { p: SidebarProps }) {
         setPanelCtx({ x: e.clientX, y: e.clientY });
       }}
     >
+      {linkFor && (
+        <Suspense fallback={null}>
+          <LinkedThreadDialog title={linkFor.alias || linkFor.title} parent={linkFor.sid} identity={p.identityForApi} send={(cmd) => groupAct(linkFor.sid, linkFor.invite, { ...cmd, type: undefined })} onClose={() => setLinkFor(null)} />
+        </Suspense>
+      )}
       {confirmUI}
       {projectCtx &&
         (() => {
@@ -2744,7 +2981,16 @@ function SessionsList({ p }: { p: SidebarProps }) {
         (() => {
           const shown = sorted.filter((r) => (filter === "needs" ? needSet.has(r.sid) : filter === "working" ? p.attention.working.has(r.sid) : isDone(r.sid)));
           return shown.length ? (
-            <div className="flex flex-col gap-px">{shown.map((r) => row(r))}</div>
+            <>
+              {/* Which filter is on, over what it lets through: the rest of the list had gone with only the lit button to say why. */}
+              <div className="sb-filter-head">
+                <span>{SB_FILTER_WORD[filter]}</span>
+                <button type="button" className="sb-filter-all" onClick={() => setFilter("all")}>
+                  Show all
+                </button>
+              </div>
+              <div className="flex flex-col gap-px">{shown.map((r) => row(r))}</div>
+            </>
           ) : (
             <p className="sb-filter-none">
               {filter === "needs" ? "Nothing needs you." : filter === "working" ? "Nothing is working now." : "Nothing new since you looked."}{" "}
@@ -2777,7 +3023,7 @@ function SessionsList({ p }: { p: SidebarProps }) {
           }
           className="sb-group-needs"
         >
-          {needing.map((r) => row(r, true))}
+          {((n) => n.top.map(n.row))(nested(needingFamily, (r) => row(r, true), p.activeSid, standOf))}
         </Group>
       )}
       {pinnedShown.length > 0 && (
@@ -2981,6 +3227,12 @@ const NO_PRS: string[] = [];
  * row, about 1,300 components a switch; Arun, 2026-12-06: "Yes make switching sessions faster"). Its clicks reach the sidebar's
  * handlers of now through `act`, so the ones a row kept from its last draw are as good as new ones.
  */
+
+/** Linked threads as filed with their parent (Sidebar's filedWith), kept while neither row changes. */
+const filedRows = new Map<string, { r: RecentSession; up: RecentSession; out: RecentSession }>();
+
+const LinkedThreadDialog = lazy(() => import("./second-writer-offer.js").then((m) => ({ default: m.LinkedThreadDialog })));
+
 const ChatRow = memo(ChatRowView, (a, b) => {
   for (const k of new Set([...Object.keys(a), ...Object.keys(b)]) as Set<keyof typeof a>) {
     if (a[k] !== b[k] && !(typeof a[k] === "function" && typeof b[k] === "function")) return false;
@@ -3003,6 +3255,7 @@ function ChatRowView({
   menu,
   compact = false,
   needs = null,
+  checking,
   summary = null,
   crew = null,
   quiet,
@@ -3015,7 +3268,13 @@ function ChatRowView({
   onPick,
   inCard = false,
   linkedFrom,
+  onLink,
+  rollup,
 }: {
+  /** Its linked threads' state that matters, on its own ring (the roll-up): one needs you, or failed. */
+  rollup?: "needs" | "failed" | undefined;
+  /** Another thread dropped on this row: it becomes a linked thread of this one (spec 31 phase 3; the link only groups threads). */
+  onLink?: ((child: string) => void) | undefined;
   /** On its project's card, which names the folder: the row says what differs, not the folder again (Arun, 2026-11-27, the mock). */
   inCard?: boolean;
   /**
@@ -3052,6 +3311,8 @@ function ChatRowView({
   preview: Preview | null;
   working: Working | null;
   needs?: Attention | null;
+  /** Its work being checked now, its turn over (checking-now.ts): the Checking mark and a clock in Working's place. */
+  checking?: CheckingNow | undefined;
   compact?: boolean;
   onOpen: () => void;
   onRename: (alias: string) => void;
@@ -3071,7 +3332,9 @@ function ChatRowView({
   const now = useNow(30_000);
   const quietRing = working && !needs && crewQuiet(crew, now) && working.heardAt ? quietFor(working.heardAt, now) : undefined;
   const short = !needs && waiting && stoppedShort(crew, working);
-  const state = needs || short || (waiting && !working) ? "needs" : working ? "working" : "idle";
+  const state = needs || short || (waiting && !working) || rollup ? "needs" : working ? "working" : checking ? "checking" : "idle";
+  // Checking: a clock that ticks each second, as Working's does.
+  const tick = useNow(state === "checking" ? 1000 : 3_600_000);
   // Its agents finished while you were elsewhere, and you haven't opened it since (unread.ts).
   const unread = useUnread().has(r.sid) && !active && state === "idle";
   // The branch chip stays on the row (Arun, 2026-11-03: "keep the branch thing too"), with the room the agents' marks had, so
@@ -3080,6 +3343,12 @@ function ChatRowView({
   // remembered when the session was last open.
   const repo = r.repos?.find((u) => u.branch) ?? r.repos?.[0];
   const place = { folder: inCard ? "" : facts?.folder || repo?.name || "", branch: [facts?.branch, repo?.branch].find((b) => namedBranch(b)) ?? "" };
+  // A branch of its own (not the folder's main line): a linked thread's copy, a feature branch. Said on the row's second line.
+  const anyBranch = facts?.branch || repo?.branch || "";
+  const ownBranch = anyBranch && !/^(?:main|master|trunk|HEAD)$/.test(anyBranch) && !/^friday\/spare-/.test(anyBranch) ? anyBranch : "";
+  const diffN = (facts?.added ?? 0) + (facts?.removed ?? 0);
+  // How long it has stood as it does, short ("4m", "2h"), on a linked thread's row (Orca's agent rows).
+  const age = state === "checking" && checking ? checkingWord(checking, tick) : ((t) => (t === "now" ? "now" : t))(relTime(since ?? r.openedAt));
   // At work, and not stopped or quiet: the line under its name is its step, the time how long it has been at it, counting.
   const live = !!working && !needs && !quiet && !short;
   // Finished with a pull request: where that stands, from the PR watch's latest read (prWatch.ts), else open or merged.
@@ -3117,6 +3386,22 @@ function ChatRowView({
         e.dataTransfer.effectAllowed = "move";
         markDragging(e.currentTarget);
       }}
+      onDragOver={(e) => {
+        if (!onLink || !e.dataTransfer.types.includes(DRAG_TYPE)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        e.dataTransfer.dropEffect = "link";
+        e.currentTarget.setAttribute("data-link-drop", "");
+      }}
+      onDragLeave={(e) => e.currentTarget.removeAttribute("data-link-drop")}
+      onDrop={(e) => {
+        e.currentTarget.removeAttribute("data-link-drop");
+        const child = onLink ? e.dataTransfer.getData(DRAG_TYPE) : "";
+        if (!child || child === r.sid) return;
+        e.preventDefault();
+        e.stopPropagation();
+        onLink!(child);
+      }}
       onClick={(e) => !renaming && !onPick?.(e) && onOpen()}
       onKeyDown={(e) => {
         if (renaming || e.target !== e.currentTarget) return;
@@ -3148,14 +3433,23 @@ function ChatRowView({
             ring status too the placement of it ... make it slightly bigger"). */}
         <span className="sb-lead" aria-hidden={renaming || undefined}>
           {/* With one line a row, what it is on is said on hover of its ring: the step, not the lane's name. */}
-          {!renaming && <SessionRing idleRing state={state} crew={crew} working={working} unread={unread} stopped={needs?.kind === "stopped"} quiet={quietRing} title={needs ? `${needs.kind === "stopped" ? "" : "Needs you: "}${shortPaths(needs.detail ?? needs.text)}` : working ? `Working now: ${((w) => (w ? shortPaths(liveWords(w)) : working.what))(crew?.agents.find((x) => x.state === "working"))}` : undefined} />}
+          {!renaming && <SessionRing idleRing state={state} crew={crew} working={working} unread={unread} stopped={needs?.kind === "stopped" || (!needs && rollup === "failed")} quiet={quietRing} title={needs ? `${needs.kind === "stopped" ? "" : "Needs you: "}${shortPaths(needs.detail ?? needs.text)}` : working ? workingTitle(working, crew) : state === "checking" && checking ? checkingTitle(checking) : undefined} />}
         </span>
         {/* The whole title line up to the time, opened at the name's start with the caret at its end (audit CODE-25, Arun 2026-11-04:
             a 135px field in a 260px row, scrolled to "tor the pricing table"). */}
         {renaming && !linkedFrom ? <InlineEdit className="sb-rename" value={label} onSave={onRename} onCancel={onCancelRename} caretAtEnd /> : <span className="dass-row-title">{label}{linkedFrom && <span className="sr-only">, from {linkedFrom}</span>}{unread && <span className="sr-only">, new since you looked</span>}{picked && <span className="sr-only">, selected</span>}</span>}
         {/* No count beside the ring (Arun, 2026-11-03: "get rid of the 3 next to the ring"): the line under the name says "3 working". */}
         {!renaming && <span className="sb-row-gap" aria-hidden="true" />}
-        {!compact && <SessionPrBadge urls={prs} />}
+        {/* Its change and its pull request at the right, as Paradev's row (spec 31 phase 3; Arun, 2026-12-14: "take inspiration from Orca
+            and Paradev"): the diff on the first line, the pull request with its number under it beside the branch. */}
+        {!renaming && !linkedFrom && diffN > 0 && !r.parent && (
+          <span className="sb-diff" title={`${facts!.files} ${facts!.files === 1 ? "file" : "files"} changed`} aria-label={`${facts!.added} lines added, ${facts!.removed} taken out`}>
+            {/* Only the sides that moved: "+8 −0" spent a word of the title's room saying nothing. */}
+            {facts!.added > 0 && <span className="sb-add">+{facts!.added}</span>}
+            {facts!.removed > 0 && <span className="sb-del">−{facts!.removed}</span>}
+          </span>
+        )}
+        {!compact && !ownBranch && <SessionPrBadge urls={prs} number mergedUrl={pr?.merged ? pr.url : undefined} landed={pr?.merged ? pr.landed : undefined} />}
         {/* Its agent works in a Docker sandbox (Arun, 2026-12-01: "what coding sessions are running on a docker sandbox"). */}
         {!renaming && r.sandbox && (
           <span className="sb-sandbox" title="Runs in a Docker sandbox">
@@ -3184,6 +3478,12 @@ function ChatRowView({
               <Icon name="link" size={11} />
               <span className="truncate">{linkedFrom}</span>
             </span>
+          ) : crew && crew.agents.length > 0 && r.parent ? (
+            // A linked thread's row end: its tool's mark and its age.
+            <span className="dass-row-time sb-kid-end" aria-hidden="true">
+              {crew.agents[0]!.tool && <EngineMark tool={crew.agents[0]!.tool} size={12} />}
+              <span className="sb-age">{age}</span>
+            </span>
           ) : crew && crew.agents.length > 0 && <CrewTools className="dass-row-time sb-where-tools sb-end-tools" agents={crew.agents.map((x) => ({ key: x.lane, tool: x.tool, face: x.face }))} names={crew.agents.map((x) => agentWord(x.name.replace(/^[^']+'s /, ""), x.tool))} label={crew.agents.map((x) => `${agentWord(x.name.replace(/^[^']+'s /, ""), x.tool)}: ${x.state === "working" ? liveWords(x) : x.word}`).join(", ")} />}
           {!renaming && <span className="dass-row-act shrink-0">
             <button
@@ -3202,8 +3502,15 @@ function ChatRowView({
         </span>
         )}
       </div>
-      {/* One line, always (Arun, 2026-11-28: "i dont want a secondary line for like the thread status or anything i just want on
-          line"): its ring says how it stands, its tools sit at the end; what it asks or is doing is in its ring's title. */}
+      {/* Its own branch, quiet and in mono, on a second line, with its pull request at the right (Paradev's and Orca's rows; spec 31
+          phase 3). Only for a thread on a branch of its own: no second line for one on main, and no status words. */}
+      {/* A linked thread has one line, its title, its tool's mark and its age (Arun, 2026-12-14): no second line of model, change and "shared". */}
+      {ownBranch && !renaming && !linkedFrom && !r.parent && (
+        <div className="sb-row-branch">
+          <span className="sb-branch" title={ownBranch}>{ownBranch}</span>
+          {!compact && <SessionPrBadge urls={prs} number mergedUrl={pr?.merged ? pr.url : undefined} landed={pr?.merged ? pr.landed : undefined} />}
+        </div>
+      )}
     </div>
   );
 }

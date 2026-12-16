@@ -1,0 +1,28 @@
+/* Settings › Keyboard shortcuts (KeybindingsSettings.tsx): the kit's rows, a chip per key, a square button per action. Cobalt for
+   what is being recorded; amber only on the warning badge (the colour system: amber is "needs you"). */
+.kb { display: contents; }
+.kb .kb-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
+.kb .kb-search { flex: 1 1 220px; min-width: 0; }
+.kb .kb-bar-btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.kb .kb-note { margin: 8px 0 0; font-size: 12.5px; line-height: 18px; color: var(--ink-2); }
+.kb .kb-note-bad { color: var(--amber); }
+.kb .kb-none { padding: 24px 4px; text-align: center; font-size: 13px; color: var(--ink-2); }
+.kb .kb-keys { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 6px; max-width: 100%; }
+.kb .kb-chip { display: inline-flex; align-items: center; gap: 3px; min-height: 28px; padding: 3px 6px; border: 0; border-radius: var(--r-md); background: var(--card); box-shadow: var(--sp-ring); color: var(--ink); font: 500 12px/18px var(--font); cursor: pointer; transition: background-color .14s ease, box-shadow .14s ease; }
+.kb .kb-chip:hover { background: var(--sp-f3); }
+.kb .kb-chip:focus-visible { outline: 0; box-shadow: var(--sp-focus); }
+.kb .kb-chip kbd { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 5px; border: 0; border-radius: var(--r-sm); background: var(--sp-f6); box-shadow: none; font: 500 11.5px/16px var(--font); color: var(--ink-2); }
+.kb .kb-chip-empty { padding: 3px 10px; color: var(--text-muted); font-weight: 400; }
+.kb .kb-chip[data-recording] { background: var(--acc-soft); color: var(--acc-text); box-shadow: 0 0 0 1.5px var(--acc-text); }
+.kb .kb-press { padding: 0 4px; font-weight: 500; color: var(--acc-text); }
+.kb .kb-btn { border-radius: var(--r-md); }
+.kb .kb-when { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin: -4px 16px 12px; padding: 10px 12px; border-radius: var(--r-md); background: var(--sp-f3); }
+.kb .kb-when-label { flex: none; font-size: 12.5px; font-weight: 500; color: var(--ink); }
+.kb .kb-when-input { flex: 1 1 240px; min-width: 0; font-size: 12.5px; }
+.kb .kb-names { display: flex; flex-wrap: wrap; gap: 4px; flex-basis: 100%; }
+.kb .kb-name { padding: 2px 8px; border: 0; border-radius: var(--r-sm); background: var(--card); box-shadow: var(--sp-ring); font: 500 11.5px/18px var(--mono, monospace); color: var(--ink-2); cursor: pointer; }
+.kb .kb-name:hover { background: var(--hover); color: var(--ink); }
+.kb .kb-name:focus-visible { outline: 0; box-shadow: var(--sp-focus); }
+@media (max-width: 760px) {
+  .kb .kb-keys { justify-content: flex-start; }
+}

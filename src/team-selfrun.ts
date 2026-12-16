@@ -27,12 +27,32 @@ export const STALL_NUDGES = 2;
 /** How long each sleep is, in minutes, one after another while nothing moves: an hour, four, then a day at a time. */
 export const SLEEP_STEPS_MIN = [60, 240, 1440] as const;
 export const sleepMinutes = (naps: number) => SLEEP_STEPS_MIN[Math.min(Math.max(0, naps), SLEEP_STEPS_MIN.length - 1)]!;
+/**
+ * Sleeps in a row with nothing moved before the room's run ends (spec 31 F1: on someone's own computer it woke every day with no
+ * end). An hour, four, a day: after that it is the person's to start again.
+ */
+export const MAX_NAPS = SLEEP_STEPS_MIN.length;
+export const NAPS_OVER = "Nothing moved in three sleeps (an hour, four, then a day), so the room stopped running on its own. Run it again when there's more to do.";
+
+/**
+ * Whether a room that slept through every step with nothing moved still has something to wake for, so it sleeps on (a day at a time)
+ * instead of ending: a goal of one of its mates with a due date, not done, paused or past; or a wake on something other than the
+ * clock (a teammate finishing, a task landing, the person's answer, a mate's own routine woken by GitHub, a page, an app). Ending after about 29 hours,
+ * a room with its goal due next week, or one waiting on a pull request's checks, was left for the person to start again (crew log
+ * audit, 2026-12-16).
+ */
+export function keepsSleeping(o: { goals: readonly { due?: string; done?: number; off?: true }[]; wakes?: Record<string, PendingWake>; lanes: readonly string[]; watching?: boolean }, now = Date.now()): boolean {
+  const today = new Date(now).toISOString().slice(0, 10);
+  if (o.goals.some((g) => !g.done && !g.off && !!g.due && g.due >= today)) return true;
+  if (Object.values(o.wakes ?? {}).some((w) => o.lanes.includes(w.lane) && (!!w.on.lane || !!w.on.task || !!w.on.person))) return true;
+  return !!o.watching;
+}
 
 /** A wake in the session (wake_me_when, or Friday's own), as the projection keeps them. */
 export interface PendingWake {
   id: string;
   lane: string;
-  on: { lane?: string; task?: string; at?: number };
+  on: { lane?: string; task?: string; at?: number; person?: true };
   then: string;
   auto?: true;
 }
@@ -46,7 +66,7 @@ export function sleepingOn(wakes: Record<string, PendingWake> | undefined, lanes
 
 /** The room's quiet line while it sleeps: "Asleep until 09:00 · the goal isn't done yet". `clock` says a time as the person reads it. */
 export function sleepWords(w: PendingWake, nameOf: (lane: string) => string, clock: (at: number) => string): string {
-  const parts = [w.on.lane ? `${nameOf(w.on.lane)} finishes` : "", w.on.task ? `the task “${w.on.task}” lands` : "", w.on.at ? clock(w.on.at) : ""].filter(Boolean);
+  const parts = [w.on.lane ? `${nameOf(w.on.lane)} finishes` : "", w.on.task ? `the task “${w.on.task}” lands` : "", w.on.at ? clock(w.on.at) : "", w.on.person ? "you answer" : ""].filter(Boolean);
   const until = w.on.at && parts.length === 1 ? `until ${parts[0]}` : `until ${parts.join(" or ")}`;
   return `${nameOf(w.lane)} sleeps ${until} · the goal isn't done yet`;
 }

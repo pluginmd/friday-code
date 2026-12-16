@@ -1,0 +1,146 @@
+.tsp-card { max-width: 640px; }
+.tsp-card .ui-crdc__head { align-items: center; }
+.tsp-card .ui-crdc__icon { display: grid; place-items: center; color: var(--ink-2); }
+.tsp-head { display: flex; align-items: center; gap: 8px; font-weight: 500; }
+.tsp-of { color: var(--text-muted); font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; }
+.tsp-rows { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.tsp-rows > li { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 32px; padding: 0 8px; margin: 0 -8px; border-radius: var(--r-sm); font-size: 13px; line-height: 20px; }
+.tsp-rows > li.is-link { cursor: pointer; }
+.tsp-rows > li.is-link:hover { background: var(--hover); }
+.tsp-rows > li.is-link > svg:last-child { flex: none; color: var(--text-muted); }
+.tsp-steps > li > :first-child { margin: 0 1px; flex: none; }
+.tsp-n { flex: none; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 5px; background: var(--hover); color: var(--ink-2); font-size: 11.5px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.tsp-name { flex: none; color: var(--ink); font-weight: 500; white-space: nowrap; }
+.tsp-does { flex: 1; min-width: 0; overflow: hidden; color: var(--ink-2); text-overflow: ellipsis; white-space: nowrap; }
+.tsp-state { flex: 1; min-width: 0; overflow: hidden; color: var(--text-muted); font-size: 12px; text-align: right; text-overflow: ellipsis; white-space: nowrap; }
+.tsp-state.is-needs { color: var(--ink); font-weight: 500; }
+.tsp-w { flex: 1; min-width: 0; overflow: hidden; color: var(--ink); text-overflow: ellipsis; white-space: nowrap; }
+.tsp-w b { font-weight: 500; }
+.tsp-branch, .tsp-sha, .tsp-fix-head code { flex: none; font-family: var(--font-mono, ui-monospace, monospace); font-size: 12px; color: var(--ink-2); }
+.tsp-muted { flex: none; color: var(--text-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.tsp-warn { flex: none; color: var(--amber); font-size: 12px; font-weight: 500; }
+.tsp-counts { flex: none; display: inline-flex; gap: 8px; color: var(--text-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.tsp-add { color: var(--green); }
+.tsp-del { color: var(--red); }
+.tsp-fix { margin-top: 10px; border: 1px solid var(--border); border-radius: var(--r-md); overflow: hidden; }
+.tsp-fix-head { display: flex; align-items: baseline; gap: 10px; padding: 9px 12px; font-size: 13px; line-height: 20px; color: var(--ink); }
+.tsp-fix-head b { font-weight: 500; }
+.tsp-diff { margin: 0; padding: 8px 0; border-top: 1px solid var(--border); background: var(--code-bg, var(--hover)); font: 12px/20px var(--font-mono, ui-monospace, monospace); white-space: pre; overflow-x: auto; }
+.tsp-diff > span { display: flex; justify-content: space-between; gap: 16px; padding: 0 12px; }
+.tsp-diff i { font: 400 11.5px/20px var(--font); font-style: normal; color: var(--text-muted); }
+.tsp-diff .d-del { background: color-mix(in srgb, var(--red) 9%, transparent); color: var(--ink-2); }
+.tsp-diff .d-add { background: color-mix(in srgb, var(--green) 11%, transparent); color: var(--ink); }
+.tsp-msg { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--r-md); font-size: 13px; line-height: 20px; color: var(--ink); }
+.tsp-msg-title { font-weight: 500; margin-bottom: 4px; }
+.tsp-msg ul { margin: 0; padding-left: 18px; color: var(--ink-2); }
+.tsp-msg b { color: var(--ink); font-weight: 500; }
+.tsp-acts { justify-content: flex-end; gap: 6px; min-height: 0; }
+.tsp-lines { display: grid; gap: 2px; max-width: 640px; }
+.tsp-line { display: flex; align-items: center; gap: 8px; min-height: 28px; color: var(--ink-2); font-size: 13px; line-height: 20px; }
+.tsp-line > svg { flex: none; color: var(--text-muted); }
+.tsp-line b { color: var(--ink); font-weight: 500; }
+.tsp-line .tsp-time { margin-left: auto; white-space: nowrap; color: var(--text-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.tsp-card { margin: 4px 0; }
+.tsp-rows > li.is-edit { gap: 8px; }
+.tsp-rows .tsp-in-name { flex: 0 0 34%; }
+.tsp-rows .tsp-in-does { flex: 1; }
+.tsp-rows > li.is-link .tsp-does { flex: 1; }
+.tsp-rows > li.is-link .tsp-state { flex: none; }
+.tsp-rows > li.is-link:focus-visible { outline: 2px solid var(--ring, var(--accent)); outline-offset: -2px; }
+.tsp-lines { margin: 2px 0 6px; }
+.tsp-line-w { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tsp-pick { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); }
+.tsp-pick-rows { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.tsp-pick-rows > li { display: flex; align-items: center; gap: 10px; min-height: 32px; font-size: 13px; line-height: 20px; }
+.tsp-pick-rows > li > :first-child { flex: 1; min-width: 0; }
+.tsp-pick-acts { display: flex; margin-top: 8px; }
+.tsp-empty { margin: 8px 0 0; color: var(--ink-2); font-size: 13px; line-height: 20px; }
+.tsp-err { margin: 10px 0 0; color: var(--red); font-size: 13px; line-height: 20px; }
+.tsp-out { margin: 10px 0 0; padding: 8px 12px; max-height: 240px; overflow: auto; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--code-bg, var(--hover)); font: 12px/18px var(--font-mono, ui-monospace, monospace); white-space: pre-wrap; }
+.tsp-msg-edit { margin-top: 10px; }
+.tsp-msg-edit textarea { min-height: 120px; font: 13px/20px var(--font-mono, ui-monospace, monospace); }
+.tsp-pick.is-bare { margin-top: 0; padding-top: 0; border-top: 0; }
+
+/* The plan card's waits and owned files under each row's name, and its budget (spec 31 phase 3). */
+.tsp-rows > li:has(.tsp-plan-meta) { flex-wrap: wrap; padding-top: 6px; padding-bottom: 6px; }
+.tsp-plan-meta { display: flex; flex-wrap: wrap; gap: 2px 10px; width: 100%; padding-left: 28px; color: var(--text-muted); font-size: 12px; line-height: 18px; }
+.tsp-plan-meta code { font-family: var(--font-mono, ui-monospace, monospace); font-size: 11.5px; color: var(--ink-2); }
+.tsp-budget { display: flex; align-items: center; gap: 10px; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border); font-size: 13px; color: var(--ink-2); }
+.tsp-budget > span { flex: none; }
+.tsp-budget-hint { color: var(--text-muted); font-size: 12px; }
+@media (max-width: 560px) {
+  .tsp-plan-meta { padding-left: 0; }
+  .tsp-budget { flex-wrap: wrap; }
+}
+.tsp-shared { display: block; margin-top: 10px; font-size: 13px; color: var(--ink-2); }
+
+/* A thread's tool, model and account (RunChip): quiet when it is the agent's own, ink once one was named or picked. */
+.tsp-rows li .tsp-run { grid-column: 2 / -1; justify-self: start; height: 22px; margin-top: 2px; padding: 0 6px; border-radius: var(--r-sm); color: var(--text-muted); font-size: 12px; }
+.tsp-rows li .tsp-run.is-set { background: var(--hover); color: var(--ink); }
+
+/* Pressed, the chip opens two panes (RunPanel, Arun's mock A 2026-12-16): what it runs on now over a hairline, the tools on the left
+   (the shown one tinted, the one in use dotted), the shown tool's models on the right, and the account as a segmented row under both. */
+.tsp-rp {
+  position: fixed; z-index: 1000; display: flex; flex-direction: column; overflow: hidden; border-radius: var(--r-lg); background: var(--ch-pop);
+  box-shadow: var(--ch-sh-pop); color: var(--ink); font-size: 13px; line-height: 20px; transform-origin: top left; animation: tsp-rp-in .22s cubic-bezier(.32, .72, .24, 1) both;
+}
+@keyframes tsp-rp-in { from { opacity: 0; transform: scale(.97) translateY(-3px); } }
+@media (prefers-reduced-motion: reduce) { .tsp-rp { animation: none; } }
+.tsp-rp :where(button) { all: unset; box-sizing: border-box; cursor: pointer; }
+.tsp-rp :where(button):focus-visible { outline: 2px solid var(--live); outline-offset: -2px; }
+.tsp-rp-top { flex: none; display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 6px 8px 6px 12px; border-bottom: var(--hair, 1px) solid var(--border); }
+.tsp-rp-now { flex: 1; min-width: 0; overflow: hidden; color: var(--text-muted); font-size: 12px; white-space: nowrap; text-overflow: ellipsis; }
+.tsp-rp-now b { color: var(--ink); font-weight: 500; }
+.tsp-rp-reset { flex: none; padding: 2px 6px; border-radius: var(--r-sm); color: var(--live); font-size: 12px; }
+.tsp-rp-reset:hover { background: var(--ch-glow); }
+.tsp-rp-panes { flex: 1; min-height: 0; display: grid; grid-template-columns: 168px 1fr; }
+.tsp-rp-tools, .tsp-rp-models { min-height: 0; overflow-y: auto; padding: 4px; }
+.tsp-rp-tools { border-right: var(--hair, 1px) solid var(--border); }
+.tsp-rp-tool, .tsp-rp-model { display: flex; align-items: center; gap: 10px; width: 100%; border-radius: var(--r-sm); color: var(--ink-2); transition: background-color .1s ease, color .1s ease; }
+.tsp-rp-tool { min-height: 32px; padding: 0 8px; }
+.tsp-rp-model { min-height: 44px; padding: 5px 8px; }
+:is(.tsp-rp-tool, .tsp-rp-model):hover { background: var(--ch-glow); color: var(--ink); }
+.tsp-rp-tool.on { background: color-mix(in srgb, var(--live) 14%, transparent); color: var(--ink); font-weight: 500; }
+.tsp-rp-model.on { color: var(--ink); }
+.tsp-rp-model.on .tsp-rp-name { font-weight: 500; }
+.tsp-rp-name { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.tsp-rp-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--live); }
+.tsp-rp-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.tsp-rp-sub { overflow: hidden; color: var(--text-muted); font-size: 12px; line-height: 16px; white-space: nowrap; text-overflow: ellipsis; }
+.tsp-rp-check { flex: none; color: var(--live); }
+.tsp-rp-foot { flex: none; display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 6px 8px 6px 12px; border-top: var(--hair, 1px) solid var(--border); }
+.tsp-rp-k { flex: none; color: var(--text-muted); font-size: 12px; }
+.tsp-rp-seg { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 4px; }
+.tsp-rp-seg button { flex: 1 0 auto; height: 26px; padding: 0 10px; border-radius: var(--r-sm); box-shadow: inset 0 0 0 var(--hair, 1px) var(--border-strong); color: var(--text-muted); font-size: 12px; line-height: 26px; text-align: center; }
+.tsp-rp-seg button:hover { color: var(--ink); }
+.tsp-rp-seg button.on { background: var(--ch-glow); color: var(--ink); font-weight: 500; }
+/* A narrow window: the tools go over the models as one scrolling row of marks and names. */
+@media (max-width: 520px) {
+  .tsp-rp-panes { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
+  .tsp-rp-tools { display: flex; overflow-x: auto; border-right: 0; border-bottom: var(--hair, 1px) solid var(--border); }
+  .tsp-rp-tool { width: auto; flex: none; }
+}
+
+/* Linked threads closed together (ClosedCard, Arun 2026-12-15 mock A): the same small tile as the agents' talk card, the title kept
+   whole and the line after it giving way first, the time at the end; a row each under it. */
+.tsp-closed .ui-crdc__icon { width: 24px; height: 24px; min-width: 24px; min-height: 24px; border-radius: 7px; background: color-mix(in srgb, var(--green, var(--good)) 9%, transparent); box-shadow: inset 0 0 0 var(--hair, 1px) color-mix(in srgb, var(--green, var(--good)) 22%, transparent); color: var(--green, var(--good)); }
+.tsp-closed[data-none] .ui-crdc__icon { background: color-mix(in srgb, var(--ink) 4%, transparent); box-shadow: inset 0 0 0 var(--hair, 1px) var(--border); color: var(--text-muted); }
+.tsp-closed .ui-crdc__icon > svg { width: 13px; height: 13px; }
+.tsp-closed .ui-crdc__titles { grid-template-columns: minmax(0, 1fr); }
+.tsp-closed .ui-crdc__title { overflow: hidden; min-width: 0; }
+.tsp-closed .tsp-head { min-width: 0; white-space: nowrap; }
+.tsp-closed-title { overflow: hidden; flex: none; max-width: 100%; text-overflow: ellipsis; }
+.tsp-closed .tsp-of { overflow: hidden; flex: 0 1 auto; min-width: 0; text-overflow: ellipsis; }
+.tsp-closed .tsp-of .tsp-mono { color: var(--ink-2); }
+.tsp-closed .ui-crdc__action { height: 24px; }
+.tsp-closed .tsp-time { color: var(--text-muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tsp-closed-end { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+.tsp-closed-end .tsp-mono, .tsp-closed-rows .tsp-mono { font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: 11.5px; color: var(--text-muted); }
+.tsp-closed-rows { margin-left: 4px; }
+.tsp-closed-rows > li { gap: 9px; min-height: 32px; }
+.tsp-closed-rows > li + li { border-top: 1px dashed var(--border); border-radius: 0; }
+.tsp-closed-x { flex: none; display: grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; box-shadow: inset 0 0 0 var(--hair, 1px) var(--border); color: var(--text-muted); }
+.tsp-closed-name { overflow: hidden; flex: 0 1 auto; min-width: 0; text-overflow: ellipsis; white-space: nowrap; }
+.tsp-closed-rows .ui-bdgc, .tsp-closed-end .ui-bdgc { flex: none; }
+/* Ship when green: what happens next with the pull request it opened, said once, quietly, before its buttons. */
+.tsp-acts .combine-ship { margin-right: auto; font-size: 12px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }

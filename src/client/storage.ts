@@ -34,6 +34,14 @@ export interface RecentSession {
    * edge, moved to a "sidecar" card when clicked and back when edai300 CVE was).
    */
   openedFrom?: string;
+  /** A linked thread (spec 31 phase 3): the thread it is filed under in the sidebar, nested under that thread's row. */
+  parent?: string;
+  /** Linked threads it planned that haven't started (queued): counted with the started ones, listed as quiet rows. */
+  planned?: string[];
+  /** The other of your computers its agent works on (spec 32): the sidebar heads its rows with it when there is more than one. */
+  machine?: string;
+  /** It works in its parent's own worktree: its row says so, quietly. */
+  shared?: boolean;
   /** Parked (park.ts, spec 26 item 9): waiting on Home with its branch, folder and draft, until Resume. */
   park?: import("../park.js").Park;
   /** Back from parked (park.ts): the chat's quiet "carry on" line, for an hour after Resume. */

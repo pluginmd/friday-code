@@ -67,10 +67,12 @@ html .home .composer-below {
 }
 /* New folder and Sandbox look the same: one colour, font and size (Arun, 2026-12-04: "make the new folder stuff the same color and
    font and size as the sandbox text"). */
-html .home .composer-below :is(.cw-drop, .where-pill) { height: 28px; padding: 0 8px 0 7px; gap: 7px; border: 0; border-radius: var(--r-md); background: transparent; color: var(--ink); font: 500 13px/20px var(--font); }
+html .home .composer-below :is(.cw-drop, .where-pill) { height: 28px; padding: 0 8px 0 7px; gap: 7px; border: 0; border-radius: var(--r-md); background: transparent; color: var(--ink); font: 500 13px/20px var(--font); white-space: nowrap; }
 html .home .composer-below :is(.cw-drop, .where-pill):is(:hover, [aria-expanded="true"]) { background: var(--hm-fill); color: var(--ink); }
 html .home .composer-below .cw-drop > svg:first-child, html .home .composer-below .where-pill .menu-pill-mark svg { width: 16px; height: 16px; color: var(--hm-t3); }
 html .home .composer-below .composer-below-note { font-size: 12px; line-height: 16px; color: var(--hm-t3); }
+/* A narrow window: Work in keeps its icon (its label says which), so the folder and branch keep their names rather than "paym…". */
+@media (max-width: 480px) { html .home .composer-below .work-in-pill > span { display: none; } }
 
 /* The coding tools in the corner, as Running now's trigger reads: 28 tall at radius 6, the count 12/500 T1, the words 12/400 T2,
    a 12px chevron that turns. Text, not a card (DIRECTION.md §9.5, Arun 2026-10-29: "text where there were pills"). */

@@ -81,3 +81,15 @@ test("a report of partly done with nothing holding the rest keeps going; one tha
   const [d, ed] = at([tool, said("Status: done.\nResult: the table is in.")]);
   assert.equal(keepGoingNote(d, ed, MAIN_LANE), null);
 });
+
+test("a turn started by Friday's note that the linked threads started is not told to carry on: waiting for them is right", () => {
+  const rows: [ActorRef, EventBody][] = [
+    [human, { type: "session.created", title: "t", ownerId: human.id, ownerName: human.name }],
+    [friday, { type: "instruction", text: '[Friday] The person started the linked threads: "Docs 1" [id a]. They work on their own now.', interrupt: false }],
+    [tool, { type: "run.started", causedBy: 2 }],
+    [tool, { type: "instructions.delivered", seqs: [2] }],
+    [tool, said("They're working on their own now. I'll settle anything that clashes when they come together.")],
+  ];
+  const e = log(rows);
+  assert.equal(keepGoingNote(project("s", e), e, MAIN_LANE), null);
+});

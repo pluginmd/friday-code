@@ -76,6 +76,19 @@ export function sameFolder(state: SessionState, from: string, to: string): boole
 }
 
 /**
+ * Where the work so far is, said to the one taking it on (audit 2026-12-13, P1-9): it was told "the files are as it left them"
+ * even when it works in another copy of the repository, where none of them are, and the changes carried in the brief are cut
+ * past 10 KB. So: its own folder when they share one, the other copy's path when it is on the same computer, else the record.
+ */
+export function whereWorkIs(state: SessionState, from: string, to: string): string {
+  if (sameFolder(state, from, to)) return "the files are as it left them, in your folder";
+  const a = state.engines[from];
+  const b = state.engines[to];
+  if (a?.cwd && a.hostId && a.hostId === b?.hostId) return `its changes are in its folder, ${a.cwd}, not in yours: look there (git status and git diff in that folder) and bring over what the task needs`;
+  return "its changes are on another computer, not in your folder: what it changed is in the record with this";
+}
+
+/**
  * For a task Claude's safeguards stopped: only agents here that don't run on Claude, the person's own models first (Arun,
  * 2026-11-28: "you will give it out to qwen"). Another Claude Code, or Friday Code on a Claude model, would be the same provider.
  */
@@ -152,7 +165,19 @@ export function limitedTask(events: SessionEvent[], lane: string, startSeq: numb
     const start = end && events.findLast((e) => e.seq < end.seq && e.body.type === "run.started" && (e.lane ?? MAIN_LANE) === lane);
     if (end && start) return limitedTask(events, lane, start.seq, end.seq);
   }
-  return asked.join("\n\n").trim().slice(0, 7000);
+  return fitTask(asked.join("\n\n").trim());
+}
+
+/**
+ * At most TASK_MAX characters, cut from the middle: the task's own start says what it is, and the newest instructions are the
+ * corrections steered in since ("don't touch auth"). Cut from the end, a long pasted spec left those out of the hand-off.
+ */
+const TASK_MAX = 7000;
+function fitTask(text: string): string {
+  if (text.length <= TASK_MAX) return text;
+  const gap = "\n\n[…]\n\n";
+  const head = Math.floor((TASK_MAX - gap.length) * 0.4);
+  return `${text.slice(0, head)}${gap}${text.slice(-(TASK_MAX - gap.length - head))}`;
 }
 
 /**

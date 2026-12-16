@@ -28,3 +28,5 @@
 .shimmer-text { background: linear-gradient(90deg, var(--text-muted) 0%, var(--text-muted) 35%, var(--ink) 50%, var(--text-muted) 65%, var(--text-muted) 100%); background-size: 250% 100%; -webkit-background-clip: text; background-clip: text; color: transparent !important; animation: rplan-shimmer 2.4s linear infinite; }
 @keyframes rplan-shimmer { from { background-position: 100% 0; } to { background-position: -150% 0; } }
 @media (prefers-reduced-motion: reduce) { .shimmer-text { animation: none; color: var(--ink-2) !important; background: none; } }
+/* The plan's progress beside a room's name (v4 group chat mock). */
+.rplan-progress { margin-left: 10px; color: var(--ink-3); font-size: 13px; line-height: 16px; white-space: nowrap; font-variant-numeric: tabular-nums; }

@@ -3,7 +3,7 @@ import { api } from "./api.js";
 import type { Identity } from "./storage.js";
 import { useAppVersion } from "./AppUpdate.js";
 import { isLocal } from "./edition.js";
-import { ShortcutList } from "./Shortcuts.js";
+import { ShortcutList } from "./keybindings/ShortcutList.js";
 import { openOutside } from "./openOutside.js";
 import { REPO_URL } from "./whats-new.js";
 import {
@@ -629,11 +629,11 @@ function useBriefSettings(identity: Identity): [{ doneEvery?: number; slack?: bo
 
 /**
  * Finished work on your phone (Arun, 2026-12-08, spec 24 wave 4: pushes for "done", not just "needs you", batched): off, each as it
- * happens, or one at most every 15, 30 or 60 minutes saying all that finished since. Every 15 minutes unless changed.
+ * happens, or one at most every 15, 30 or 60 minutes saying all that finished since. Off unless turned on: a finished task waits in its room and the brief.
  */
 export function PhoneDoneControl({ identity }: { identity: Identity }) {
   const [s, save] = useBriefSettings(identity);
-  const v = String(s?.doneEvery ?? 15) as "0" | "1" | "15" | "30" | "60";
+  const v = String(s?.doneEvery ?? 0) as "0" | "1" | "15" | "30" | "60";
   return (
     <Choice<"0" | "1" | "15" | "30" | "60">
       label="Finished work on your phone"

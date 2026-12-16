@@ -30,6 +30,7 @@ const HEIGHT_KEY = "friday.computersMap.height";
 /** How a linked computer reaches this one, read from the address it linked from. */
 export function routeOf(address: string | undefined, connected: boolean): string {
   if (!connected) return "Not connected";
+  if (address === "relay") return "Friday relay";
   const a = (address ?? "").replace(/^::ffff:/, "");
   const m = /^(\d+)\.(\d+)\./.exec(a);
   if (m && m[1] === "100" && Number(m[2]) >= 64 && Number(m[2]) <= 127) return "Tailscale";

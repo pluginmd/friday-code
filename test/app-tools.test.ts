@@ -44,7 +44,9 @@ test("from any session a coding tool sees, reads, searches and tells the others 
   const call = (name: string, args: Record<string, unknown>) => app.mesh.call(code.sessionId, MAIN_LANE, name, args);
 
   const tools = (await app.mesh.listingFor(code.sessionId, false)).tools.map((x) => x.name);
-  for (const n of ["list_sessions", "read_session", "message_session", "search_sessions", "start_session", "manage_automation", "manage_teammate"]) assert.ok(tools.includes(n), `${n} is offered in a Code session`);
+  // A lone driver (spec 31 F2) is offered what it uses alone; the rest still answer when called, and a thread with others has them all.
+  for (const n of ["read_session", "search_sessions", "start_session"]) assert.ok(tools.includes(n), `${n} is offered in a Code session`);
+  for (const n of ["list_sessions", "message_session", "manage_automation", "manage_teammate"]) assert.ok(!tools.includes(n), `${n} isn't listed for a lone driver`);
 
   const listed = await call("list_sessions", {});
   assert.ok(!listed.isError, listed.output);
@@ -56,11 +58,23 @@ test("from any session a coding tool sees, reads, searches and tells the others 
   assert.ok(!read.isError, read.output);
   assert.match(read.output, /Last asked by Me .*Draft the launch thread/);
   assert.match(read.output, /The launch date is November 3/);
+  // A long report (a findings table) is cut at 1,500 and says how to read it whole; full: true gives all of it.
+  const table = `| # | Finding |\n${Array.from({ length: 80 }, (_, i) => `| ${i + 1} | finding number ${i + 1} |`).join("\n")}`;
+  await app.store.append(work.sessionId, agent, { type: "agent.message", text: table, toolCalls: [] });
+  const cut = (await call("read_session", { to: "launch" })).output;
+  assert.doesNotMatch(cut, /finding number 80 \|/);
+  assert.match(cut, /full: true for the whole message/);
+  const whole = await call("read_session", { to: "launch", full: true });
+  assert.match(whole.output, /\| 80 \| finding number 80 \|/);
 
   const found = await call("search_sessions", { query: "launch date" });
   assert.match(found.output, /"Launch posts" .*Work session\n  - .*November 3/);
   assert.match((await call("search_sessions", { query: "zz" })).output, /three letters/);
 
+  // Not a thread linked to this one (spec 31 F5): nothing is sent; linked, it reaches it as a message from this one.
+  const refused = await call("message_session", { to: "Launch posts", text: "The date moved to November 5." });
+  assert.ok(refused.isError && /isn't linked/.test(refused.output), refused.output);
+  await app.store.append(code.sessionId, { id: "agent", name: "Main", kind: "agent" }, { type: "thread.started", sid: work.sessionId, title: "Launch posts", tool: "claude", invite: "x", fromName: "Main" });
   const told = await call("message_session", { to: "Launch posts", text: "The date moved to November 5." });
   assert.ok(!told.isError, told.output);
   const got = (await app.store.events(work.sessionId)).findLast((e) => e.body.type === "instruction");
@@ -91,27 +105,52 @@ test("from any session a coding tool sees, reads, searches and tells the others 
   assert.match((await call("manage_automation", { action: "update", name: "Deploy", does: "Deploy everything" })).output, /more access than you have/);
   assert.match((await call("manage_automation", { action: "pause", name: "Deploy" })).output, /paused/);
 
-  // A new Work session with its task: made and told, though no computer is here to start its tool on.
-  const started = await call("start_session", { kind: "work", title: "Launch video script", task: "Write a 60-second script for the launch video" });
-  const id = /\[id ([\w-]+)\]/.exec(started.output)?.[1];
-  assert.ok(id, started.output);
+  // Threads are asked for, not opened (Arun, 2026-12-12, the thread mocks): one card, nothing made until the person presses Start.
+  const before = (await app.store.mine("local", 50)).length;
+  const asked = await call("start_session", { kind: "work", title: "Launch video script", task: "Write a 60-second script for the launch video" });
+  assert.ok(!asked.isError, asked.output);
+  assert.match(asked.output, /Nothing is opened until they press Start/);
+  assert.equal((await app.store.mine("local", 50)).length, before, "no session made yet");
+  const proposal = (await app.store.events(code.sessionId)).find((e) => e.body.type === "split.proposed");
+  assert.ok(proposal?.body.type === "split.proposed");
+  assert.deepEqual(proposal.body.threads.map((t) => [t.title, t.does]), [["Launch video script", "Write a 60-second script for the launch video"]]);
+  // A split of several, with a line each for the card.
+  const split = await call("start_session", { threads: [{ title: "Rates", task: "Fetch rates", does: "Rates, cached", owns: ["src/rates/"] }, { title: "Picker", task: "A currency picker", after: ["Rates"], owns: ["src/picker.tsx"] }] });
+  assert.match(split.output, /2 threads \("Rates", "Picker"\)/);
+  // The order and the files each owns reach the card as the driver gave them (the tool's schema took neither before).
+  const card = (await app.store.events(code.sessionId)).findLast((e) => e.body.type === "split.proposed");
+  const picker = card?.body.type === "split.proposed" ? card.body.threads.find((t) => t.title === "Picker") : undefined;
+  assert.deepEqual(picker?.after, ["Rates"]);
+  assert.deepEqual(picker?.owns, ["src/picker.tsx"]);
+  // Started by the person, as they edited it: then made and told, and said here to open it and file it with the project's threads.
+  assert.ok((await app.core.handle(code.sessionId, me, { type: "split.act", action: "start", id: proposal.body.id })).ok);
+  assert.equal((await app.core.handle(code.sessionId, me, { type: "split.act", action: "start", id: proposal.body.id })).ok, false, "answered once");
+  const opened = (await app.store.events(code.sessionId)).find((e) => e.body.type === "thread.started" && !!e.body.split);
+  const id = opened?.body.type === "thread.started" ? opened.body.sid : undefined;
+  assert.ok(id);
+  assert.equal(opened?.body.type === "thread.started" && opened.body.title, "Launch video script");
+  assert.equal(opened?.body.type === "thread.started" && opened.body.split, proposal.body.id);
   const s = await app.store.state(id!);
   assert.equal(s.options.work, true);
-  // Said in the session it came from, to open it there and file it with the project's threads (Arun, 2026-11-16, "Also work on 8").
-  const opened = (await app.store.events(code.sessionId)).find((e) => e.body.type === "thread.started");
-  assert.equal(opened?.body.type === "thread.started" && opened.body.sid, id);
-  assert.equal(opened?.body.type === "thread.started" && opened.body.title, "Launch video script");
   const task = (await app.store.events(id!)).find((e) => e.body.type === "instruction");
   assert.equal(task?.actor.kind, "agent", "its task is the agent's, not said as the person's");
   assert.equal(task?.body.type === "instruction" && task.body.peer?.fromSid, code.sessionId);
-  assert.match(task?.body.type === "instruction" ? task.body.text : "", /60-second script[\s\S]*Started by .* from "Fix the checkout total"\. .*message_session, to "[\w-]+" and agent/);
+  assert.match(task?.body.type === "instruction" ? task.body.text : "", /60-second script[\s\S]*Started by .* from "Fix the checkout total"\. You are one linked thread of it[\s\S]*Friday tells it when you finish/);
+  const toldAgent = (await app.store.events(code.sessionId)).findLast((e) => e.body.type === "instruction");
+  assert.match(toldAgent?.body.type === "instruction" ? toldAgent.body.text : "", /The person started the linked threads: "Launch video script" \[id /, "the agent is told");
+  // Done here instead: nothing opened, the agent told to carry on itself.
+  const second = (await app.store.events(code.sessionId)).filter((e) => e.body.type === "split.proposed")[1]!;
+  assert.ok(second.body.type === "split.proposed");
+  const secondId = second.body.id;
+  assert.ok((await app.core.handle(code.sessionId, me, { type: "split.act", action: "here", id: secondId })).ok);
+  assert.ok(!(await app.store.events(code.sessionId)).some((e) => e.body.type === "thread.started" && e.body.split === secondId));
   assert.ok((await call("start_session", { title: "x", task: "y", folder: path.join(home, "nope") })).isError, "a folder that isn't there");
   // A session an agent started starts none of its own: sessions don't fan out into sessions.
-  assert.match((await app.mesh.call(id!, MAIN_LANE, "start_session", { title: "More", task: "Go on" })).output, /started by another agent/);
-  // Many at once from one run: no more than the run may start, however they arrive.
+  assert.match((await app.mesh.call(id!, MAIN_LANE, "start_session", { title: "More", task: "Go on" })).output, /linked threads don.t start threads of their own/);
+  // Many at once from one run: no more than the run may ask for, however they arrive.
   const burst = await Promise.all([1, 2, 3, 4, 5, 6].map((i) => call("start_session", { title: `Burst ${i}`, task: "Do a thing" })));
-  assert.equal(burst.filter((r) => /\[id [\w-]+\]/.test(r.output)).length, 3, "four a run, one already started");
-  assert.ok(burst.some((r) => /started 4 sessions already/.test(r.output)));
+  assert.equal(burst.filter((r) => /Put to the person/.test(r.output)).length, 1, `four a run, three already asked for: ${burst.map((r) => r.output).join(" / ")}`);
+  assert.ok(burst.some((r) => /4 is the most/.test(r.output)));
 
   // The team, from a Code session: a teammate made, said in the Team room; a room of it.
   const site = path.join(home, "site");

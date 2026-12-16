@@ -264,8 +264,6 @@ html.backdrop.glass .sb-panel-inner.sb-rail-on > .sb-list::before {
   box-shadow: 0 0 0 1px var(--border-strong); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
 }
 @media (hover: none) { .bd-more { opacity: 1; } }
-.bd-folder { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.bd-folder code { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); font: 400 12px/16px var(--font-mono); }
 
 /* The first-run tour's card floats over the page like a menu does: frosted on its own over a backdrop, so the page under it doesn't
    read through its words. */

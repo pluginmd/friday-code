@@ -1,7 +1,3 @@
-/* Cards an agent drew in the chat (GenUI.tsx), in the room's quiet card (.tk-card): a title, then the thing itself. */
-.gu-card { gap: 6px; }
-.gu-title { color: var(--ink); font-size: 14px; font-weight: 600; line-height: 1.35; }
-.gu-note { margin: -2px 0 2px; color: var(--text-muted); font-size: 13px; line-height: 1.45; }
 
 /* table */
 .gu-table-wrap { overflow-x: auto; margin: 2px -2px 0; border: 1px solid var(--border); border-radius: var(--r-md); }
@@ -25,12 +21,6 @@
 .gu-legend i { width: 9px; height: 9px; border-radius: 3px; background: var(--c); }
 .gu-legend .gu-unit { margin-left: auto; }
 
-/* choices, once picked */
-.gu-picked { display: flex; flex-direction: column; gap: 2px; margin: 2px 0 0; padding: 0; list-style: none; }
-.gu-picked li { display: flex; align-items: center; gap: 8px; padding: 3px 2px; color: var(--text-muted); font-size: 14px; }
-.gu-picked li.on { color: var(--ink); font-weight: 500; }
-.gu-picked li.on svg { color: var(--st-done); }
-
 /* compare: two sides, stacked on a narrow chat */
 .gu-compare { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 2px; }
 @media (max-width: 640px) { .gu-compare { grid-template-columns: 1fr; } }
@@ -43,14 +33,8 @@
 
 /* form */
 .gu-form { display: flex; flex-direction: column; gap: 10px; margin-top: 2px; }
-.gu-field { display: flex; flex-direction: column; gap: 5px; }
-.gu-field.toggle { flex-direction: row; align-items: center; justify-content: space-between; gap: 12px; }
-.gu-field-label { color: var(--ink); font-size: 13px; font-weight: 500; }
 .gu-select { align-self: stretch; height: 36px; padding: 0 10px; border: 1px solid var(--border); border-radius: var(--r-md); background: transparent; color: var(--ink); font: 13px var(--font); }
 .gu-select:focus-visible { outline: 2px solid color-mix(in srgb, var(--ink) 30%, transparent); outline-offset: 1px; }
-.gu-form-foot { display: flex; justify-content: flex-end; }
-.gu-send { height: 32px; padding: 0 14px; border: 0; border-radius: var(--r-md, 8px); background: var(--acc); color: var(--on-acc); font: 500 13px var(--font); cursor: pointer; }
-.gu-send:disabled { opacity: .6; cursor: default; }
 .gu-answers { display: flex; flex-direction: column; gap: 4px; margin: 2px 0 0; }
 .gu-answers div { display: grid; grid-template-columns: minmax(100px, 34%) 1fr; gap: 10px; padding: 4px 0; font-size: 14px; }
 .gu-answers dt { color: var(--text-muted); }
@@ -68,11 +52,6 @@
 .gu-source-title svg { color: var(--text-muted); }
 .gu-source-host { color: var(--text-muted); font-size: 12px; }
 .gu-source-note { margin-top: 2px; color: var(--ink-2); font-size: 13px; line-height: 1.45; }
-
-
-/* Buttons and chips are rounded squares, never pills, everywhere (Arun, 2026-11-14: "stop switching between like completely
-   rounded buttons and only stick the square ones ... FOLLOW MY DESIGN LANGUAGE"). Dots, faces, switches and counts stay round. */
-.gu-send { border-radius: var(--r-md); }
 
 /* ---------- Every kind, one card (GenUI.tsx Shell; Arun, 2026-11-17: "very advanced and beautiful generative UI in the chats",
    "GO ALL OUT"; the mock in Friday Work HQ product/designs/generative-ui-mock.html): a title and a line under it, the thing,

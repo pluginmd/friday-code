@@ -120,7 +120,7 @@ export function projectsOf(s: Partial<Pick<SessionState, "engines">>): Set<strin
  * this from being a way to learn what somebody else's private session is doing.
  */
 export function overlapsAcross(
-  states: (Pick<SessionState, "id" | "title" | "workspaceId" | "claims"> & Partial<Pick<SessionState, "upload" | "engines">> & { projects?: Set<string>; outside?: boolean })[],
+  states: (Pick<SessionState, "id" | "title" | "workspaceId" | "claims"> & Partial<Pick<SessionState, "upload" | "engines">> & { options?: { parent?: string | undefined }; projects?: Set<string>; outside?: boolean })[],
 ): Map<string, Overlap[]> {
   const out = new Map<string, Overlap[]>();
   const byWorkspace = new Map<string, typeof states>();
@@ -136,7 +136,11 @@ export function overlapsAcross(
     // package.json in a workspace was being called "someone else is changing this file too".
     const where = new Map(group.map((s) => [s.id, s.projects ?? projectsOf(s)]));
     const outside = new Set(group.filter((s) => s.outside).map((s) => s.id));
+    // Linked threads of one group (a parent and the threads filed under it, spec 31) are never each other's overlap: the group's own
+    // crossover and Bring together handle a file two of them change, and the amber notice said it again (Arun, 2026-12-14).
+    const family = new Map(group.map((s) => [s.id, s.options?.parent || s.id]));
     const shared = (a: string, b: string) => {
+      if (family.get(a) === family.get(b)) return false;
       const x = where.get(a)!;
       const y = where.get(b)!;
       return [...x].some((k) => y.has(k));

@@ -68,14 +68,12 @@ html.glass .btl-axis { background: var(--glass-float, var(--card)); -webkit-back
 .btl-lbl { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .btl-blk.is-tiny { padding: 0; }
 .btl-blk:hover { color: var(--ink); }
-/* Every block's ground is solid (its colour mixed into the card's), so gridlines and hand-offs pass behind it, not through its words. */
-.btl-blk.is-live.k-run { background: color-mix(in srgb, var(--live) 16%, var(--card)); color: var(--live); box-shadow: inset -2px 0 0 color-mix(in srgb, var(--live) 60%, transparent); border-radius: 6px 3px 3px 6px; }
-/* The app's shine: the words a little back, the light over them in full (and in full where motion is reduced). */
-.btl-blk.is-live.k-run .btl-lbl { --shine-base: color-mix(in srgb, var(--live) 68%, transparent); --shine-ink: var(--live); }
-.btl-blk.k-wait { background: color-mix(in srgb, var(--amber) 16%, var(--card)); color: var(--amber); }
-.btl-blk.k-wait:not(.is-live) { background: color-mix(in srgb, var(--amber) 9%, var(--card)); }
-.btl-blk.k-fail { background: color-mix(in srgb, var(--red) 14%, var(--card)); color: var(--red); }
 .btl-blk.k-done { background: color-mix(in srgb, var(--green) 12%, var(--card)); color: var(--green); }
+.btl-blk.k-fail { background: color-mix(in srgb, var(--red) 14%, var(--card)); color: var(--red); }
+.btl-blk.k-wait:not(.is-live) { background: color-mix(in srgb, var(--amber) 9%, var(--card)); }
+.btl-blk.k-wait { background: color-mix(in srgb, var(--amber) 16%, var(--card)); color: var(--amber); }
+.btl-blk.is-live.k-run .btl-lbl { --shine-base: color-mix(in srgb, var(--live) 68%, transparent); --shine-ink: var(--live); }
+.btl-blk.is-live.k-run { background: color-mix(in srgb, var(--live) 16%, var(--card)); color: var(--live); box-shadow: inset -2px 0 0 color-mix(in srgb, var(--live) 60%, transparent); border-radius: 6px 3px 3px 6px; }
 .btl-blk.is-point { z-index: 1; }
 /* Began before the window: its left end is the window's, squared off and fading out. */
 .btl-blk.is-cut { padding-left: 18px; border-top-left-radius: 0; border-bottom-left-radius: 0; -webkit-mask-image: linear-gradient(to right, transparent, #000 18px); mask-image: linear-gradient(to right, transparent, #000 18px); }

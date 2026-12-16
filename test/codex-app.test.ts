@@ -99,7 +99,7 @@ test("Manual: a command is put to a person as it comes up, the answer goes back 
   s.say({ id: 10, method: "item/commandExecution/requestApproval", params: { threadId: "thr_1", turnId: "turn_1", itemId: "c3", command: "npm run build", startedAtMs: 4 } });
   s.notify("turn/started", { threadId: "thr_1", turn: { id: "turn_1" } });
   s.parse.cancel!();
-  assert.deepEqual(s.sent.find((m) => m.id === 10), { id: 10, result: { decision: "cancel" } });
+  assert.deepEqual(s.sent.find((m) => m.id === 10 && m.result), { id: 10, result: { decision: "cancel" } });
   assert.deepEqual(s.last(), { id: s.last().id, method: "turn/interrupt", params: { threadId: "thr_1", turnId: "turn_1" } });
   assert.deepEqual(s.notify("turn/completed", { threadId: "thr_1", turn: { id: "turn_1", status: "interrupted" } }).at(-1), { kind: "done" });
 });
@@ -160,6 +160,9 @@ test("Edits: a file change is let through only inside the folder; one reaching b
 test("a thread open in another program (the Codex app) is carried on from a copy of it, not dropped", () => {
   const s = server({ resumeId: "thr_open" });
   s.say({ id: 0, result: {} });
+  // Taken out of the archive first (it is archived as each turn ends, so the Codex app's list stays clear), then carried on.
+  assert.deepEqual([s.last().method, s.last().params], ["thread/unarchive", { threadId: "thr_open" }]);
+  s.say({ id: s.last().id, error: { code: -32600, message: "thread thr_open is not archived" } });
   const busy = s.say({ id: s.last().id, error: { code: -32600, message: "thread thr_open already has an active writer" } });
   assert.ok(!busy.some((o) => o.kind === "done"), "the turn goes on");
   assert.deepEqual([s.last().method, s.last().params], ["thread/fork", { threadId: "thr_open", cwd: "/work/repo" }]);
@@ -172,6 +175,7 @@ test("a thread open in another program (the Codex app) is carried on from a copy
 test("a thread it had is resumed; one it can't find ends the turn saying so, for the next to start fresh; a failed turn says why", () => {
   const s = server({ resumeId: "thr_old" });
   s.say({ id: 0, result: {} });
+  s.say({ id: s.last().id, result: {} });
   assert.deepEqual([s.last().method, s.last().params], ["thread/resume", { threadId: "thr_old", cwd: "/work/repo" }]);
   const lost = s.say({ id: s.last().id, error: { code: -32600, message: "thread thr_old not found" } });
   assert.equal(lost.at(-1)!.kind, "done");
@@ -208,8 +212,10 @@ test("a Codex kept from the last turn is not initialized again: its open thread 
   // One whose thread isn't open in it resumes it, still without initializing.
   const bare: AcpKept = { caps: {} };
   const e: Record<string, any>[] = [];
-  codex.parser({ prompt: "Go", resumeId: "thr_old", mode: "edits", system: "" }, { cwd: "/w", write: (l) => void e.push(JSON.parse(l)), end: () => {}, kept: bare });
-  assert.deepEqual(e.map((m) => m.method), ["thread/resume"]);
+  const q = codex.parser({ prompt: "Go", resumeId: "thr_old", mode: "edits", system: "" }, { cwd: "/w", write: (l) => void e.push(JSON.parse(l)), end: () => {}, kept: bare });
+  assert.deepEqual(e.map((m) => m.method), ["thread/unarchive"]);
+  q(JSON.stringify({ id: e.at(-1)!.id, result: {} }));
+  assert.deepEqual(e.map((m) => m.method), ["thread/unarchive", "thread/resume"]);
 });
 
 const FAKE_SERVER = `import { createInterface } from "node:readline";
@@ -230,7 +236,7 @@ createInterface({ input: process.stdin }).on("line", (l) => {
     out({ method: "turn/started", params: { threadId: m.params.threadId, turn: { id: "turn_" + turns } } });
     out({ method: "item/agentMessage/delta", params: { threadId: m.params.threadId, turnId: "turn_" + turns, itemId: "m", delta: "pid " + process.pid + " inits " + inits + " initialized " + initialized + " threads " + threads } });
     out({ method: "turn/completed", params: { threadId: m.params.threadId, turn: { id: "turn_" + turns, status: "completed" } } });
-  }
+  } else if (m.id !== undefined && m.method) out({ id: m.id, result: {} }); // thread/name/set, thread/archive, thread/unarchive
 });
 `;
 
@@ -262,7 +268,8 @@ test("WarmAcp speaking Codex: one process for every turn, its thread open before
   assert.equal(first.at(-1)!.kind, "done");
   const second = await turn("thr_1");
   assert.equal(said(second), said(first), "the same process, initialized once, with the same thread");
-  assert.ok(!second.some((o) => o.kind === "session"));
+  // Archived as the first ended (out of the Codex app's list), so it is taken back out and resumed in the same process: the same thread.
+  assert.deepEqual(second.filter((o) => o.kind === "session"), [{ kind: "session", id: "thr_1" }]);
   assert.equal(warm.unsupported, false);
 });
 

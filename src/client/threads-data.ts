@@ -11,6 +11,8 @@ export interface ThreadsData {
   recents: RecentSession[];
   /** A session started from the tabs, onto the list at once (App.tsx remember), so it is a tab before it is opened. */
   remember: (r: RecentSession) => void;
+  /** Taken off the list since the app opened (deleted, closed, removed here or on another device): not filed back by a parent's view. */
+  dropped?: (sid: string) => boolean;
   /** A thread's ring, as its sidebar row draws it (Sidebar.tsx ThreadRing). */
   ring: (sid: string, active: boolean) => ReactNode;
 }

@@ -97,14 +97,8 @@
 .ade .hk-note.wait { color: var(--text-muted); }
 .ade .hk-note b { color: var(--ink); font-weight: 600; }
 
-/* 5 · Tests */
-.ade .tr-bar { display: flex; height: 6px; border-radius: 3px; overflow: hidden; margin: 0 14px 10px; gap: 2px; }
-.ade .tr-bar i { background: var(--ink-4); } .ade .tr-bar i.bad { background: var(--red); } .ade .tr-bar i.skip { background: var(--hover-strong); }
-.ade .tfl { border-top: 1px solid var(--border); }
-.ade .tf-h { all: unset; box-sizing: border-box; width: 100%; display: flex; align-items: center; gap: 9px; padding: 9px 14px; font-size: 13px; min-width: 0; cursor: pointer; }
+/* 5 · Tests: their card left the chat (2026-12-15); these parts are still drawn elsewhere */
 .ade .tf-h:hover { background: var(--tint); }
-.ade .tf-h .n { font: 500 12px var(--mono); color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.ade .tf-h .f { margin-left: auto; font: 12px var(--mono); color: var(--text-muted); white-space: nowrap; }
 .ade .tf-b { padding: 0 14px 12px 39px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .ade .eg { border-radius: var(--r-md); box-shadow: 0 0 0 1px var(--border-strong); overflow: hidden; font-size: 12px; }
 .ade .eg-r { display: flex; gap: 10px; padding: 6px 10px; align-items: baseline; min-width: 0; }
@@ -112,7 +106,6 @@
 .ade .eg-r + .eg-r { border-top: 1px solid var(--border); }
 .ade .eg-k { width: 56px; flex: none; color: var(--text-muted); }
 .ade .eg-r.bad code { color: var(--red); }
-.ade .stack { list-style: none; margin: 0; padding: 0; border-radius: var(--r-md); background: var(--tint); box-shadow: 0 0 0 1px var(--border); overflow: hidden; }
 .ade .fr { display: flex; align-items: center; gap: 8px; padding: 5px 10px; font: 12px var(--mono); color: var(--ink-2); min-width: 0; }
 .ade .fr + .fr { border-top: 1px solid var(--border); }
 .ade .fr .fn { color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
@@ -120,8 +113,6 @@
 .ade .fr .at:hover { color: var(--ink); }
 .ade .fr.lib { color: var(--text-muted); }
 .ade .fr.top { background: var(--red-soft); }
-.ade .tf-x { white-space: pre-wrap; font: 12px/1.6 var(--mono); color: var(--ink-2); margin: 0; max-height: 140px; overflow: auto; }
-.ade .tf-acts { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px; color: var(--text-muted); }
 
 /* 9 · Long output */
 .ade .lg-sum { padding: 0 8px 8px; display: flex; flex-direction: column; gap: 2px; }
@@ -135,10 +126,6 @@
 .ade .srch svg { width: 13px; height: 13px; color: var(--text-muted); flex: none; }
 .ade .srch input { all: unset; flex: 1; min-width: 0; font: 12px var(--mono); color: var(--ink); }
 .ade .srch .c { color: var(--text-muted); font-size: 12px; white-space: nowrap; }
-.ade .mmap { margin: 0 14px 8px; height: 22px; border-radius: var(--r-sm); background: var(--tint); box-shadow: inset 0 0 0 1px var(--border); position: relative; overflow: hidden; cursor: pointer; }
-.ade .mmap i { position: absolute; top: 4px; bottom: 4px; width: 2px; border-radius: 1px; background: var(--ink-4); }
-.ade .mmap i.m { background: var(--ink-2); }
-.ade .mmap i.bad { background: var(--red); top: 2px; bottom: 2px; }
 .ade .lgv { margin: 0 14px 10px; border-radius: var(--r-md); background: var(--tint); box-shadow: 0 0 0 1px var(--border); font: 12px/1.7 var(--mono); padding: 4px 0; overflow: hidden; }
 .ade .lgl { display: grid; grid-template-columns: 58px minmax(0, 1fr); white-space: pre; color: var(--text-muted); padding-right: 10px; }
 .ade .lgl .n { text-align: right; padding-right: 12px; color: var(--ink-4); }
@@ -149,29 +136,14 @@
 .ade .lgl.gap { color: var(--ink-4); font-family: var(--font); font-size: 12px; }
 .ade .lgl.hit { box-shadow: inset 2px 0 0 var(--ink-2); }
 
-/* 6 · Crew */
-.ade .ag-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; }
 .ade .ag { overflow: hidden; border-radius: var(--r-lg); background: var(--card); box-shadow: 0 0 0 1px var(--border-strong); padding: 10px 12px; display: flex; flex-direction: column; gap: 7px; min-width: 0; }
 .ade .ag.need { box-shadow: 0 0 0 1px color-mix(in srgb, var(--amber) 60%, transparent); }
-.ade .ag-1 { display: flex; align-items: center; gap: 7px; font-weight: 600; font-size: 13px; min-width: 0; }
-.ade .ag-1 .agnm { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.ade .ag-1 .agst { margin-left: auto; font-weight: 400; font-size: 12px; color: var(--text-muted); white-space: nowrap; }
-.ade .ag-1 .agst.need { color: var(--amber); }
-.ade .ag-1 .agst.bad { color: var(--red); }
 .ade .ag-face { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; flex: none; position: relative; }
 .ade .ag-face.live::after { content: ""; position: absolute; inset: -3px; border-radius: 50%; box-shadow: 0 0 0 1.5px var(--border-hover); }
 .ade .ag-face.need::after { content: ""; position: absolute; inset: -3px; border-radius: 50%; box-shadow: 0 0 0 1.5px var(--amber); }
-.ade .ag-task { font-size: 13px; color: var(--ink-2); line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.ade .ag-now { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink); min-width: 0; }
-.ade .ag-now .w { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.ade .ag-now .t { margin-left: auto; font: 11px var(--mono); color: var(--text-muted); }
 .ade .ticks { display: flex; gap: 2px; }
 .ade .ticks i { flex: 1; height: 3px; border-radius: 2px; background: var(--hover-strong); }
 .ade .ticks i.d { background: var(--ink-2); }
-.ade .ag-f { display: flex; gap: 4px; overflow: hidden; }
-.ade .ag-ask { border-radius: var(--r-md); background: var(--amber-soft); padding: 7px 9px; font-size: 12px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.ade .ag-ask code { font-size: 12px; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ade .ag-ask .r { display: flex; gap: 4px; }
 .ade .ho { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: var(--r-lg); box-shadow: 0 0 0 1px var(--border); background: var(--tint); font-size: 13px; min-width: 0; }
 .ade .ho .w { min-width: 0; display: flex; flex-direction: column; gap: 3px; flex: 1; }
 .ade .ho .w b { font-weight: 500; }
@@ -189,14 +161,20 @@
 .ade .q-l .n { font: 11px var(--mono); color: var(--text-muted); width: 14px; flex: none; }
 .ade .q-l .h { font-weight: 400; font-size: 12px; color: var(--text-muted); margin-left: auto; white-space: nowrap; }
 .ade .q-b { padding-left: 22px; min-width: 0; }
-.ade .opts { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 6px; }
-.ade .opt { all: unset; box-sizing: border-box; border-radius: var(--r-md); box-shadow: 0 0 0 1px var(--border-strong); padding: 8px 10px; display: flex; flex-direction: column; gap: 2px; font-size: 13px; position: relative; min-width: 0; cursor: pointer; }
-.ade .opt:hover { background: var(--tint); }
-.ade .opt:focus-visible { outline: 2px solid color-mix(in srgb, var(--ink) 55%, transparent); }
-.ade .opt b { font-weight: 500; display: flex; align-items: center; gap: 6px; padding-right: 44px; }
-.ade .opt span.d { font-size: 12px; color: var(--text-muted); line-height: 1.35; }
-.ade .opt[aria-checked="true"] { box-shadow: 0 0 0 1.5px var(--ink); background: var(--tint); }
-.ade .opt .rec { position: absolute; top: 7px; right: 8px; font-size: 10.5px; color: var(--text-muted); }
+/* Each choice one row, stacked, as the decision rows are (Arun, 2026-12-16: "design this better and more cleaner… make it vertically
+   stacked"; the boxed tiles in a grid squeezed each label onto two lines). No box per row: a hover wash, the picked one a soft wash
+   and a filled ring; its detail under the label; the agent's pick a small tag at the right. Pulled out 8px so the rings sit in line
+   with the question's words. */
+.ade .opts { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; margin: 0 -8px; }
+.ade .opt { all: unset; box-sizing: border-box; border-radius: var(--r-md); padding: 6px 8px; display: flex; flex-direction: column; gap: 1px; color: var(--ink); font: 500 13px/20px var(--font); position: relative; min-width: 0; cursor: pointer; transition: background-color .12s; }
+.ade .opt:hover { background: var(--hover); }
+.ade .opt:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
+.ade .opt b { font-weight: 500; display: flex; align-items: flex-start; gap: 10px; min-width: 0; overflow-wrap: anywhere; }
+.ade .opt b .l { flex: 1 1 auto; min-width: 0; }
+.ade .opt span.d { padding-left: 23px; font-weight: 400; font-size: 12.5px; line-height: 18px; color: var(--text-muted); overflow-wrap: anywhere; }
+.ade .opt[aria-checked="true"] { background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.ade .opt .rec { flex: none; margin-left: 8px; padding: 0 6px; border-radius: var(--r-sm); background: var(--hover); color: var(--ink-3); font-size: 11.5px; font-weight: 500; line-height: 18px; white-space: nowrap; }
+@media (prefers-reduced-motion: reduce) { .ade .opt { transition: none; } }
 .ade .radio { width: 13px; height: 13px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--ink-4); flex: none; }
 .ade .opt[aria-checked="true"] .radio { box-shadow: inset 0 0 0 4px var(--ink); }
 /* A question taking several picks: a square box, ticked (Arun, 2026-12-07: "also allow for multiple choise descisions"). */
@@ -206,7 +184,9 @@
 .ade .seg { display: inline-flex; padding: 2px; gap: 2px; border-radius: var(--r-md); background: var(--hover); flex-wrap: wrap; }
 .ade .seg button { all: unset; box-sizing: border-box; height: 28px; padding: 0 10px; border-radius: var(--r-md); font-size: 13px; color: var(--text-muted); cursor: pointer; white-space: nowrap; }
 .ade .seg button[aria-checked="true"] { background: var(--card); color: var(--ink); box-shadow: 0 0 0 1px var(--border-strong); }
-.ade .q-text { all: unset; box-sizing: border-box; width: 100%; font-size: 13px; color: var(--ink); padding: 7px 10px; border-radius: var(--r-md); box-shadow: 0 0 0 1px var(--border-strong); background: var(--tint); }
+.ade .q-text { all: unset; box-sizing: border-box; width: 100%; font-size: 13px; line-height: 20px; color: var(--ink); padding: 5px 10px; border-radius: var(--r-md); box-shadow: inset 0 0 0 1px var(--border); background: none; transition: box-shadow .12s, background-color .12s; }
+.ade .q-text:hover { box-shadow: inset 0 0 0 1px var(--border-strong); }
+.ade .q-text:focus { box-shadow: inset 0 0 0 1px var(--border-strong); background: color-mix(in srgb, var(--ink) 2.7%, transparent); }
 .ade .drop { border-radius: var(--r-md); border: 1px dashed var(--border-hover); padding: 9px 12px; display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--text-muted); cursor: pointer; }
 .ade .drop.over { border-color: var(--ink-2); background: var(--tint); }
 .ade .qa-f { display: flex; align-items: center; gap: 8px; padding: 9px 14px; border-top: 1px solid var(--border); font-size: 12px; color: var(--text-muted); }
@@ -282,7 +262,6 @@
   .ade .hk-note { border-left: 0; border-top: 1px solid var(--border); padding: 7px 12px; }
   .ade .tf-b { padding-left: 14px; }
   .ade .q-b { padding-left: 0; }
-  .ade .ag-grid { grid-template-columns: minmax(0, 1fr); }
   .ade .hl { grid-template-columns: 26px 12px minmax(0, 1fr); }
   .ade .lgl { grid-template-columns: 44px minmax(0, 1fr); }
   .ade .pv-frame { height: 220px; }
@@ -337,15 +316,4 @@
 .ade .lgl mark { background: color-mix(in srgb, var(--amber) 28%, transparent); color: var(--ink); }
 .ade .lgl.hit { box-shadow: inset 2px 0 0 var(--amber); }
 .ade .lgl.gap { color: var(--text-muted); }
-.ade .opt b { align-items: flex-start; }
 .ade .opt b .radio, .ade .opt b .check { margin-top: calc((1lh - 13px) / 2); }
-/* Several picks: one row an option, stacked, its box at the left (Arun, 2026-12-07: "should this be vertically placed???" — yes). */
-.ade .opts.many { grid-template-columns: 1fr; gap: 4px; }
-.ade .opts.many .opt { padding: 7px 10px; }
-.ade .opts.many .opt b { padding-right: 56px; }
-.ade .opts.many .opt span.d { padding-left: 19px; }
-/* Their rings drawn inside the row, so the row above or the list's edge never cuts the top off. */
-.ade .opts.many .opt { box-shadow: inset 0 0 0 1px var(--border-strong); }
-.ade .opts.many .opt[aria-checked="true"] { box-shadow: inset 0 0 0 1.5px var(--ink); }
-/* Edges in line with the words box under it, whose ring sits outside its box. */
-.ade .opts.many { margin: 0 -1px; }

@@ -61,7 +61,8 @@ test("a run that ended is doing nothing, and one that stopped on an error says w
 });
 
 test("a step is said by its tool's common name, never raw arguments", () => {
-  assert.deepEqual(callDoing({ name: "shell", arguments: JSON.stringify({ command: "npm run build\n&& more" }) }), { name: "shell", target: "npm run build" });
+  // The command is kept whole (a first line alone lost a `cd <folder>;` and a loop's `do`), and said by the part worth reading.
+  assert.equal(doingWords(callDoing({ name: "shell", arguments: JSON.stringify({ command: "npm run build\n&& more" }) })), "Running npm run build");
   assert.deepEqual(callDoing({ name: "read", arguments: "{not json" }), { name: "read" });
   assert.equal(doingWords({ name: "shell", target: "npm run build" }), "Running npm run build");
   assert.equal(doingWords({ name: "web_fetch", target: "https://www.example.com/a" }), "Reading example.com");

@@ -766,6 +766,79 @@ export function nextQueued(m: Manager, running: number, now = Date.now()): Manag
   return m.queue.find((q) => !q.nod && (!q.goal || !m.goals?.find((g) => g.id === q.goal)?.mission)) ?? null;
 }
 
+/**
+ * The queued tasks to start together now as linked threads (Arun, 2026-12-16: "The Captain's queue runs as linked threads and knows
+ * when two tasks touch the same files"): nextQueued's first, then the next ones on the same rules, up to `max` (MAX_SPLIT).
+ */
+export function queuedBatch(m: Manager, running: number, now = Date.now(), max = 4): ManagerTask[] {
+  const first = nextQueued(m, running, now);
+  if (!first) return [];
+  const free = (q: ManagerTask) => !q.nod && q.stage === undefined && (!q.goal || !m.goals?.find((g) => g.id === q.goal)?.mission);
+  return [first, ...m.queue.filter((q) => q.id !== first.id && free(q))].slice(0, Math.max(1, max));
+}
+
+const CODE_EXT = "tsx?|jsx?|mjs|cjs|css|scss|less|html|vue|svelte|astro|json|md|mdx|py|go|rs|swift|kt|java|rb|php|ya?ml|toml|sql|sh|c|h|cpp|cs";
+const PATH_RE = new RegExp(`(?:^|[\\s\`'"(\\[,])((?:\\.{0,2}\\/)?(?:[\\w@.-]+\\/)+[\\w@.-]*|[\\w@-][\\w@.-]*\\.(?:${CODE_EXT}))(?=$|[\\s\`'"),:;\\]!?]|\\.(?:\\s|$))`, "gi");
+
+const SLASH_WORDS = /^(and|or|either|read|write|input|output|client|server|yes|no|on|off|true|false|get|set|push|pull|frontend|backend|front|back)\/(and|or|read|write|input|output|client|server|yes|no|on|off|true|false|get|set|push|pull|frontend|backend|front|back|end)$/i;
+
+/** The files and folders a task's words name ("src/app.ts", "client/", "Button.tsx"): what it will likely touch. Links aren't. */
+export function filesOf(text: string): string[] {
+  const words = text.replace(/\bhttps?:\/\/\S+/g, " ");
+  const out = new Set<string>();
+  for (const m of words.matchAll(PATH_RE)) {
+    const p = m[1]!.replace(/^(\.{1,2}\/)+/, "").replace(/\/+$/, "");
+    if (!p || p.length < 3 || !/[a-z]/i.test(p) || /^\d+\/\d+/.test(p)) continue;
+    // Words with a slash that aren't paths: A/B, CI/CD, I/O, v2/v3, and/or, read/write, client/server.
+    if (/^([A-Z]{1,4}|v\d+)\/([A-Z]{1,4}|v\d+)$/.test(p) || SLASH_WORDS.test(p)) continue;
+    // A framework's name (Next.js, Node.js, Vue.js), not a file.
+    if (/^[A-Z][A-Za-z]*\.js$/.test(p) && !p.includes("/")) continue;
+    // A top folder alone ("src/") is most of the project: too broad to keep two tasks apart.
+    if (!p.includes("/") && !p.includes(".")) continue;
+    out.add(p);
+  }
+  return [...out].slice(0, 12);
+}
+
+/** Whether two tasks' files meet: the same file, one inside the other's folder, or the same file name where one gave no folder. */
+export function overlaps(a: readonly string[], b: readonly string[]): string | null {
+  const base = (p: string) => p.slice(p.lastIndexOf("/") + 1);
+  for (const x of a)
+    for (const y of b) {
+      if (x === y || y.startsWith(`${x}/`)) return y;
+      if (x.startsWith(`${y}/`)) return x;
+      if ((!x.includes("/") || !y.includes("/")) && base(x) === base(y) && base(x).includes(".")) return x.includes("/") ? x : y;
+    }
+  return null;
+}
+
+/**
+ * Queued tasks as one split's linked threads: each its own thread, owning the files its words name; one that touches a file an
+ * earlier one does waits for it (after), so two threads never write the same file at once. The rest run side by side.
+ */
+export function queueSplit(tasks: readonly Pick<ManagerTask, "text">[]): { threads: { title: string; task: string; does: string; owns?: string[]; after?: string[] }[]; waits: { title: string; after: string; file: string }[] } {
+  const used = new Set<string>();
+  const titles = tasks.map((t) => {
+    const first = t.text.split("\n")[0]!.replace(/\s+/g, " ").trim();
+    const name = taskTitle(first) ?? (first.split(" ").slice(0, 6).join(" ").replace(/[.,:;]+$/, "").slice(0, 48) || "Task");
+    let title = name;
+    for (let n = 2; used.has(title.toLowerCase()); n++) title = `${name} ${n}`;
+    used.add(title.toLowerCase());
+    return title;
+  });
+  const files = tasks.map((t) => filesOf(t.text));
+  const waits: { title: string; after: string; file: string }[] = [];
+  const threads = tasks.map((t, i) => {
+    const after: string[] = [];
+    for (let j = 0; j < i; j++) {
+      const file = overlaps(files[i]!, files[j]!);
+      if (file) after.push(titles[j]!), waits.push({ title: titles[i]!, after: titles[j]!, file });
+    }
+    return { title: titles[i]!, task: t.text, does: t.text.split("\n")[0]!.slice(0, 120), ...(files[i]!.length ? { owns: files[i]! } : {}), ...(after.length ? { after } : {}) };
+  });
+  return { threads, waits };
+}
+
 /** The queue with a task added at the end, or why not. */
 export function enqueue(m: Manager, text: unknown, now = Date.now(), goal?: string): Manager | string {
   const t = words(text, 2000);
@@ -790,7 +863,7 @@ export function sayText(m: Pick<Manager, "level" | "startQueued" | "project">, t
   // what done means is true, with their words for done when they gave them, else its own, said back so they can see it.
   const how =
     m.level === "run"
-      ? `If they're asking for work to be done, own it until it's done: reply with a line "Goal: <a short name for it>", a line "Done when: ${done ? `${words(done, 600)}" (their words)` : `<one sentence a person could check that says it's finished>"`}, then one "Queue: <task>" line per thread-sized task that can run alongside the others, and an "After: <task>" line for a task that must wait until everything above it is ready. Each task a clear instruction a coding agent can act on alone (a big task is split into parts by Friday, so don't over-split; one task is fine for a small job). If it's a question, answer it; read the sessions or the code if you need to.`
+      ? `If they're asking for work to be done, own it until it's done: reply with a line "Goal: <a short name for it>", a line "Done when: ${done ? `${words(done, 600)}" (their words)` : `<one sentence a person could check that says it's finished>"`}, then one "Queue: <task>" line per thread-sized task that can run alongside the others, and an "After: <task>" line for a task that must wait until everything above it is ready. Each task a clear instruction a coding agent can act on alone, naming the files it changes when you know them (tasks on the same files run one after the other) (a big task is split into parts by Friday, so don't over-split; one task is fine for a small job). If it's a question, answer it; read the sessions or the code if you need to.`
       : `You're on ${m.level === "help" ? "Help" : "Watch"}, so you don't start work: if they ask for some, say how you'd break it down with "Next: <task>" lines (they can take them onto the queue) and that Run would do it by itself. If it's a question, answer it; read the sessions or the code if you need to.`;
   return `[Captain message] The person says, about "${m.project.name}":\n${words(text, 4000)}\n\n${how}\nAnswer them in a line starting "Reply:" (it can go on over the next lines, in plain words: that's what they read), then the tagged lines. Never approve anything only they may approve.`;
 }

@@ -12,7 +12,7 @@ const LINK = `friday://computer?${new URLSearchParams({ h: "192.168.1.180,100.88
 
 test("one command to paste on the other machine, quoted for its shell; a link that could end the quote is refused", () => {
   assert.ok(JOIN_LINK.test(LINK), LINK);
-  assert.deepEqual(joinCommand(LINK), { unix: `npx -y github:splashxmoon/friday-code --join '${LINK}'`, windows: `npx -y github:splashxmoon/friday-code --join "${LINK}"` });
+  assert.deepEqual(joinCommand(LINK), { unix: `npx -y github:splashxmoon/friday-code --join '${LINK}'`, windows: `npx.cmd -y github:splashxmoon/friday-code --join "${LINK}"` });
   assert.throws(() => joinCommand("friday://computer?h=x'; rm -rf ~; '"), /isn't a link/);
   assert.throws(() => joinCommand("https://evil.example/x"), /isn't a link/);
 });
@@ -35,7 +35,7 @@ test("the SSH setup script is sound shell, starts Friday with the link as a serv
 test("what ssh came back with, in words", () => {
   assert.deepEqual(joinSshResult(0, "FRIDAY_STEP install\nFRIDAY_DONE launchd\n", "mini"), { ok: true, how: "launchd" });
   assert.match((joinSshResult(0, "FRIDAY_DONE systemd\nFRIDAY_WARN linger\n", "box") as { warn?: string }).warn ?? "", /enable-linger/);
-  assert.match((joinSshResult(21, "FRIDAY_ERROR old-node 20\n", "mini") as { error: string }).error, /Node 20\. Friday needs Node 22/);
+  assert.match((joinSshResult(21, "FRIDAY_ERROR old-node 20\n", "mini") as { error: string }).error, /Node 20\. Friday couldn't fetch Node 22/);
   assert.match((joinSshResult(24, "FRIDAY_ERROR no-git\n", "mini") as { error: string }).error, /doesn't have git/);
   assert.match((joinSshResult(255, "Permission denied (publickey).", "mini") as { error: string }).error, /didn't accept your key/);
   assert.match((joinSshResult(25, "npm ERR! code E404\nFRIDAY_ERROR install\n", "mini") as { error: string }).error, /couldn't be installed on mini: npm ERR! code E404/);

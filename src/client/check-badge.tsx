@@ -15,6 +15,8 @@ import { testWork } from "./proof-clips.js";
 
 export { checkStateOf, fixFirstText, fixItText, type CheckState } from "../check-state.js";
 import { checkStateOf } from "../check-state.js";
+import { checkingNow, checkingTitle, checkingWord } from "../checking-now.js";
+import { useNow } from "./shared-clock.js";
 
 export function CheckBadge({ verdict, title, sid, invite, lane, endSeq, events, canCheck, needed = true, notify }: {
   verdict: { text: string; tone: "pass" | "fail" | "none" };
@@ -34,6 +36,23 @@ export function CheckBadge({ verdict, title, sid, invite, lane, endSeq, events, 
 }) {
   const [asked, setAsked] = useState(false);
   const st = useMemo(() => checkStateOf(events, lane, endSeq), [events.length, lane, endSeq]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Its own suite still running in the background since this turn ended ("Now waiting on the suite"): Checking with a clock, never
+  // Done, until it is heard to finish (Arun, 2026-12-14: "this doesnt give me a status"). Only for the lane's latest turn.
+  const bg = useMemo(() => {
+    const c = checkingNow(events, lane);
+    const last = events.findLast((e) => (e.lane ?? "main") === lane && e.body.type === "run.ended")?.seq;
+    return c?.by === "agent" && last === endSeq ? c : null;
+  }, [events.length, lane, endSeq]); // eslint-disable-line react-hooks/exhaustive-deps
+  const now = useNow(bg || st.phase === "checking" ? 1000 : 3_600_000);
+  if (bg)
+    return (
+      <span className="rsp-check" role="status">
+        <span className="rsp-verdict none checking" title={checkingTitle(bg)}>
+          <StateRing state="checking" title="Checking" /> {checkingWord(bg, now)}
+        </span>
+        {bg.what && <span className="rsp-check-note">{testPart(bg.what)}</span>}
+      </span>
+    );
   // Its own tests ran in the run: the badge says how, as it always has.
   if (verdict.tone !== "none")
     return (
@@ -47,7 +66,7 @@ export function CheckBadge({ verdict, title, sid, invite, lane, endSeq, events, 
     return (
       <span className="rsp-check" role="status">
         <span className="rsp-verdict none checking" title={cmd ? `Running ${cmd}` : "Friday is checking the work"}>
-          <StateRing state="working" title="Checking" /> Checking…
+          <StateRing state="checking" title="Checking" /> {checkingWord({ by: "friday", since: events.find((e) => e.seq === endSeq)?.ts ?? now, what: cmd ?? "" }, now)}
         </span>
         {cmd && <span className="rsp-check-note">{testPart(cmd)}</span>}
       </span>
@@ -97,6 +116,28 @@ export function CheckBadge({ verdict, title, sid, invite, lane, endSeq, events, 
       <span className="rsp-verdict none" title={needed ? (title ?? "No test command ran in this run") : "Nothing here needs a check"}>
         <Icon name={needed ? "help" : "check"} size={12} /> {needed ? verdict.text : "Done"}
       </span>
+    </span>
+  );
+}
+
+/**
+ * Checking, on its own, under a reply that has no check badge (one that changed nothing, or said only words): its own suite still
+ * running in the background since the turn ended. The same chip the badge shows, with its clock.
+ */
+export function SuiteChecking({ events, lane, endSeq }: { events: readonly SessionEvent[]; lane: string; endSeq: number }) {
+  const bg = useMemo(() => {
+    const c = checkingNow(events, lane);
+    const last = events.findLast((e) => (e.lane ?? "main") === lane && e.body.type === "run.ended")?.seq;
+    return c?.by === "agent" && last === endSeq ? c : null;
+  }, [events.length, lane, endSeq]); // eslint-disable-line react-hooks/exhaustive-deps
+  const now = useNow(bg ? 1000 : 3_600_000);
+  if (!bg) return null;
+  return (
+    <span className="rsp-check" role="status">
+      <span className="rsp-verdict none checking" title={checkingTitle(bg)}>
+        <StateRing state="checking" title="Checking" /> {checkingWord(bg, now)}
+      </span>
+      {bg.what && <span className="rsp-check-note">{testPart(bg.what)}</span>}
     </span>
   );
 }

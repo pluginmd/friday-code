@@ -30,4 +30,7 @@ test("a draft to send waits on the person until they write to its crew mate", as
   assert.deepEqual(pendingDraft(events, "kit"), { id: "c1", via: "Email", to: "ana@example.com", subject: "FAQ", body: "Here is the FAQ." });
   assert.equal(pendingDraft([...events, ev(3, "kit", { type: "instruction", text: "Send it", interrupt: false }, "human")], "kit"), null);
   assert.equal(pendingDraft(events, "rex"), null);
+  // A standing rule covered it (agent-mesh.ts SEND_COVERED): no card.
+  const covered = ev(3, "kit", { type: "tool.result", callId: "c1", name: "mcp__friday__propose_send", output: 'Covered by your standing rule ("Kit may email ana@example.com without asking"), so there is no card', isError: false });
+  assert.equal(pendingDraft([...events, covered], "kit"), null);
 });

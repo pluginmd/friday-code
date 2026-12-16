@@ -51,10 +51,12 @@ test("what a person slipped into a turn is owed until it is checked on; one the 
   assert.deepEqual(steeredOwed([...events, km, dk, fm, df], MAIN_LANE), [b.seq], "the check at a run's end asks only after the person's");
   const note = owedNote(events, [b.seq]);
   assert.ok(note.startsWith(OWED_HEAD));
-  assert.match(note, /Ada: also the receipts/);
+  // A pointer, not the message again: the agent got it mid-turn already (Arun, 2026-12-16).
+  assert.match(note, /you were sent a message while you worked/);
+  assert.doesNotMatch(note, /also the receipts/);
   const d = say(ada, "and the changelog");
   const dd = ev(friday, { type: "instructions.delivered", seqs: [d.seq], steer: true } as EventBody);
-  assert.match(owedNote([...events, d, dd], [b.seq, d.seq]), /in this order:\n1\. Ada: also the receipts\n2\. Ada: and the changelog/);
+  assert.match(owedNote([...events, d, dd], [b.seq, d.seq]), /you were sent 2 messages while you worked; make sure your answer covers each, in order/);
   // Checked on: owed no longer, until something new is slipped in.
   const check = say(friday, note, { keepGoing: true });
   events = [...events, check];

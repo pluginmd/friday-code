@@ -155,7 +155,7 @@ export function ThreadTabs({ sid, title, project, identity, tool, running, onRen
     .filter((r) => r.sid !== sid && r.repos?.[0]?.name === project.name && !isTeamSid(r.sid) && !closed.includes(r.sid) && !bar?.away?.(r.sid))
     .concat(here)
     .sort((a, b) => a.openedAt - b.openedAt);
-  // Three tabs at most, each wide enough to read: the open one, one shown beside it in the bar, and the newest others; the rest are
+  // As many as fit, each wide enough to read: the open one, one shown beside it in the bar, and the newest others; the rest are
   // in the All threads list (Arun, 2026-12-09: "I need this product to be so easy to use and navigate"; the audit's fix 6: four
   // threads shrank to "SLO…", "A…" and a "4 ▾", a second, unreadable list of what the sidebar already lists).
   const tabbed = tabbedThreads(threads, sid, (x) => !!bar?.shown?.(x), fits);
@@ -229,7 +229,8 @@ export function ThreadTabs({ sid, title, project, identity, tool, running, onRen
 }
 
 /** At most this many of a project's threads are tabs; the rest are a press away in All threads. */
-export const MAX_THREAD_TABS = 3;
+// As many as fit at a readable width (Arun, 2026-12-12: "the tab panels should be dynamic because it should fill the empty space").
+export const MAX_THREAD_TABS = 12;
 
 /**
  * Which threads are tabs, in the strip's order: the open one, any shown in a pane beside it, then the newest of the rest up to
@@ -248,14 +249,15 @@ export function tabbedThreads<T extends { sid: string; openedAt: number }>(threa
 export const THREAD_TAB_W = 172;
 /** What the bar keeps beside the threads: its + and ⋯, and the All threads button. */
 const BAR_KEEPS = 120;
-/** Tabs at THREAD_TAB_W that fit in a bar this wide, one to three. */
+/** Tabs at THREAD_TAB_W that fit in a bar this wide, at least one. */
 export const tabsFit = (barWidth: number): number => Math.max(1, Math.min(MAX_THREAD_TABS, Math.floor((barWidth - BAR_KEEPS) / THREAD_TAB_W)));
 
-/** How many thread tabs the chat's bar has room for, read again as it resizes; the header's own strip (no bar) keeps three. */
+/** How many thread tabs the chat's bar has room for, read again as it resizes, in a tab group's bar or the header. */
 function useBarFits(ref: RefObject<HTMLDivElement | null>, inBar: boolean): number {
   const [n, setN] = useState(MAX_THREAD_TABS);
   useLayoutEffect(() => {
-    const bar = inBar ? ref.current?.closest<HTMLElement>(".tg-bar") : null;
+    // In a tab group's bar, its width; in the header, the room the strip's row has.
+    const bar = inBar ? ref.current?.closest<HTMLElement>(".tg-bar") : ref.current?.closest<HTMLElement>(".thr-tabs");
     if (!bar) return;
     const read = () => setN(tabsFit(bar.clientWidth));
     read();

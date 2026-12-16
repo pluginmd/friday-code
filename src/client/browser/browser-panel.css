@@ -40,7 +40,6 @@
 .bp-seg button:hover { color: var(--ink); }
 .bp-seg button.on { background: var(--card); color: var(--ink); box-shadow: 0 0 0 1px var(--border-strong), 0 1px 2px rgb(0 0 0 / .08); }
 .bp-bar .bp-more { width: 28px; height: 28px; border-radius: var(--r-md); }
-.bp-kinds:empty { display: none; }
 
 /* Bars under the toolbar, only while a mode is on */
 .bp-under { height: 36px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 12px; border-bottom: 1px solid var(--border); font-size: 12px; color: var(--ink-2); white-space: nowrap; min-width: 0; background: var(--panel); }
@@ -66,7 +65,6 @@
 .bp-picture img { width: 100%; height: auto; display: block; }
 .bp-picture-tag { position: absolute; left: 12px; bottom: 12px; display: inline-flex; gap: 8px; align-items: center; font-size: 12px; padding: 4px 6px 4px 9px; border-radius: var(--r-md); background: rgb(24 24 27 / .86); color: #fafafa; }
 .bp-picture-tag button { all: unset; cursor: pointer; padding: 1px 6px; border-radius: var(--r-sm); background: rgb(255 255 255 / .14); }
-.bp-ghost { position: absolute; inset: 0; opacity: .28; filter: grayscale(1); pointer-events: none; }
 .bp-note { position: absolute; left: 12px; right: 12px; bottom: 10px; z-index: 3; margin: 0; padding: 7px 10px; border-radius: var(--r-md); background: var(--card); box-shadow: 0 0 0 1px var(--border-strong), var(--shadow-pop); font-size: 12px; color: var(--ink-2); }
 .bp-note.err { color: var(--red); }
 
@@ -208,5 +206,3 @@ button.bp-to:hover { background: var(--hover); }
 /* What Point at it picked, outlined over the page (amber, as the note's picture is) */
 .bp-ring { position: absolute; z-index: 5; pointer-events: none; border-radius: var(--r-md); box-shadow: 0 0 0 2px color-mix(in srgb, var(--amber) 85%, transparent), 0 0 0 5px color-mix(in srgb, var(--amber) 22%, transparent); }
 
-/* The in-chat live card while this panel shows its page (ade/AdeCards.tsx PreviewCard) */
-.pv-inpanel { display: grid; place-items: center; height: 100%; min-height: 64px; color: var(--text-muted); font-size: 13px; }

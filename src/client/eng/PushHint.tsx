@@ -44,7 +44,8 @@ export function usePushHints(cwd: string | undefined, key: string, task: string[
 
 /** The hints, one row each, quiet; nothing at all when there's nothing strong to say. */
 export function PushHints({ hints, onAway }: { hints: PushFinding[]; onAway: (f: PushFinding) => void }) {
-  const soft = hints.filter((h) => h.level === "hint").slice(0, 3);
+  // No "console.log left in …" lines: a debug line is the person's own business (Arun, 2026-12-14: "get rid of this").
+  const soft = hints.filter((h) => h.level === "hint" && h.kind !== "debug").slice(0, 3);
   if (!soft.length) return null;
   return (
     <ul className="eng-hints" aria-label="Before you push">

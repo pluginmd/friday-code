@@ -22,8 +22,8 @@ import { prRefOf, reviewBrief, type PrInfo } from "../review-others.js";
 import type { StandupCommit, StandupPr } from "../standup.js";
 import { framesFromSentry, inRepo, parseAlert, revertDraft, suspectsOf, type Touch } from "../oncall.js";
 import type { ReviewFinding } from "../types.js";
-import { defaultBranch, gh, githubSlug, publish } from "./git.js";
-import { git } from "./land.js";
+import { defaultBranch, gh, githubSlug, inWorktreeLine, publish } from "./git.js";
+import { git } from "./git-exec.js";
 import { engHome, logOut, readPrefs } from "./eng-log.js";
 
 const str = (v: unknown, n = 400) => (typeof v === "string" ? v.slice(0, n) : "");
@@ -401,7 +401,7 @@ export async function draftRevert(p: { cwd: string; sha: string; alert: string; 
   if (!existsSync(dir)) {
     await mkdir(path.dirname(dir), { recursive: true });
     const from = (await git(top, ["rev-parse", "--verify", "-q", `origin/${def}`]).catch(() => "")).trim() ? `origin/${def}` : def;
-    await git(top, ["worktree", "add", "-q", "-B", d.branch, dir, from], { timeout: 120_000 });
+    await inWorktreeLine(top, () => git(top, ["worktree", "add", "-q", "-B", d.branch, dir, from], { timeout: 120_000 }));
     try {
       await git(dir, ["revert", "--no-edit", p.sha], { timeout: 60_000 });
     } catch (e) {

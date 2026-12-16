@@ -31,6 +31,35 @@ function standOf(st: RoomStep, plan: RoomPlan, state: SessionState, events: read
   return first?.id === st.id ? { word: "Up next", how: "next" } : { word: "Later", how: "later" };
 }
 
+/** The room's plan, read again whenever a mate changes it. */
+function useRoomPlan(sid: string, invite: string, events: readonly SessionEvent[]): RoomPlan | null {
+  const tick = useMemo(() => planTick(events), [events, events.length]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [plan, setPlan] = useState<RoomPlan | null>(null);
+  useEffect(() => {
+    let off = false;
+    void fetch(`/api/sessions/${encodeURIComponent(sid)}/room-plan?invite=${encodeURIComponent(invite)}`)
+      .then((r) => (r.ok ? (r.json() as Promise<{ plan: RoomPlan | null }>) : { plan: null }))
+      .then((r) => !off && setPlan(r.plan))
+      .catch(() => {});
+    return () => {
+      off = true;
+    };
+  }, [sid, invite, tick]);
+  return plan;
+}
+
+/**
+ * Beside a room's name, how far its plan has got (Arun, 2026-12-12, the approved v4 group chat mock: "2 of 3 done · going until
+ * done"). Nothing when it has no plan.
+ */
+export function RoomProgress({ sid, invite, events }: { sid: string; invite: string; events: readonly SessionEvent[] }) {
+  const plan = useRoomPlan(sid, invite, events);
+  if (!plan?.steps.length) return null;
+  const done = plan.steps.filter((x) => x.done).length;
+  const n = plan.steps.length;
+  return <span className="rplan-progress">{done === n ? `All ${n} done` : `${done} of ${n} done · going until done`}</span>;
+}
+
 export function RoomPlanStrip({ sid, invite, state, events }: { sid: string; invite: string; state: SessionState; events: readonly SessionEvent[] }) {
   const tick = useMemo(() => planTick(events), [events, events.length]); // eslint-disable-line react-hooks/exhaustive-deps
   const [plan, setPlan] = useState<RoomPlan | null>(null);

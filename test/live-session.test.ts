@@ -32,7 +32,9 @@ test("the check of a run: nothing yet, checking, passed with its count, failed w
   const end = ev({ type: "run.ended", outcome: "done" });
   assert.deepEqual(checkStateOf([end], "main", end.seq), { phase: "none" });
   const testing = status("testing", { command: "npm test" });
-  assert.deepEqual(checkStateOf([end, testing], "main", end.seq), { phase: "checking", command: "npm test" });
+  assert.deepEqual(checkStateOf([end, testing], "main", end.seq, testing.ts + 1000), { phase: "checking", command: "npm test" });
+  // Said nothing for fifteen minutes: cut short, never "Checking…" for good.
+  assert.equal(checkStateOf([end, testing], "main", end.seq, testing.ts + 16 * 60_000).phase, "couldnt");
   const passed = tests([{ command: "npm test", ok: true, passed: 12, tail: "ℹ pass 12" }]);
   assert.deepEqual(checkStateOf([end, testing, passed], "main", end.seq), { phase: "passed", tests: 12, command: "npm test" });
   const failed = tests([{ command: "npm test", ok: false, passed: 2, failed: 1, failing: ["cart total rounds to cents"], tail: "$ npm test\n✖ cart total rounds to cents\nℹ fail 1" }]);

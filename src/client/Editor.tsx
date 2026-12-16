@@ -62,7 +62,7 @@ export function CodeReader({ path, value, line }: { path: string; value: string;
   // 2026-11-03: "show the code without having to horizontally scroll"). The numbers are never selected with the code. Focused by a
   // click, so F12 on the word under the cursor reaches the name lookup around it (SymbolPop.tsx).
   return (
-    <div ref={wrap} className="code-wrap code-read" tabIndex={-1}>
+    <div ref={wrap} className="code-wrap code-read" tabIndex={-1} data-cite-path={path}>
       <pre className="tree-file code-layer code-wrapped">
         {lines.map((l, i) => (
           <span key={i} className={`code-line${line === i + 1 ? " at" : ""}`}>

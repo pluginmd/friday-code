@@ -1,5 +1,6 @@
 import type { PrStatus } from "./github-status.js";
-import { commandFailed, receiptOf } from "./receipt.js";
+import { commandFailed, lastPiece, piecesOf, receiptOf, TEST_CMD } from "./receipt.js";
+import { testCounts } from "./test-proof.js";
 import { runOf, type SessionState } from "./session/projection.js";
 import { MAIN_LANE, type DiffFile, type SessionEvent } from "./types.js";
 
@@ -29,8 +30,8 @@ export const MAX_WATCH_MS = 7 * 24 * 3_600_000;
 export type ShepherdAction =
   | { kind: "wait"; why: string }
   | { kind: "end"; outcome: "merged" | "closed" | "stopped"; text: string }
-  /** Commit and push what the agent changed since the hand-off at `since`. */
-  | { kind: "push"; reason: "checks" | "comments" | "conflicts"; since: number }
+  /** Commit and push what the agent changed since the hand-off at `since`; `committed`, it committed it itself: only pushed. */
+  | { kind: "push"; reason: "checks" | "comments" | "conflicts"; since: number; committed?: true }
   /** The pull request conflicts with its base: hand the agent the merge (Arun, 2026-11-19, pull request autopilot). */
   | { kind: "conflicts"; round: number }
   /** Read the failing checks and hand them to the agent. */
@@ -79,6 +80,9 @@ export function shepherdNext(state: SessionState, events: SessionEvent[], status
     const diff = after.findLast((e) => e.body.type === "agent.diff");
     const changed = diff?.body.type === "agent.diff" && diff.body.files.length > 0;
     if (changed) return pushOrStop(events, after, ended, diff, reason, lastHand.seq, now, opts);
+    // Committed by the agent itself, as many are told to: its folder is clean, so no diff came, and that is no "didn't change
+    // anything" (the 2026-12-16 live Ship when green run stopped on a fix the agent had committed and pushed). Its push is made sure of.
+    if (committedItself(after)) return pushOrStop(events, after, ended, undefined, reason, lastHand.seq, now, opts, true);
     // Comments answered in words leave nothing to push, and the loop carries on watching. A red check can't be answered that way.
     if (reason === "checks") return { kind: "end", outcome: "stopped", text: "The agent didn't change anything for the failing checks. It may think they aren't caused by this change. A person needs to look." };
   }
@@ -101,7 +105,7 @@ export function shepherdNext(state: SessionState, events: SessionEvent[], status
 }
 
 /** A fix is waiting: push it, unless the second review or the run's receipt says a person should see it first. */
-function pushOrStop(events: SessionEvent[], after: SessionEvent[], ended: SessionEvent, diff: SessionEvent | undefined, reason: "checks" | "comments" | "conflicts", since: number, now: number, opts: { reviewer: boolean }): ShepherdAction {
+function pushOrStop(events: SessionEvent[], after: SessionEvent[], ended: SessionEvent, diff: SessionEvent | undefined, reason: "checks" | "comments" | "conflicts", since: number, now: number, opts: { reviewer: boolean }, committed = false): ShepherdAction {
   if (opts.reviewer) {
     const review = events.findLast((e) => e.body.type === "review.done" && e.body.runSeq === ended.seq);
     if (!review && now - ended.ts < REVIEW_GRACE_MS) return { kind: "wait", why: "the fix is about to be reviewed" };
@@ -113,8 +117,10 @@ function pushOrStop(events: SessionEvent[], after: SessionEvent[], ended: Sessio
       return { kind: "end", outcome: "stopped", text: "The second review still found problems in the fix, so Friday didn't push it. Have a look at the review on the change." };
     }
   }
+  const commands = new Map<string, string>();
+  for (const e of after) if (e.body.type === "agent.message") for (const c of e.body.toolCalls) commands.set(c.id, commandOf(c.arguments));
   const results = new Map<string, boolean | null>();
-  for (const e of after) if (e.body.type === "tool.result") results.set(e.body.callId, commandFailed(e.body));
+  for (const e of after) if (e.body.type === "tool.result") results.set(e.body.callId, commandFailed(e.body) && !testsPassedAnyway(commands.get(e.body.callId) ?? "", e.body.output));
   const receipt = receiptOf({
     calls: after.flatMap((e) => (e.body.type === "agent.message" ? e.body.toolCalls : [])),
     failed: (id) => (results.has(id) ? results.get(id)! : null),
@@ -124,7 +130,42 @@ function pushOrStop(events: SessionEvent[], after: SessionEvent[], ended: Sessio
   if (receipt.tests === "fail") return { kind: "end", outcome: "stopped", text: "The fix's own tests failed, so Friday didn't push it. A person needs to look." };
   const bad = receipt.flags.find((f) => f.level === "bad");
   if (bad) return { kind: "end", outcome: "stopped", text: `Friday didn't push the fix: ${bad.text.replace(/\.$/, "")}. A person needs to look.` };
-  return { kind: "push", reason, since };
+  return { kind: "push", reason, since, ...(committed ? { committed: true as const } : {}) };
+}
+
+/** A `git commit` the agent ran in these events that worked. */
+function committedItself(after: SessionEvent[]): boolean {
+  const ok = new Set(after.flatMap((e) => (e.body.type === "tool.result" && commandFailed(e.body) === false ? [e.body.callId] : [])));
+  return after.some((e) => e.body.type === "agent.message" && e.body.toolCalls.some((c) => ok.has(c.id) && (c.name === "shell" || c.name === "run_command") && piecesOf(commandOf(c.arguments)).some((p) => /^git\s+(?:-[cC]\s+\S+\s+)*commit\b/.test(p))));
+}
+
+const commandOf = (args: string) => {
+  try {
+    return String((JSON.parse(args || "{}") as { command?: unknown }).command ?? "");
+  } catch {
+    return "";
+  }
+};
+
+/**
+ * A command line that ran tests and came back an error only because of what came after them: `npm test | grep pass ; ls ~/.nvm` reports
+ * ls's status. Passed when the tests aren't the piece whose status it is and their output shows passing tests and none failing. The
+ * 2026-12-16 live Ship when green run: a good CI fix was held back as "the fix's own tests failed" over a missing nvm folder.
+ */
+export function testsPassedAnyway(command: string, output: string): boolean {
+  if (!command || !TEST_CMD.test(command) || TEST_CMD.test(lastPiece(command) ?? "")) return false;
+  if (/npm (?:ERR!|error)\b|^\s*not ok\b/im.test(output)) return false;
+  const n = testCounts(output);
+  return (n.passed ?? 0) > 0 && !n.failed;
+}
+
+/**
+ * Failing checks GitHub never ran (pr-checks.ts notStarted: the account's payments or spending limit): no fix of the agent's turns them
+ * green, so when they are all there is, the watch ends saying what GitHub said, rather than handing the agent a failure it can't fix.
+ */
+export function notRunEnd(failures: readonly { name: string; notRun?: string }[]): string | null {
+  if (!failures.length || failures.some((f) => !f.notRun)) return null;
+  return `GitHub didn't run the checks (${failures.map((f) => f.name).slice(0, 3).join(", ")}): "${failures[0]!.notRun!.replace(/\.$/, "")}." That's for a person to fix on GitHub; nothing in the code makes them pass. Hand the pull request over again once they run.`;
 }
 
 export { commitPaths } from "./commit-paths.js";
@@ -136,6 +177,10 @@ export { commitPaths } from "./commit-paths.js";
 export function prBranch(state: SessionState, events: SessionEvent[], prUrl: string): string | null {
   const opened = events.findLast((e) => e.body.type === "folder.committed" && e.body.prUrl === prUrl && !e.body.error && !!e.body.branch);
   if (opened?.body.type === "folder.committed") return opened.body.branch;
+  // Threads brought together and opened as a pull request (Ship when green): the branch they were committed on, which publish
+  // pushed. Without it the first fix Friday was to push for a shipped pull request stopped on "can't tell which branch".
+  const combined = events.findLast((e) => e.body.type === "split.combine" && e.body.view.state === "done" && e.body.view.prUrl === prUrl && !!e.body.view.branch);
+  if (combined?.body.type === "split.combine") return combined.body.view.branch;
   return state.options.pr?.url === prUrl && state.options.pr.head ? state.options.pr.head : null;
 }
 

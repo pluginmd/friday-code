@@ -71,7 +71,7 @@ test("pulling review comments hands the new ones to the agent once, and says so 
     }
     return { output: "" };
   };
-  const core = new SessionCore(store, () => {}, undefined, undefined, undefined, folder as never);
+  const core = new SessionCore(store, () => {}, undefined, undefined, folder as never);
   await store.create("s1", "Cart", { ...ada, role: "owner" }, {}, "w");
 
   let r = await core.handle("s1", ada, { type: "pr.feedback" });

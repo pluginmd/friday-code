@@ -1,0 +1,17 @@
+/* A pull request opened in the chat (PrOpenedCard.tsx): the slim merged card's shape (.feed-merged.slim), with the accent's open mark. */
+.pr-opened { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 10px 0 2px; padding: 10px 10px 10px 12px; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--card); color: var(--ink-2); font-size: 13px; line-height: 1.45; }
+.pr-opened-mark { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: var(--r-md); background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); }
+.pr-opened-body { flex: 1; min-width: 180px; display: flex; flex-direction: column; gap: 2px; }
+.pr-opened-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pr-opened-title b { color: var(--ink); font-weight: 600; }
+.pr-opened-what { color: var(--ink-2); }
+/* One line: the branch gives way first, cut short, so where it goes stays on it. */
+.pr-opened-line { display: flex; align-items: center; gap: 8px; min-width: 0; overflow: hidden; color: var(--text-muted); font-size: 12px; white-space: nowrap; }
+.pr-opened-line:empty { display: none; }
+.pr-opened-line > span { flex: none; }
+.pr-opened-line code { flex: 0 1 auto; min-width: 0; max-width: 26ch; overflow: hidden; padding: 0 6px; border-radius: var(--r-sm); background: var(--hover); color: var(--ink-2); font: 12px/18px var(--mono); text-overflow: ellipsis; white-space: nowrap; }
+.pr-opened-actions { flex: none; display: flex; align-items: center; gap: 4px; margin-left: auto; }
+.pr-opened-actions .btn { display: inline-flex; align-items: center; gap: 5px; }
+@media (max-width: 520px) {
+  .pr-opened-actions { margin-left: 0; width: 100%; }
+}

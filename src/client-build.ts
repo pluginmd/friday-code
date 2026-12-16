@@ -63,9 +63,30 @@ const cssModules: Plugin = {
   },
 };
 
+/**
+ * A lazy chunk's own stylesheet (chunks/*.css) is never loaded: esbuild writes one per chunk that imports CSS, but the page only
+ * links app.css, which already has every one of those rules (bench/chunk-css.mts: 124 files, 27 MB, no rule app.css lacks).
+ * Dropped from the output, so the dev server doesn't hold them and the desktop app doesn't ship them.
+ */
+const noChunkCss: Plugin = {
+  name: "no-chunk-css",
+  setup(build) {
+    const isChunkCss = (f: string) => /[\\/]chunks[\\/][^\\/]+\.css(\.map)?$/.test(f);
+    build.onEnd(async (r) => {
+      if (r.outputFiles) {
+        for (let i = r.outputFiles.length - 1; i >= 0; i--) if (isChunkCss(r.outputFiles[i]!.path)) r.outputFiles.splice(i, 1);
+        return;
+      }
+      const dir = path.join(build.initialOptions.outdir!, "chunks");
+      const { readdir, rm } = await import("node:fs/promises");
+      for (const f of await readdir(dir).catch(() => [] as string[])) if (isChunkCss(path.join(dir, f))) await rm(path.join(dir, f), { force: true });
+    });
+  },
+};
+
 export function clientBuildOptions(outdir: string, write: boolean): BuildOptions {
   return {
-    plugins: [clientAlias, cssModules],
+    plugins: [clientAlias, cssModules, noChunkCss],
     // replay.js: a recording or watch link's page on its own, a fraction of app.js and its chunks (src/fast-load.ts, shellRoute).
     // The open-source edition (FRIDAY_EDITION=local, src/local/main.ts) is the app alone, from its own entry.
     entryPoints:

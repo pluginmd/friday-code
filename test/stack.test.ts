@@ -9,7 +9,7 @@ import { test } from "node:test";
 const scratch = mkdtempSync(path.join(tmpdir(), "fb-stack-"));
 process.env.FRIDAY_STACKS = path.join(scratch, "stacks.json");
 process.env.FRIDAY_WORKTREES = path.join(scratch, "worktrees");
-const { BLOCK, databaseIn, localPostgres, movePorts, stackFor, stackVars } = await import("../src/runner/stack.js");
+const { BLOCK, databaseIn, localPostgres, movePorts, releaseStack, setupStack, stackFor, stackVars } = await import("../src/runner/stack.js");
 
 test("a copy's env files have their ports moved into its block, the same port to the same new one, a database's left alone", () => {
   const moved = new Map<number, number>([[3000, 41000]]);
@@ -85,5 +85,41 @@ test("a copy set to get its own Postgres database where Postgres's tools aren't 
   } finally {
     process.env.PATH = prior;
     await releaseStack(dir);
+  }
+});
+
+test("copies set up at the same moment (a split's threads, a race) each get a block of their own, never the same one", async () => {
+  const dirs = [1, 2, 3].map((i) => {
+    const d = path.join(scratch, `same-moment-${i}`);
+    mkdirSync(d, { recursive: true });
+    return d;
+  });
+  // A few milliseconds apart, as worktrees finish being made: each one's ports picked before the one before it had written its own.
+  const got = await Promise.all(dirs.map((d, i) => new Promise((r) => setTimeout(r, i * 3)).then(() => setupStack(scratch, d, []))));
+  assert.equal(new Set(got.map((x) => x.ports)).size, 3, got.map((x) => x.ports).join(", "));
+  for (const d of dirs) await releaseStack(d);
+});
+
+// Copies made side by side (a split's threads, Arun 2026-12-14: "make the thread setup faster") each get their own block: the block is
+// written as taken before the next may pick, while the slow env work runs in parallel.
+test("copies set up at the same moment never share a port block", async () => {
+  const home = mkdtempSync(path.join(tmpdir(), "stacks-"));
+  const was = process.env.FRIDAY_STACKS;
+  process.env.FRIDAY_STACKS = path.join(home, "stacks.json");
+  try {
+    const dirs = [1, 2, 3, 4, 5].map((i) => {
+      const d = path.join(home, `copy-${i}`);
+      mkdirSync(d, { recursive: true });
+      writeFileSync(path.join(d, ".env"), "PORT=3000\nAPI_URL=http://localhost:3001\n");
+      return d;
+    });
+    const made = await Promise.all(dirs.map((d) => setupStack(home, d, [".env"])));
+    const blocks = made.map((m) => m.ports);
+    assert.equal(new Set(blocks).size, 5, `five blocks: ${blocks.join(", ")}`);
+    for (const [i, d] of dirs.entries()) assert.match(readFileSync(path.join(d, ".env"), "utf8"), new RegExp(`PORT=${blocks[i]}`));
+    for (const d of dirs) await releaseStack(d);
+  } finally {
+    if (was === undefined) delete process.env.FRIDAY_STACKS;
+    else process.env.FRIDAY_STACKS = was;
   }
 });

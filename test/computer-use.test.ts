@@ -7,7 +7,7 @@ import path from "node:path";
 import { test } from "node:test";
 import type { ActorRef, EventBody, SessionEvent } from "../src/types.js";
 import { computerAsk, computerTool } from "../src/agent-mesh.js";
-import { act, asciiJson, computerUseOn, MAC_KEYS, opsFor, parseKeys, setComputerUse, shotSize, toScreen, winVk, xKey } from "../src/runner/computer.js";
+import { act, asciiJson, computerUseFull, computerUseOn, MAC_KEYS, opsFor, parseKeys, setComputerUse, shotSize, toScreen, winVk, xKey } from "../src/runner/computer.js";
 
 test("keys: cmd means ctrl away from a Mac, win the super key, and anything unknown is refused", () => {
   assert.deepEqual(parseKeys("cmd+shift+t", "darwin"), { key: "t", mods: ["cmd", "shift"] });
@@ -65,6 +65,16 @@ test("off on a computer until its owner turns it on", async () => {
     assert.equal(await computerUseOn(), true);
     await setComputerUse(false);
     assert.equal(await computerUseOn(), false);
+    // Full access (Arun, 2026-12-15): no ask first, only while on, and kept through off and on again.
+    assert.equal(await computerUseFull(), false);
+    await setComputerUse(true, true);
+    assert.equal(await computerUseFull(), true);
+    await setComputerUse(false);
+    assert.equal(await computerUseFull(), false, "off is off");
+    await setComputerUse(true);
+    assert.equal(await computerUseFull(), true, "the choice kept");
+    await setComputerUse(true, false);
+    assert.equal(await computerUseFull(), false);
   } finally {
     if (was === undefined) delete process.env.FRIDAY_STATE_DIR;
     else process.env.FRIDAY_STATE_DIR = was;

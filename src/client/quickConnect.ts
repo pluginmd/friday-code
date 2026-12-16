@@ -1,4 +1,6 @@
 import { useSyncExternalStore } from "react";
+import { SECOND_WRITER } from "../orchestration.js";
+import { offerLinked } from "./second-writer.js";
 import { parseRepo } from "../runner/repo.js";
 import type { FolderInfo } from "../runner/workspace.js";
 import { roleOf, type SessionState } from "../session/projection.js";
@@ -71,7 +73,7 @@ async function sessionFolder(
   return { folder: r.folder, elsewhere: true };
 }
 
-type Result = { ok: true; note?: string } | { ok: false; step: 0 | 1; error?: string };
+type Result = { ok: true; note?: string } | { ok: false; step: 0 | 1; error?: string; /** Refused as a second writer, and the linked thread offered instead (second-writer.tsx): nothing more to say. */ offered?: true };
 type Options = {
   identity: Identity;
   state: SessionState;
@@ -90,6 +92,11 @@ type Options = {
    * messages while the runner starts. A start that fails takes the lane away again.
    */
   send?: Send;
+  /**
+   * It takes the thread over from `from` (a hand-off, Pass on, another tool picked): a swap, not an add (spec 31 rule 1). It is made
+   * the thread's driver as its lane is made, so one writer per folder lets it in, and `from` only reads from its next turn.
+   */
+  swap?: boolean;
 };
 
 /** A coding agent on its way in from this page: its tool, and its lane once that is made. */
@@ -163,14 +170,16 @@ async function connect(o: Options): Promise<Result> {
         (e: Error) => (e.name === "NoMachine" ? false : null),
       );
   const ready = machine.then((m) => m === true);
-  // The lane first, beside the folder lookup: it is in the session at once, and what is typed to it waits for the runner.
+  // The lane first, beside the folder lookup: it is in the session at once, and what is typed to it waits for the runner. A swap's
+  // lane says so (swap: true), or a one-agent thread refuses it as a second writer before driver.swap can make it the driver.
   const owner = !!o.send && roleOf(o.state, o.identity.id) === "owner";
   const who = ENGINE_NAMES[o.tool];
-  const made = o.send?.({ type: "lane.add", name: (owner ? who : `${o.identity.name.split(" ")[0]}'s ${who}`).slice(0, 40), engine: true, ...(owner ? {} : { own: true }), control: { kind: "open" }, trigger: { kind: "manual" }, quiet: true });
+  const made = o.send?.({ type: "lane.add", name: (owner ? who : `${o.identity.name.split(" ")[0]}'s ${who}`).slice(0, 40), engine: true, ...(owner ? {} : { own: true }), ...(o.swap ? { swap: true } : {}), control: { kind: "open" }, trigger: { kind: "manual" }, quiet: true });
   // Whoever brings their tool in steers it from the moment its lane exists, as when the server made the lane: an open lane
   // with no driver went to the first teammate who typed to it, and they would steer a CLI on this computer.
   const adding = made?.then(async (r) => {
     if (r.ok && r.lane) await o.send!({ type: "control.claim", lane: r.lane, quiet: true });
+    if (r.ok && r.lane && o.swap && !o.state.options.team) await o.send!({ type: "driver.swap", to: r.lane, ...(o.from ? { from: o.from } : {}), why: "person", quiet: true });
     return r;
   });
   // Drawn as the starting agent from the moment it exists, whatever is still being looked up.
@@ -182,6 +191,11 @@ async function connect(o: Options): Promise<Result> {
   const fail = async (r: Extract<Result, { ok: false }>): Promise<Result> => {
     const made = lane ?? (await adding)?.lane;
     if (made) await o.send!({ type: "lane.remove", laneId: made, quiet: true });
+    // A second writer, refused (spec 31 F3): the linked thread is offered in its place, with this tool in a copy of its own.
+    if (r.error === SECOND_WRITER && where) {
+      offerLinked({ sid: o.sid, tool: o.tool, path: where.folder.path, title: o.state.title });
+      return { ...r, offered: true };
+    }
     return r;
   };
   let where: Awaited<ReturnType<typeof sessionFolder>>;

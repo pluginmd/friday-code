@@ -20,7 +20,7 @@ export function MarkdownDoc({ text, path }: { text: string; path: string }) {
   };
   return (
     <article className="work-prose md-doc">
-      <Streamdown mode="static" parseIncompleteMarkdown={false} controls={false} components={parts}>
+      <Streamdown mode="static" parseIncompleteMarkdown={false} controls={false} tableMaxHeight="none" components={parts}>
         {text}
       </Streamdown>
     </article>

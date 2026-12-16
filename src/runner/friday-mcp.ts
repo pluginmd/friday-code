@@ -44,6 +44,11 @@ interface Handler {
   call(name: string, args: Record<string, unknown>, signal: AbortSignal): Promise<MeshAnswer>;
   /** One of its tool's own hook events (tool-hooks.ts), told as it happens: answered at once, never waited on by the tool. */
   hook?(event: Record<string, unknown>): void;
+  /**
+   * Before a write (Claude Code's PreToolUse, spec 32 leftover b): what the hook answers the tool, waited on (4 s at most, then the
+   * write goes ahead). Nothing to say: an empty answer.
+   */
+  guard?(event: Record<string, unknown>): Promise<Record<string, unknown> | null>;
 }
 
 /**
@@ -79,6 +84,22 @@ async function list() {
   }
 }
 const text = (t, isError) => ({ content: [{ type: "text", text: String(t ?? "") }], ...(isError ? { isError: true } : {}) });
+// A lone driver's tools grow when its thread gains a linked thread (spec 31 F2, phase 3): looked at again now and then while the
+// list is the lone set, and the tool told (MCP's tools/list_changed) so it lists them again. Not once the full set is in hand.
+let watching = null;
+const watch = () => {
+  if (watching || !base) return;
+  watching = setInterval(async () => {
+    if (!listed || !String(listed.instructions || "").startsWith("You drive this Friday thread")) return;
+    try {
+      const now = await post("/tools", {}, AbortSignal.timeout(20000));
+      if (JSON.stringify(now.tools || []) === JSON.stringify(listed.tools || [])) return;
+      listed = now;
+      out({ method: "notifications/tools/list_changed" });
+    } catch {}
+  }, Number(process.env.FRIDAY_MCP_WATCH_MS) || 45000);
+  watching.unref?.();
+};
 createInterface({ input: process.stdin }).on("line", async (line) => {
   let m;
   try { m = JSON.parse(line); } catch { return; }
@@ -88,7 +109,8 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
   try {
     if (method === "initialize") {
       const l = await list();
-      return out({ id, result: { protocolVersion: params?.protocolVersion || "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "friday", version: "1" }, ...(l.instructions ? { instructions: l.instructions } : {}) } });
+      watch();
+      return out({ id, result: { protocolVersion: params?.protocolVersion || "2025-06-18", capabilities: { tools: { listChanged: true } }, serverInfo: { name: "friday", version: "1" }, ...(l.instructions ? { instructions: l.instructions } : {}) } });
     }
     if (method === "ping") return out({ id, result: {} });
     if (method === "tools/list") return out({ id, result: { tools: (await list()).tools || [] } });
@@ -115,6 +137,39 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
 const stateDir = () => process.env.FRIDAY_STATE_DIR || path.join(homedir(), ".friday");
 export const shimPath = () => path.join(stateDir(), "friday-mcp.mjs");
 export const hookShimPath = () => path.join(stateDir(), "friday-hook.mjs");
+export const guardShimPath = () => path.join(stateDir(), "friday-guard.mjs");
+
+/**
+ * Claude Code's PreToolUse hook for a write or a command (spec 32): the tool's event posted to this runner, and the runner's answer
+ * printed for the tool, which can refuse the write before it happens (a file another linked thread in this worktree holds) or take a
+ * dependency link out before an install. Four seconds at most; any failure says nothing, so the tool goes ahead as it would have.
+ */
+export const GUARD_SHIM = `// Friday's write guard for a coding tool in a Friday session. Written by Friday's runner; safe to delete.
+import { readFileSync } from "node:fs";
+const [file] = process.argv.slice(2);
+setTimeout(() => process.exit(0), 4000).unref();
+let input = "";
+process.stdin.on("data", (d) => (input += d));
+process.stdin.on("end", async () => {
+  try {
+    const base = readFileSync(file, "utf8").trim();
+    const r = await fetch(base + "/guard", { method: "POST", headers: { "content-type": "application/json" }, body: input || "{}", signal: AbortSignal.timeout(3800) });
+    const t = (await r.text()).trim();
+    if (r.ok && t) process.stdout.write(t);
+  } catch {}
+  process.exit(0);
+});
+`;
+
+/** The guard script on disk, written when it is missing or this runner's is newer. */
+export async function ensureGuardShim(): Promise<string> {
+  const file = guardShimPath();
+  if ((await readFile(file, "utf8").catch(() => "")) !== GUARD_SHIM) {
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, GUARD_SHIM);
+  }
+  return file;
+}
 
 /**
  * What a coding tool's own hooks run (tool-hooks.ts): the event, read from stdin as Claude Code gives it or from the last argument
@@ -183,7 +238,7 @@ function serve(): Promise<number> {
 }
 
 async function answer(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
-  const m = /^\/mesh\/([\w-]{16,})\/(tools|call|hook)$/.exec(req.url ?? "");
+  const m = /^\/mesh\/([\w-]{16,})\/(tools|call|hook|guard)$/.exec(req.url ?? "");
   const h = m ? handlers.get(m[1]!) : undefined;
   if (!m || !h || req.method !== "POST") {
     res.writeHead(404).end();
@@ -199,6 +254,12 @@ async function answer(req: http.IncomingMessage, res: http.ServerResponse): Prom
     body = JSON.parse(raw || "{}");
   } catch {
     return void res.writeHead(400).end();
+  }
+  // The write guard: the tool waits on this answer (GUARD_SHIM), so it is the runner's to give, quickly.
+  if (m[2] === "guard") {
+    const said = await Promise.race([h.guard?.(body as Record<string, unknown>).catch(() => null) ?? Promise.resolve(null), new Promise<null>((r) => setTimeout(() => r(null), 3500))]);
+    res.writeHead(200, { "content-type": "application/json" }).end(said ? JSON.stringify(said) : "");
+    return;
   }
   // A hook event: told and answered at once (the tool is waiting on its hook to exit).
   if (m[2] === "hook") {
@@ -259,6 +320,18 @@ export async function openFridayMcp(handler: Handler, node: string): Promise<{ s
       }
     },
   };
+}
+
+/**
+ * The same server for a tool in Friday's Docker sandbox (spec 32 phase 4): the container reaches this computer's loopback as
+ * host.docker.internal (Docker Desktop, and Colima with --add-host host-gateway, both checked live), so it gets a URL file of its own
+ * naming that host, mounted read-only beside the shim, and runs the shim with the image's own node. Its token is the lane's own.
+ */
+export async function boxedMcp(f: { url: string; urlFile: string }): Promise<{ spec: FridayMcp; mounts: string[] }> {
+  const boxFile = f.urlFile.replace(/\.url$/, ".box.url");
+  await writeFile(boxFile, f.url.replace("http://127.0.0.1:", "http://host.docker.internal:"), { mode: 0o600 });
+  const shim = shimPath();
+  return { spec: { command: "node", args: [shim], env: { FRIDAY_MESH_FILE: boxFile } }, mounts: [shim, boxFile] };
 }
 
 // ── how each tool is told about it ──────────────────────────────────

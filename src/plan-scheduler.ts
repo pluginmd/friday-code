@@ -102,3 +102,13 @@ export const dueHeld = (held: readonly Held[], now: number) => held.filter((h) =
 
 /** The key a held piece of work is kept under: one per mate and routine or goal, so a slot held twice is held once. */
 export const heldKey = (w: Pick<CrewWork, "mate" | "kind" | "id">) => `${w.mate}:${w.kind}:${w.id}`;
+
+/**
+ * Work held under a key already (a wake held twice before it ran): the news of both, so the second doesn't overwrite the first
+ * (C-011). Held until the later of the two; the same ask twice is said once.
+ */
+export function mergeHeld(had: Held | null | undefined, next: Held): Held {
+  if (!had || had.kind !== "wake" || next.kind !== "wake" || had.ask === next.ask) return next;
+  const asks = had.ask.includes(next.ask) ? had.ask : `${had.ask}\n\n${next.ask}`;
+  return { ...next, ask: asks.slice(0, 4000), at: Math.min(had.at, next.at), until: Math.max(had.until, next.until) };
+}

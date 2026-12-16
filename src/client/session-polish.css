@@ -21,7 +21,7 @@
 .session-view .rsp-answer :is(strong, b, .font-semibold) { font-weight: 500; }
 /* An answer's own lists, not a card's inside it: the refactor plan's and the stack's rows sat 18px in (this tied their resets and
    loaded later; local-ide-refactor and local-ide-stack, 2026-11-28). */
-.session-view .rsp-answer :is(ul, ol):not(.steps):not(.rfp-card *, .stk-card *) { padding-left: 18px; }
+.session-view .rsp-answer :is(ul, ol):not(.steps, .checks):not(.rfp-card *, .stk-card *) { padding-left: 18px; }
 
 /* A file named in the answer: a quiet tinted chip in the line (Collaboration Stream's attachment chip), 20 tall, radius 5, no frame,
    the path in mono at 12 with no second box round it. */

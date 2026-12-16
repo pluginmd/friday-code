@@ -83,6 +83,11 @@ export const SHORTCUTS: { title: string; keys: [string[], string][] }[] = [
       [["⌫"], "In an empty box, take the last quote off"],
       [["↵"], "Send"],
       [["⇧", "↵"], "New line"],
+      [["⌘", "U"], "Attach files or photos"],
+      [["⌘", "S"], "Set the draft aside"],
+      [["⇧", "⌘", "S"], "Bring back the last draft set aside"],
+      [["⌥", "⌘", "↵"], "Send, then go to the next session that needs you"],
+      [["⇧", "⌘", "M"], "Change the mode: Plan, Manual or Full access"],
     ],
   },
   {
@@ -132,39 +137,6 @@ export const shortcutGroups = () =>
   isLocal()
     ? SHORTCUTS.map((g) => ({ ...g, keys: g.keys.filter(([, what]) => !NOT_LOCAL.has(what)) })).flatMap((g) => (g.title === "Message box" ? [{ ...g, keys: [...g.keys.slice(0, 4), TALK, ...g.keys.slice(4)] }] : g.title === "Anywhere" ? [{ ...g, keys: [...g.keys.slice(0, -2), ...LOCAL_ANYWHERE, ...g.keys.slice(-2)] }] : g.title === "In a session" ? [g, LOCAL_TABS] : [g]))
     : SHORTCUTS;
-
-/** The list, as the "?" sheet and Settings › Shortcuts both show it: one source, so the two can't drift apart. */
-export function ShortcutList() {
-  return (
-    <div className="kbd-groups">
-      {shortcutGroups().map((g) => (
-        <section key={g.title} className="kbd-group" aria-labelledby={`kbd-${g.title.replace(/\W+/g, "-")}`}>
-          <h3 className="kbd-group-title" id={`kbd-${g.title.replace(/\W+/g, "-")}`}>
-            {g.title}
-          </h3>
-          <ul className="kbd-list">
-            {g.keys.map(([keys, what]) => (
-              <li key={what}>
-                <span>{what}</span>
-                <span className="keys">
-                  {keys.map((k, i) =>
-                    k === "/" && i > 0 && i < keys.length - 1 ? (
-                      <span key={i} className="kbd-sep">/</span>
-                    ) : k === "–" ? (
-                      <span key={i} className="kbd-sep">–</span>
-                    ) : (
-                      <kbd key={i}>{keyLabel(k)}</kbd>
-                    ),
-                  )}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      ))}
-    </div>
-  );
-}
 
 export const COMMANDS: SlashCommand[] = [
   { name: "test", icon: "check", hint: "Run the tests, fix what fails", text: "Run the project's tests. If anything fails, find the cause, fix it, and run them again until they pass. Say what you changed and why." },

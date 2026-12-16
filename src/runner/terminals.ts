@@ -105,11 +105,15 @@ export function loadPty(say: (text: string) => void): Promise<PtySpawn | null> {
  * A shell over pipes, for a machine with no pty: what's typed is echoed and edited here (backspace, Ctrl-C, Ctrl-U) and
  * goes to the shell a line at a time. Full-screen programs won't draw in it; commands and their output do.
  */
-function pipeShell(cwd: string): Pty {
+export function pipeShell(cwd: string): Pty {
   const win = process.platform === "win32";
   const child: ChildProcess = win
     ? spawnChild("powershell.exe", ["-NoLogo", "-NoProfile", "-Command", "-"], { cwd, windowsHide: true })
     : spawnChild(process.env.SHELL || "/bin/sh", ["-i"], { cwd, env: { ...shellEnv(), PS1: "$ " } });
+  // A shell that couldn't start (a $SHELL that isn't there) or exited with a job still holding its output: an error, or EPIPE
+  // on the next line typed, took the runner down with nobody listening. One that never started still closes (onExit below).
+  child.on("error", () => {});
+  child.stdin?.on("error", () => {});
   let line = "";
   let onData: (d: string) => void = () => {};
   const crlf = (s: string) => s.replace(/\r?\n/g, "\r\n");

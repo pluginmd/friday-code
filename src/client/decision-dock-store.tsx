@@ -41,14 +41,8 @@ export function waited(ms: number): string {
   const m = Math.floor(Math.max(0, ms) / 60_000);
   return m < 1 ? "now" : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h`;
 }
-export function useNow(every: number): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), every);
-    return () => clearInterval(t);
-  }, [every]);
-  return now;
-}
+// One shared timer per period, not one per caller: a sidebar row per thread used to start its own (shared-clock.ts).
+export { useNow } from "./shared-clock.js";
 
 /** The thin line the feed keeps where a pinned card was (the mock's frame 1): who asked what, pressed to bring it up in the dock. */
 export function PinnedLine({ sid, kind, lane, seq, who, what }: { sid: string; kind: DockKind; lane: string; seq: number; who: string; what: string }) {

@@ -1,7 +1,7 @@
 // One name per agent, everywhere it is named: the header's tabs, the feed, the sidebar, the terminal view and the Tasks label
 // (audit C-14: one agent read "Rio", "Friday Code · done", "Friday", "to agent" and "Test session" in five places).
 import { ENGINE_NAMES, MAIN_LANE, type SessionEvent } from "../types.js";
-import { givenName, type SessionState } from "../session/projection.js";
+import { givenName, possessive, type SessionState } from "../session/projection.js";
 import { logFold } from "./log-memo.js";
 
 /** The name an agent goes by in this session, for people: the one every view of it uses (Activity's agentNameFor). */
@@ -17,7 +17,8 @@ export function agentNameFor(state: SessionState, lane: string): string {
     const tools = Object.entries(state.engines).filter(([, x]) => !!x.tool);
     // Whose it is, only when there is more than one person's to tell apart: on your own, "Arun's" on every line is noise. Never
     // a teammate's: it goes by its own name, and its keeper is said where it matters (the sidebar, its page).
-    const owner = !state.options.team && new Set(tools.map(([, x]) => x.hostId)).size > 1 ? `${e.hostName}'s ` : "";
+    // Never for the thread's own owner's tools: in your own thread it is "Claude Code", not "Arun's Claude Code" (and never "You's").
+    const owner = !state.options.team && e.hostId !== state.ownerId && new Set(tools.map(([, x]) => x.hostId)).size > 1 ? `${possessive(e.hostName)} ` : "";
     // The name somebody gave it, over its tool's: renamed, it is called that everywhere.
     const given = givenName(state, lane);
     // A name that already says whose it is ("Arokia's Claude Code", as a teammate's lane is named when it joins) isn't given

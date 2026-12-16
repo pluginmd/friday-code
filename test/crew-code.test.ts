@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { laneAt } from "../src/client/lane-at.js";
+import { runOf } from "../src/session/projection.js";
 import { roleHint, visitKeep, visitNote, visitRefusal, type Visit } from "../src/crew-code.js";
 import { decisionsOf, memoryLine, offerNow, withDecisions } from "../src/decision-memory.js";
 import { handedCleared, initialState, type SessionState } from "../src/session/projection.js";
@@ -141,6 +142,24 @@ test("Bring in a crew mate: Kit as a lane of the coding session, in its folder, 
   assert.equal((await app.store.state("code1")).lanes.some((x) => x.id === lane), false);
   assert.deepEqual(out.body.visits, []);
   assert.equal(out.body.teammates[0]!.id, kit.id);
+});
+
+test("Pause and Stop all reach a mate working inside a coding session (C-009)", async (t) => {
+  const { app, home, send } = await local(t);
+  const kit = (await send("/api/teammates", "POST", { name: "Kit", tool: "claude", folder: path.join(home, "Kit") })).body.teammates[0]!;
+  const lane = (await send(`/api/teammates/${kit.id}/visit`, "POST", { sid: "code1" })).body.visit!.lane;
+  const gate = () => app.hub.teamPaused!("code1", lane, [], false);
+  assert.equal(await gate(), false);
+  await send("/api/teammates/pause", "POST", { paused: true });
+  assert.equal(await gate(), true, "Pause holds what waits for Kit there");
+  await send("/api/teammates/pause", "POST", { paused: false });
+  assert.equal(await gate(), false);
+  // A turn under way there is stopped by Stop all.
+  const kitActor = { id: "friday", name: "Friday", kind: "system" as const };
+  await app.store.append("code1", kitActor, { type: "run.started", causedBy: 0 }, { lane });
+  assert.equal(runOf(await app.store.state("code1"), lane).status, "running");
+  const r = await send("/api/teammates/stop-all", "POST");
+  assert.deepEqual((r.body as unknown as { stopped: string[] }).stopped, ["Kit"]);
 });
 
 test("a crew mate's lane taken out from the session's own menu takes its record with it", async (t) => {

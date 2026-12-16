@@ -12,7 +12,7 @@
  * - Workflows: the team's automations, each run a board in a room (TeamWorkflows.tsx).
  *
  */
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Icon } from "./icons.js";
 import { TimeField } from "./time-field.js";
 import { ChartColumnIcon, SendIcon, ChevronLeftIcon, ChevronRightIcon, EllipsisIcon, PencilIcon, PlusIcon, XIcon, InfinityIcon, PanelRightIcon, ListChecksIcon, FileCodeIcon, FileTextIcon, GitPullRequestIcon, ImageIcon, PackageIcon, CirclePauseIcon, KanbanSquareIcon, MessagesSquareIcon, MoonIcon, PlayIcon, SquareIcon, SunIcon, WorkflowIcon, FolderGit2Icon } from "lucide-react";
@@ -916,7 +916,7 @@ const clockOf = (hhmm: string) => {
   return d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 };
 
-function AwaySwitch({ identity, notify, embedded }: { identity: Identity; notify: (m: string) => void; /** A page of the room's ⋯ menu, this closing it. */ embedded?: () => void }) {
+export function AwaySwitch({ identity, notify, embedded, button }: { identity: Identity; notify: (m: string) => void; /** A page of the room's ⋯ menu, this closing it. */ embedded?: () => void; /** Its own trigger (the Crew page's header: a button with words) rather than the header's icon, drawn by the page so this stays small. */ button?: (s: { away: string | null; paused: boolean }) => ReactNode }) {
   const t = useTeamNow();
   const [open, setOpen] = useState(false);
   const [at, setAt] = useState("08:00");
@@ -995,14 +995,18 @@ function AwaySwitch({ identity, notify, embedded }: { identity: Identity; notify
   if (embedded) return body;
   return (
     <Popover open={open} onOpenChange={(o) => (setOpen(o), o && setAt("08:00"))}>
+      {/* Away and paused at once says both, and the time with AM or PM (Arun, 2026-10-28: "really iron out bugs and feature
+          problems and gaps"; a pause while away didn't show, and "Away until 8:00" read as the morning for 8 PM). The header's
+          overflow: Away and Pause live in it (DIRECTION.md §9.1). While away or paused its mark says so (moon, pause), and the
+          banner over the box says the rest. With `button` it is the Crew page's own, in words. */}
       <PopoverTrigger asChild>
-        {/* Away and paused at once says both, and the time with AM or PM (Arun, 2026-10-28: "really iron out bugs and feature
-            problems and gaps"; a pause while away didn't show, and "Away until 8:00" read as the morning for 8 PM). */}
-        {/* The header's overflow: Away and Pause live in it (DIRECTION.md §9.1), so the header keeps to the room's name, its faces
-            and its few icons. While away or paused its mark says so (moon, pause), and the banner over the box says the rest. */}
-        <button type="button" className="panel-tab icon tm-hd-btn tm-more-btn" data-on={paused ? "paused" : away ? "away" : undefined} aria-label={away ? `Crew options: away until ${untilOf(away.until!)}${paused ? ", the crew paused" : ""}` : paused ? "Crew options: the crew is paused" : "Crew options: away or pause"} title={away ? `You're away until ${untilOf(away.until!)}${paused ? ": the crew is paused" : ""}` : paused ? "The crew is paused" : "Away or pause"}>
+        {button ? (
+          button({ away: away ? untilOf(away.until!) : null, paused })
+        ) : (
+        <button type="button" className="panel-tab icon tm-hd-btn tm-more-btn" data-on={paused ? "paused" : away ? "away" : undefined} aria-label={away ? `Crew options: away until ${untilOf(away.until!)}${paused ? ", the crew paused" : ""}` : paused ? "Crew options: the crew is paused" : "Away: let the crew carry on without you"} title={away ? `You're away until ${untilOf(away.until!)}${paused ? ": the crew is paused" : ""}` : paused ? "The crew is paused" : "Away or pause"}>
           {paused ? <CirclePauseIcon className="size-4" /> : away ? <MoonIcon className="size-4" /> : <EllipsisIcon className="size-4" />}
         </button>
+        )}
       </PopoverTrigger>
       <PopoverContent align="end" className="tm-pop tm-away-pop">
         {body}

@@ -1,3 +1,4 @@
+import { agentsOf } from "./orchestration.js";
 import { describeCall, doingNow, stoppedLine } from "./activity-line.js";
 import type { Streaming } from "./step-words.js";
 import { laneLabel, latestPlan } from "./left-off.js";
@@ -135,7 +136,8 @@ function readMessage(e: SessionEvent): Read {
 
 /** `meId`: who is looking, so their own tools read as just "Claude Code" and somebody else's as "Maya's Claude Code". */
 export function hubOf(state: SessionState, events: SessionEvent[], meId = "", /** What a lane is streaming now (its words or its thinking, never logged). */ streaming?: (lane: string) => Streaming): { agents: HubAgent[]; files: HubFile[]; checks: HubCheck[]; recent: HubStep[] } {
-  const lanes = [MAIN_LANE, ...state.lanes.map((l) => l.id)];
+  // Not a main lane that only reads, in a thread switched the old way (orchestration.ts mainReads): it isn't one of its agents.
+  const lanes = agentsOf(state);
   // Per lane: when its current or last run started and ended, how that ended, its last words.
   const runs = new Map<string, { started: number | null; ended: number | null; outcome: string | null; error: string; answer: string }>();
   const calls = new Map<string, { command: string; step: HubStep }>();

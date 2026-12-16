@@ -55,13 +55,6 @@ html.desktop:not(.desktop-mac) .win-code-views { right: var(--band-right, 146px)
 
 .ide-agent { display: flex; flex-direction: column; min-width: 0; min-height: 0; height: 100%; background: var(--bg); }
 .ia-head { display: flex; align-items: center; flex: none; gap: 8px; height: 40px; padding: 0 10px 0 14px; border-bottom: 1px solid var(--border); min-width: 0; }
-.ia-mark { display: grid; place-items: center; flex: none; width: 20px; height: 20px; border-radius: var(--r-sm); color: var(--ink-2); }
-.ia-name { flex: none; font: 600 13px/1 var(--font); color: var(--ink); white-space: nowrap; }
-.ia-chip { flex: none; padding: 3px 7px; border-radius: var(--r-sm, 6px); background: var(--hover); color: var(--ink-2); font: 500 12px/1 var(--font); white-space: nowrap; }
-.ia-live { flex: none; display: inline-flex; align-items: center; gap: 6px; color: var(--live); font: 500 12px/1 var(--font); white-space: nowrap; }
-.ia-live::before { content: ""; width: 6px; height: 6px; border-radius: 999px; background: currentColor; }
-.ia-sp { flex: 1 1 0; }
-.ia-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); font: 400 12px/1 var(--font); }
 .ia-icon { display: grid; place-items: center; flex: none; width: 26px; height: 26px; padding: 0; border: 0; border-radius: var(--r-md); background: transparent; color: var(--text-muted); cursor: pointer; }
 .ide-agent .ia-icon { width: 26px; height: 26px; }
 .ia-icon:hover, .ia-icon.on { background: var(--hover); color: var(--ink); }
@@ -82,7 +75,6 @@ html.desktop:not(.desktop-mac) .win-code-views { right: var(--band-right, 146px)
 .ia-empty.ia-start { align-items: center; }
 .ia-empty p { margin: 0; max-width: 300px; }
 .ia-empty .ia-btn { margin-top: 6px; }
-.ia-empty-mark { display: grid; place-items: center; width: 36px; height: 36px; margin-bottom: 4px; border-radius: var(--r-md); background: var(--hover); color: var(--ink-2); }
 .ia-empty-title { color: var(--ink); font: 600 14px/1.3 var(--font); }
 
 /* A new chat (AgentPanel, ide/code-chats.ts): a few words at the top, and the same box Agents starts sessions from at the foot of
@@ -257,8 +249,6 @@ html.dark .vsc .ix-split.x:has(+ .ix-right) { --ia-sb: #181818; --ia-sb-line: rg
 .ia-chat .is-user { max-width: 86% !important; }
 .ia-chat .msg-bubble { font-size: 13px; line-height: 1.5; padding: 7px 11px !important; border-radius: var(--r-lg) !important; }
 
-/* Steps: the line that sums the work up, and its rows, one line each in small type. */
-.ia-chat .rl-head { padding: 3px 8px; font: 500 12px/18px var(--font); }
 .ia-chat .rl-body { margin: 0 0 4px 4px; padding-left: 10px; gap: 0; }
 .ia-chat .rl-row, .ia-chat .rl-row:has(.rl-icon) { grid-template-columns: 14px minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 2px 6px; font-size: 12px; line-height: 18px; }
 .ia-chat .rl-label:has(.rl-icon) { gap: 6px; overflow: hidden; }

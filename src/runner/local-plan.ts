@@ -115,14 +115,20 @@ export function serverArgs(p: { file: string; alias: string; port: number; ctx: 
   return [...args, ...extra];
 }
 
-/** Whether a port on this computer is free to listen on. */
-export const portFree = (port: number, host = "127.0.0.1") =>
+/** Whether a port can be listened on at `host`, or with no host on every address (where only "in use" counts as taken). */
+const bindable = (port: number, host?: string) =>
   new Promise<boolean>((resolve) => {
     const srv = net.createServer();
     srv.unref();
-    srv.once("error", () => resolve(false));
-    srv.listen(port, host, () => srv.close(() => resolve(true)));
+    srv.once("error", (e: NodeJS.ErrnoException) => resolve(!host && e.code !== "EADDRINUSE" && e.code !== "EACCES"));
+    srv.listen({ port, host }, () => srv.close(() => resolve(true)));
   });
+
+/**
+ * Whether a port on this computer is free to listen on. On 127.0.0.1 it is also tried on every address: macOS lets 127.0.0.1:8081
+ * be taken while a dev server holds *:8081 (Expo's default), and once the model stopped that server answered on its port.
+ */
+export const portFree = async (port: number, host = "127.0.0.1") => (await bindable(port, host)) && (host !== "127.0.0.1" || (await bindable(port)));
 
 /** The first free port from `from`, skipping `taken` (ports Friday's own models hold, even mid-start). */
 export async function pickPort(from = 8081, taken: Iterable<number> = [], free = portFree): Promise<number> {

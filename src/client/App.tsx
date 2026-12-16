@@ -24,6 +24,7 @@ import { early, openEarlySocket } from "./early.js";
 import { socketUrl } from "./useSession.js";
 import { refreshToolLimits } from "./toolLimits.js";
 import { api } from "./api.js";
+import { GO_NEXT_EVENT, nextNeeding } from "./next-needing.js";
 import { Code } from "./Code.js";
 /** A prompt link that arrived signed out, kept for this tab until sign-in brings them back (App). */
 const PROMPT_LINK_KEY = "friday.prompt-link";
@@ -38,7 +39,6 @@ const pages = {
   session: () => import("./SessionView.js").then((m) => (sessionCode = m)),
   automations: () => import("./Automations.js"),
   board: () => import("./Board.js"),
-  land: () => import("./LandPage.js"),
   release: () => import("./ReleasePage.js"),
   deepdive: () => import("./DeepDive.js"),
   captains: () => import("./CaptainsPage.js"),
@@ -66,13 +66,13 @@ const SessionView = memo(function SessionView(p: ComponentProps<typeof LazySessi
 });
 // Only for someone opening a recording link, who has no account and needs nothing else here.
 const Board = lazy(() => pages.board().then((m) => ({ default: m.Board })));
-/** "From a ticket" (Tickets.tsx): opened from ⌘K or the Captains page's Tickets list; loaded the first time it's asked for. */
+/** "From a ticket" (Tickets.tsx): opened from ⌘K or the Tickets page; loaded the first time it's asked for. */
 const FromTicketDialog = lazy(() => import("./Tickets.js").then((m) => ({ default: m.FromTicketDialog })));
+const TicketsPage = lazy(() => import("./Tickets.js").then((m) => ({ default: m.TicketsPage })));
 // Spec 26's desk sheets (standup, on-call, review a pull request, what went out), loaded on their first ask.
 const EngDesk = lazy(() => import("./eng/EngDesk.js"));
 // A project's audit log, from a session's ⌘K (the project overview's bar held it until the overview went, Arun, 2026-12-10).
 const AuditLog = lazy(() => import("./AuditLog.js").then((m) => ({ default: m.AuditLog })));
-const LandPage = lazy(() => pages.land());
 const ReleasePage = lazy(() => pages.release());
 const CaptainsPage = lazy(() => pages.captains());
 const DeepDivePage = lazy(() => pages.deepdive().then((m) => ({ default: m.DeepDivePage })));
@@ -120,7 +120,6 @@ import { KeepGoingHost } from "./crew-carry-open.js";
 import { HandoffHost } from "./SessionHandoff.js";
 import { QuickPrompt } from "./QuickPrompt.js";
 import { quickText, sendQuickTo, startQuick } from "./quick-send.js";
-import { ShortcutList } from "./Shortcuts.js";
 import { Palette, baseActions, paletteOrder, type Action } from "./Palette.js";
 import type { codeActions as CodeActions } from "./ide/palette-page.js";
 import { ideIsUp } from "./ide/ide-up.js";
@@ -142,6 +141,7 @@ import {
   type RecentSession,
 } from "./storage.js";
 import type { RepoUse } from "./storage.js";
+import { useKeyAction } from "./keybindings/runtime.js";
 import { inBand, isTyping, onBand, PageSkeleton, SessionSkeleton, useConfirm, useDismiss, type MenuItem } from "./ui.js";
 import { WaitingOnYou, askToNotify, useAttention } from "./Attention.js";
 // After the first screen, as Code.tsx loads its card (test/client-bundle.test.ts budget, 2026-11-28).
@@ -175,8 +175,7 @@ type Route =
    * page): All, a Captain, one of its goals, or the sessions board. The hosted edition's Agent Board otherwise.
    */
   | { kind: "board"; captain?: string; goal?: string; sessions?: boolean; settings?: boolean; setup?: boolean; tickets?: boolean }
-  /** Land it and Release (LandPage.tsx, ReleasePage.tsx): a project folder's branches landed as one build, and its release gates. */
-  | { kind: "land"; root?: string; /** One branch picked to land (a Captain's finished task, "Bring it in"). */ pick?: string }
+  /** Release (ReleasePage.tsx): a project folder's release gates. Land it's page went 2026-12-12: threads come together in their chat (ThreadSplit.tsx). */
   | { kind: "release"; root?: string }
   /** Deep Dive: the repos explained, and questions about their code (DeepDive.tsx). */
   | { kind: "deepdive" }
@@ -228,9 +227,12 @@ function parseRoute(search: string): Route {
   // Captain's page on that Captain).
   if (p.get("view") === "captains") return { kind: "board", ...(p.get("captain") ? { captain: p.get("captain")! } : {}), ...(p.get("goal") && p.get("captain") ? { goal: p.get("goal")! } : {}), ...(p.get("show") === "sessions" ? { sessions: true } : {}), ...(p.get("show") === "tickets" ? { tickets: true } : {}), ...(p.get("show") === "settings" && p.get("captain") ? { settings: true } : {}), ...(p.get("show") === "line" && p.get("captain") ? { setup: true } : {}) };
   if (p.get("view") === "board") return isLocal() ? { kind: "board", sessions: true } : { kind: "board" };
-  if (p.get("view") === "land" || p.get("view") === "release") return { kind: p.get("view") as "land" | "release", ...(p.get("root") ? { root: p.get("root")! } : {}), ...(p.get("view") === "land" && p.get("pick") ? { pick: p.get("pick")! } : {}) };
+  // Land it's old address opens the sessions board: threads come together in their chat now.
+  if (p.get("view") === "land") return { kind: "board" };
+  if (p.get("view") === "release") return { kind: "release", ...(p.get("root") ? { root: p.get("root")! } : {}) };
   if (p.get("view") === "deepdive") return { kind: "deepdive" };
   if (p.get("view") === "captain" && p.get("id")) return { kind: "board", captain: p.get("id")! };
+  if (p.get("view") === "tickets") return { kind: "board", tickets: true };
   if (p.get("view") === "mcp") return { kind: "mcp" };
   if (p.get("view") === "skills") return { kind: "skills" };
   if (p.get("view") === "review") return { kind: "review" };
@@ -271,9 +273,9 @@ function routeUrl(r: Route): string {
   if (r.kind === "people") return "/?view=people";
   if (r.kind === "library") return "/?view=library";
   if (r.kind === "board")
-    // The sessions board's own address (?view=board reads back as it), not Captains' any more (fix 5).
-    return isLocal() && r.sessions ? "/?view=board" : isLocal() ? `/?view=captains${r.captain ? `&captain=${encodeURIComponent(r.captain)}` : ""}${r.captain && r.goal ? `&goal=${encodeURIComponent(r.goal)}` : ""}${r.sessions ? "&show=sessions" : ""}${r.tickets && !r.sessions ? "&show=tickets" : ""}${r.captain && r.settings && !r.sessions ? "&show=settings" : ""}${r.captain && r.setup && !r.settings && !r.sessions ? "&show=line" : ""}` : "/?view=board";
-  if (r.kind === "land" || r.kind === "release") return `/?view=${r.kind}${r.root ? `&root=${encodeURIComponent(r.root)}` : ""}${r.kind === "land" && r.pick ? `&pick=${encodeURIComponent(r.pick)}` : ""}`;
+    // Tickets and the sessions board have addresses of their own; the rest of the board is the Captains page.
+    return isLocal() && r.tickets ? "/?view=tickets" : isLocal() && r.sessions ? "/?view=board" : isLocal() ? `/?view=captains${r.captain ? `&captain=${encodeURIComponent(r.captain)}` : ""}${r.captain && r.goal ? `&goal=${encodeURIComponent(r.goal)}` : ""}${r.captain && r.settings ? "&show=settings" : ""}${r.captain && r.setup && !r.settings ? "&show=line" : ""}` : "/?view=board";
+  if (r.kind === "release") return `/?view=release${r.root ? `&root=${encodeURIComponent(r.root)}` : ""}`;
   // The repo open in it is the page's own to keep in the address (DeepDive.tsx), so a reload lands on it.
   if (r.kind === "deepdive") return "/?view=deepdive";
   if (r.kind === "mcp") return "/?view=mcp";
@@ -359,7 +361,7 @@ export function App() {
     return () => (removeEventListener("storage", heard), removeEventListener("friday:update-recent", patch));
   }, []);
   // Sessions you are in on the server that this browser has never opened: another machine's, or one a schedule started.
-  type Mine = { sessions: { sid: string; title: string; role: Role; invite: string; at: number; later?: boolean; code?: boolean; repos?: RepoUse[] }[] };
+  type Mine = { sessions: { sid: string; title: string; role: Role; invite: string; at: number; later?: boolean; code?: boolean; repos?: RepoUse[]; parent?: string; shared?: boolean; planned?: string[]; machine?: string }[] };
   // Which sessions are Code's chats, told to the server whenever Code's list changes, so the phone (and any other device) can keep
   // them out of its sessions as this window does (app.ts /api/sessions/code-chats; Arun, 2026-11-21: "ensure we arent showing IDE
   // session chats"). Only when the list differs from the last one sent.
@@ -382,6 +384,8 @@ export function App() {
   const mineRetry = useRef(0);
   /** Sessions being deleted right now: off the list already, not brought back by a read of the server's in the meantime. */
   const deleting = useRef(new Set<string>());
+  /** Every row taken off the list while the app runs (deleted, closed, removed): a parent's view doesn't file one back (TeamCard OpenedThread). */
+  const dropped = useRef(new Set<string>());
   /** Take a session off the server's list of yours, and stop asking once it has (storage.ts loadForgetting). */
   const forget = (sid: string) =>
     api(identity, "/api/sessions/mine/forget", { method: "POST", body: JSON.stringify({ sid }) }).then(
@@ -397,18 +401,29 @@ export function App() {
           setRecents((prev) => {
             // Taken off the list here and not yet gone from the server's: not brought back by it (removeRecent, deleteSession).
             const known = new Set([...prev.map((x) => x.sid), ...loadForgetting(), ...deleting.current]);
-            const add = r.sessions.filter((s) => !known.has(s.sid) && !isCodeChat(s.sid) && !s.code && !s.later).map((s) => ({ sid: s.sid, title: s.title, invite: s.invite, role: s.role, openedAt: s.at, ...(s.repos?.length ? { repos: s.repos } : {}) }));
+            const add = r.sessions.filter((s) => !known.has(s.sid) && !isCodeChat(s.sid) && !s.code && !s.later).map((s) => ({ sid: s.sid, title: s.title, invite: s.invite, role: s.role, openedAt: s.at, ...(s.repos?.length ? { repos: s.repos } : {}), ...(s.parent ? { parent: s.parent } : {}), ...(s.shared ? { shared: true } : {}), ...(s.planned?.length ? { planned: s.planned } : {}), ...(s.machine ? { machine: s.machine } : {}) }));
             // A session renamed somewhere else (a teammate, another computer) takes its new title here too, over a sidebar name.
             const title = new Map(r.sessions.map((s) => [s.sid, s.title]));
             let renamed = false;
             // One listed before its agents had a folder takes it now, so it moves from Recent into its project (session-repos.ts).
             const reposBy = new Map(r.sessions.flatMap((s) => (s.repos?.length ? [[s.sid, s.repos] as const] : [])));
+            // A linked thread is filed under its parent (spec 31 phase 3), however it was first remembered here.
+            const parentBy = new Map(r.sessions.flatMap((s) => (s.parent ? [[s.sid, s.parent] as const] : [])));
+            // Its queued linked threads as the server counts them now (they start, and leave the list).
+            const plannedBy = new Map(r.sessions.map((s) => [s.sid, (s.planned ?? []).join("\n")] as const));
+            // The other computer it runs on (spec 32), for the sidebar's machine heading: "" back on this one.
+            const machineBy = new Map(r.sessions.map((s) => [s.sid, s.machine ?? ""] as const));
             const kept = prev.map((x) => {
               const t = title.get(x.sid);
               const repos = !x.repos?.length ? reposBy.get(x.sid) : undefined;
-              if ((!t || t === x.title) && !repos) return x;
+              const parent = !x.parent ? parentBy.get(x.sid) : undefined;
+              const planned = plannedBy.get(x.sid);
+              const plannedNow = planned !== undefined && planned !== (x.planned ?? []).join("\n");
+              const machine = machineBy.get(x.sid);
+              const machineNow = machine !== undefined && machine !== (x.machine ?? "");
+              if ((!t || t === x.title) && !repos && !parent && !plannedNow && !machineNow) return x;
               renamed = true;
-              return { ...x, ...(t && t !== x.title ? { title: t, alias: undefined } : {}), ...(repos ? { repos } : {}) };
+              return { ...x, ...(t && t !== x.title ? { title: t, alias: undefined } : {}), ...(repos ? { repos } : {}), ...(parent ? { parent } : {}), ...(plannedNow ? { planned: planned ? planned.split("\n") : undefined } : {}), ...(machineNow ? { machine: machine || undefined } : {}) };
             });
             if (!add.length && !renamed) return prev;
             const next = add.length ? [...kept, ...add].sort((a, b) => b.openedAt - a.openedAt) : kept;
@@ -444,11 +459,16 @@ export function App() {
     const again = () => void (mineStale.current && document.visibilityState === "visible" && reloadMine());
     addEventListener("focus", again);
     addEventListener("online", again);
+    // A linked thread started while its parent's page wasn't open (group-strip.tsx useGroup): read the list once, a few seconds apart.
+    let staleAt = 0;
+    const linked = () => void (Date.now() - staleAt > 4000 && ((staleAt = Date.now()), reloadMine()));
+    addEventListener("friday:mine-stale", linked);
     document.addEventListener("visibilitychange", again);
     return () => {
       clearTimeout(mineRetry.current);
       removeEventListener("focus", again);
       removeEventListener("online", again);
+      removeEventListener("friday:mine-stale", linked);
       document.removeEventListener("visibilitychange", again);
     };
   }, [authed, identity.id, reloadMine]);
@@ -475,6 +495,11 @@ export function App() {
   // Where you are the thing that is missing, across every session you know of.
   // On Solo the sessions list says what each one is doing (which tool, and what it is at), not the last thing you typed.
   const attention = useAttention(identity, recents, planLimits(planNow(workspace)).fridayAgent === "none", true);
+  // The menu bar's mark from this window while it is open (hidden counts too): the hidden Beside page that worked it out was a
+  // second copy of the whole app in memory, 130 MB at rest (2026-12-13 rest bench). That page is made only while this one is gone.
+  const trayWorking = [...attention.working.keys()].filter((sid) => !attention.needSids.has(sid)).length;
+  const trayNeeds = attention.needs.length;
+  useEffect(() => void window.fridayDesktop?.trayState?.(trayWorking, trayNeeds), [trayWorking, trayNeeds]);
   const unreadAll = useUnread();
   // Asked the first time there is something worth being told about, rather
   // than on launch: a permission prompt before the product has done anything
@@ -1164,122 +1189,152 @@ export function App() {
   useEffect(() => {
     if (route.kind === "session") visited.current = [route.sid, ...visited.current.filter((x) => x !== route.sid)].slice(0, 20);
   }, [route]);
-  useEffect(() => {
-    /** Into a session of this person's list, by its id. */
+  /**
+   * The next session that waits on you. `afterSend`: the person just sent from this one (composer pack, Send and go to next), so
+   * this session no longer counts and nothing else waiting is said plainly; the key (⌘⇧U) goes round, this one included.
+   */
+  const goNextNeeding = (afterSend: boolean) => {
+    const { recents: listed, identity: who, items, here } = moveRef.current;
     const go = (sid: string | undefined) => {
-      const r = sid ? moveRef.current.recents.find((x) => x.sid === sid) : undefined;
+      const r = sid ? listed.find((x) => x.sid === sid) : undefined;
       if (r) navigate({ kind: "session", sid: r.sid, invite: r.invite });
       return !!r;
     };
-    const onKey = (e: KeyboardEvent) => {
-      const mod = e.metaKey || e.ctrlKey;
-      const k = e.key.toLowerCase();
-      const { items, here } = moveRef.current;
-      // ⌘⌥1–9: the sidebar's sessions, in the order it shows them (⌘1–4 are a session's panels). By the key, not the character:
-      // ⌥ turns 1 into ¡ on a Mac.
-      // Not AltGr, which the browser reports as Ctrl+Alt: on a German or French keyboard it and a digit type { [ ] # | \ (2026-11-02 review).
-      if (mod && e.altKey && !e.shiftKey && !e.getModifierState("AltGraph") && /^Digit[1-9]$/.test(e.code)) {
-        // Each session once: one waiting on you shows in Needs you and again in its group, and ⌘⌥1 and ⌘⌥2 both opened it (Arun,
-        // 2026-10-28: "TEST EVERYTHING… EVERY INTERACTION, EVERY VISUAL").
-        const sids = [...new Set([...document.querySelectorAll<HTMLElement>(".dass-row[data-sid]")].filter((el) => el.offsetParent !== null).map((el) => el.dataset.sid!))];
-        if (go(sids[Number(e.code.slice(5)) - 1])) e.preventDefault();
-        return;
-      }
-      // Ctrl+Tab: back to the session you were in before this one, as an editor flips between its last two files; ⇧ goes on
-      // down the list of the ones you've been in.
-      if (e.ctrlKey && !e.metaKey && !e.altKey && e.key === "Tab") {
-        const seen = visited.current.filter((x) => x !== here && moveRef.current.recents.some((r) => r.sid === x));
-        const fallback = moveRef.current.recents.filter((r) => r.sid !== here).sort((a, b) => b.openedAt - a.openedAt).map((r) => r.sid);
-        const order = [...seen, ...fallback.filter((x) => !seen.includes(x))];
-        if (go(e.shiftKey ? order[order.length - 1] : order[0])) e.preventDefault();
-        return;
-      }
-      // ⌘E: Agents or Code (open-source edition). Not while typing in a box (the chat's, a search field), but the editor is
-      // typing too and is where it is most wanted, so it counts as the IDE; and off the Mac Ctrl+E is the shell's "end of line",
-      // so it is left to the terminal.
-      if (mod && !e.shiftKey && !e.altKey && k === "e" && isLocal()) {
-        const t = e.target instanceof Element ? e.target : null;
-        const inEditor = !!t?.closest(".cm-editor");
-        const inTerminal = !!t?.closest(".xterm") && !e.metaKey;
-        const onMac = /Mac|iPhone|iPad/.test(navigator.platform);
-        // ⌘E (Meta) means nothing to a text box, so it works from the chat's message box too, where the keyboard usually is in Agents;
-        // Ctrl+E is "end of line" in one on a Mac (the editor's too), so there that one keeps the rules above. Off the Mac Ctrl+E is
-        // the only chord, and the editor counts as the IDE.
-        if ((e.metaKey || (!onMac && inEditor) || !isTyping(e.target)) && !inTerminal) {
-          e.preventDefault();
-          swapMode();
+    void api<{ items: { where: { sid?: string }; putOff?: true }[] }>(who, "/api/needs-you", { method: "POST", body: JSON.stringify({ sids: listed.map((r) => r.sid) }) })
+      .catch(() => null)
+      .then((got) => {
+        // Not what was put off: it's out of every count of what waits on you.
+        const needs = (got?.items ?? []).filter((n) => !n.putOff);
+        const needSids = needs.flatMap((n) => (n.where.sid ? [n.where.sid] : []));
+        if (afterSend) {
+          const to = nextNeeding(needSids, items.map((i) => i.sid), listed.map((r) => r.sid), here);
+          if (to) return void go(to);
+          if (needs.some((n) => n.where.sid !== here)) return navigate(needsPage());
+          return void dispatchEvent(new CustomEvent("friday:notice", { detail: "Sent. Nothing else is waiting on you" }));
         }
-        return;
-      }
-      // ⌘O in Code: Open Folder.
-      if (mod && !e.shiftKey && !e.altKey && k === "o" && isLocal() && getMode() === "code") {
-        e.preventDefault();
-        dispatchEvent(new Event("friday:ide-open-folder"));
-        return;
-      }
-      // ⌘N: a new thread in the open coding session's project (threads.tsx), else a new session (Arun, 2026-11-15, threads).
-      if (mod && !e.shiftKey && !e.altKey && k === "n") {
-        e.preventDefault();
-        const ask = new CustomEvent(NEW_THREAD, { detail: { handled: false } });
-        if (here) dispatchEvent(ask);
-        // In Code, nothing to start here isn't a reason to leave Code for Agents' home (it took the person out of Code).
-        // A coding session's tabs not up yet (it opened a moment ago): its folder from the list, so Home still starts in its project.
-        const folder = here && !isTeamSid(here) ? moveRef.current.recents.find((x) => x.sid === here)?.repos?.[0]?.path : undefined;
-        if (!ask.detail.handled && getMode() !== "code") (folder && setPreset({ folder }), toNewSessionRef.current());
-        return;
-      }
-      // ⌘⇧H: Home, from anywhere (Arun, 2026-12-09: "I need this product to be so easy to use and navigate"; the audit's fix 4: there
-      // was no way Home from a session but New thread). The open-source edition's: the hosted one's ⌘⇧H is a session's History.
-      if (mod && e.shiftKey && !e.altKey && k === "h" && isLocal()) {
-        e.preventDefault();
-        if (getMode() === "code") setViewMode("agents");
-        toNewSessionRef.current();
-        return;
-      }
-      // ⌘⇧Y: everything waiting on you, in one queue (NeedsYou.tsx).
-      if (mod && e.shiftKey && !e.altKey && k === "y" && !isLocal()) {
-        e.preventDefault();
-        navigate({ kind: "needs" });
-        return;
-      }
-      // ⌘⇧U: the next session that waits on you, after this one, round to the first (as cmux binds it). What waits is the Needs you
-      // page's list, the one the Board and Home count too; nothing waiting is said, not a key that does nothing (audit REST-2).
-      if (mod && e.shiftKey && !e.altKey && k === "u") {
-        e.preventDefault();
-        const { recents: listed, identity: who } = moveRef.current;
-        void api<{ items: { where: { sid?: string }; putOff?: true }[] }>(who, "/api/needs-you", { method: "POST", body: JSON.stringify({ sids: listed.map((r) => r.sid) }) })
-          .catch(() => null)
-          .then((got) => {
-            // Not what was put off: it's out of every count of what waits on you.
-            const needs = (got?.items ?? []).filter((n) => !n.putOff);
-            const sids = [...new Set([...needs.flatMap((n) => (n.where.sid ? [n.where.sid] : [])), ...items.map((i) => i.sid)])].filter((sid) => listed.some((r) => r.sid === sid));
-            if (sids.length) return void go(sids[(sids.indexOf(here) + 1) % sids.length]);
-            // Waiting, but not in a session of the list (a teammate's ask, a review): the page that has it.
-            if (needs.length) return navigate(needsPage());
-            dispatchEvent(new CustomEvent("friday:notice", { detail: "Nothing is waiting on you" }));
-          });
-        return;
-      }
-      // ⌘K opens the palette, as every tool of this kind binds it (Arun, 2026-10-25, after T3 Code, Orca and MonoCode). It used
-      // to mean "new session" alone; that is the palette's first row, so ⌘K then Enter still starts one, and typing a task into it
-      // offers to start a session with those words. ⌘⇧P too, the way every editor binds it.
-      if (mod && ((e.shiftKey && k === "p") || (!e.shiftKey && k === "k"))) {
-        e.preventDefault();
-        setPalette((v) => !v);
-      } else if (mod && e.shiftKey && k === "f") {
-        e.preventDefault();
-        setSearch((v) => !v);
-      } else if (mod && !e.altKey && k === "b") {
+        const sids = [...new Set([...needSids, ...items.map((i) => i.sid)])].filter((sid) => listed.some((r) => r.sid === sid));
+        if (sids.length) return void go(sids[(sids.indexOf(here) + 1) % sids.length]);
+        // Waiting, but not in a session of the list (a teammate's ask, a review): the page that has it.
+        if (needs.length) return navigate(needsPage());
+        dispatchEvent(new CustomEvent("friday:notice", { detail: "Nothing is waiting on you" }));
+      });
+  };
+  const goNextRef = useRef(goNextNeeding);
+  goNextRef.current = goNextNeeding;
+  useEffect(() => {
+    const onGoNext = () => goNextRef.current(true);
+    addEventListener(GO_NEXT_EVENT, onGoNext);
+    return () => removeEventListener(GO_NEXT_EVENT, onGoNext);
+  }, []);
+  // The app's own keys, by the actions of the shortcut table (keybindings/model.ts): which key is which is the table's and the
+  // person's own rules', so each branch below is one action, and what each does is what the key did before the table.
+  useKeyAction(
+    ["session.goto.1", "session.goto.2", "session.goto.3", "session.goto.4", "session.goto.5", "session.goto.6", "session.goto.7", "session.goto.8", "session.goto.9", "session.recent", "mode.swap", "ide.openFolder", "thread.new", "home.open", "needs.open", "session.nextWaiting", "palette.toggle", "search.toggle", "sidebar.toggle", "doc.toggle", "shortcuts.open"],
+    (e, id) => {
+      const { items, here } = moveRef.current;
+      /** Into a session of this person's list, by its id. */
+      const go = (sid: string | undefined) => {
+        const r = sid ? moveRef.current.recents.find((x) => x.sid === sid) : undefined;
+        if (r) navigate({ kind: "session", sid: r.sid, invite: r.invite });
+        return !!r;
+      };
+      switch (id) {
+        // ⌘⌥1–9: the sidebar's sessions, in the order it shows them (⌘1–4 are a session's panels). Each session once: one waiting on
+        // you shows in Needs you and again in its group, and ⌘⌥1 and ⌘⌥2 both opened it (Arun, 2026-10-28: "TEST EVERYTHING… EVERY
+        // INTERACTION, EVERY VISUAL"). Not AltGr (2026-11-02 review): the table's matcher leaves it out.
+        case "session.goto.1": case "session.goto.2": case "session.goto.3": case "session.goto.4": case "session.goto.5":
+        case "session.goto.6": case "session.goto.7": case "session.goto.8": case "session.goto.9": {
+          const sids = [...new Set([...document.querySelectorAll<HTMLElement>(".dass-row[data-sid]")].filter((el) => el.offsetParent !== null).map((el) => el.dataset.sid!))];
+          if (go(sids[Number(id.slice(-1)) - 1])) e.preventDefault();
+          return;
+        }
+        // Ctrl+Tab: back to the session you were in before this one, as an editor flips between its last two files; ⇧ goes on
+        // down the list of the ones you've been in.
+        case "session.recent": {
+          const seen = visited.current.filter((x) => x !== here && moveRef.current.recents.some((r) => r.sid === x));
+          const fallback = moveRef.current.recents.filter((r) => r.sid !== here).sort((a, b) => b.openedAt - a.openedAt).map((r) => r.sid);
+          const order = [...seen, ...fallback.filter((x) => !seen.includes(x))];
+          if (go(e.shiftKey ? order[order.length - 1] : order[0])) e.preventDefault();
+          return;
+        }
+        // ⌘E: Agents or Code (open-source edition). Not while typing in a box (the chat's, a search field), but the editor is
+        // typing too and is where it is most wanted, so it counts as the IDE; and off the Mac Ctrl+E is the shell's "end of line",
+        // so it is left to the terminal.
+        case "mode.swap": {
+          const t = e.target instanceof Element ? e.target : null;
+          const inEditor = !!t?.closest(".cm-editor");
+          const inTerminal = !!t?.closest(".xterm") && !e.metaKey;
+          const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+          // ⌘E (Meta) means nothing to a text box, so it works from the chat's message box too, where the keyboard usually is in Agents;
+          // Ctrl+E is "end of line" in one on a Mac (the editor's too), so there that one keeps the rules above. Off the Mac Ctrl+E is
+          // the only chord, and the editor counts as the IDE.
+          if ((e.metaKey || (!mac && inEditor) || !isTyping(e.target)) && !inTerminal) {
+            e.preventDefault();
+            swapMode();
+          }
+          return;
+        }
+        // ⌘O in Code: Open Folder.
+        case "ide.openFolder":
+          e.preventDefault();
+          dispatchEvent(new Event("friday:ide-open-folder"));
+          return;
+        // ⌘N: a new thread in the open coding session's project (threads.tsx), else a new session (Arun, 2026-11-15, threads).
+        case "thread.new": {
+          e.preventDefault();
+          const ask = new CustomEvent(NEW_THREAD, { detail: { handled: false } });
+          if (here) dispatchEvent(ask);
+          // In Code, nothing to start here isn't a reason to leave Code for Agents' home (it took the person out of Code).
+          // A coding session's tabs not up yet (it opened a moment ago): its folder from the list, so Home still starts in its project.
+          const folder = here && !isTeamSid(here) ? moveRef.current.recents.find((x) => x.sid === here)?.repos?.[0]?.path : undefined;
+          if (!ask.detail.handled && getMode() !== "code") (folder && setPreset({ folder }), toNewSessionRef.current());
+          return;
+        }
+        // ⌘⇧H: Home, from anywhere (Arun, 2026-12-09: "I need this product to be so easy to use and navigate"; the audit's fix 4: there
+        // was no way Home from a session but New thread). The open-source edition's: the hosted one's ⌘⇧H is a session's History.
+        case "home.open":
+          e.preventDefault();
+          if (getMode() === "code") setViewMode("agents");
+          toNewSessionRef.current();
+          return;
+        // ⌘⇧Y: everything waiting on you, in one queue (NeedsYou.tsx).
+        case "needs.open":
+          e.preventDefault();
+          navigate({ kind: "needs" });
+          return;
+        // ⌘⇧U: the next session that waits on you, after this one, round to the first (as cmux binds it). What waits is the Needs you
+        // page's list, the one the Board and Home count too; nothing waiting is said, not a key that does nothing (audit REST-2).
+        case "session.nextWaiting":
+          e.preventDefault();
+          goNextRef.current(false);
+          return;
+        // ⌘K opens the palette, as every tool of this kind binds it (Arun, 2026-10-25, after T3 Code, Orca and MonoCode). It used
+        // to mean "new session" alone; that is the palette's first row, so ⌘K then Enter still starts one, and typing a task into it
+        // offers to start a session with those words. ⌘⇧P too, the way every editor binds it.
+        case "palette.toggle":
+          e.preventDefault();
+          setPalette((v) => !v);
+          return;
+        case "search.toggle":
+          e.preventDefault();
+          setSearch((v) => !v);
+          return;
         // Not ⌘⌥B: that's Code's chat column (VsCodeView), and it flipped Agents' sidebar too, saved, each time.
-        e.preventDefault();
-        setLayout({ sidebarCollapsed: !layoutRef.current.sidebarCollapsed });
-      } else if (mod && e.key === ".") {
-        e.preventDefault();
-        setLayout({ docOpen: !layoutRef.current.docOpen });
-      } else if (!mod && e.key === "?" && !isTyping(e.target)) {
-        setShortcuts(true);
+        case "sidebar.toggle":
+          e.preventDefault();
+          setLayout({ sidebarCollapsed: !layoutRef.current.sidebarCollapsed });
+          return;
+        case "doc.toggle":
+          e.preventDefault();
+          setLayout({ docOpen: !layoutRef.current.docOpen });
+          return;
+        case "shortcuts.open":
+          setShortcuts(true);
+          return;
       }
-    };
+    },
+  );
+  useEffect(() => {
     // A new thread in a project's folder, from ⌘N, ⌘T or a + anywhere: Home's box with the folder picked, the one new-thread screen
     // (Arun, 2026-12-09: "I need this product to be so easy to use and navigate"; the audit's fix 7: a session's popover offered other
     // choices than Home's box did).
@@ -1295,18 +1350,13 @@ export function App() {
     const onPalette = () => setPalette(true);
     const onSearch = () => setSearch(true);
     addEventListener("friday:search", onSearch);
-    const onShortcuts = () => setShortcuts(true);
     // The sidebar's own fold button, in a browser (Sidebar.tsx).
     const onFold = () => setLayout({ sidebarCollapsed: true });
     addEventListener("friday:fold-sidebar", onFold);
-    addEventListener("keydown", onKey);
     addEventListener("friday:palette", onPalette);
-    addEventListener("friday:shortcuts", onShortcuts);
     return () => {
-      removeEventListener("keydown", onKey);
       removeEventListener("friday:palette", onPalette);
       removeEventListener("friday:search", onSearch);
-      removeEventListener("friday:shortcuts", onShortcuts);
       removeEventListener("friday:fold-sidebar", onFold);
       removeEventListener(NEW_THREAD_HOME, onNewThreadHome);
     };
@@ -1354,7 +1404,7 @@ export function App() {
     return () => ((gone = true), stop?.());
   }, [identity.id]); // eslint-disable-line react-hooks/exhaustive-deps
   // What a coding session's thread tabs read (threads.tsx): how each session stands, the list, and adding to it.
-  const threadsData = useMemo(() => ({ attention, recents, remember, ring: (sid: string, active: boolean) => <ThreadRing attention={attention} sid={sid} active={active} /> }), [attention, recents, remember]);
+  const threadsData = useMemo(() => ({ attention, recents, remember, dropped: (sid: string) => dropped.current.has(sid), ring: (sid: string, active: boolean) => <ThreadRing attention={attention} sid={sid} active={active} /> }), [attention, recents, remember]);
   // A fork is filed straight under the chat it came from (the list is newest first, so one tick older); forkSession opens it.
   useEffect(() => {
     const on = (e: Event) => {
@@ -1395,16 +1445,10 @@ export function App() {
     // The project's audit log, from a session's ⌘K: every checked run of the threads of that session's project.
     const audit = (e: Event) => setAuditOf((e as CustomEvent<{ sid?: string }>).detail?.sid ?? null);
     window.addEventListener("friday:audit", audit);
-    // Land it and Release, from ⌘K or a Captain's finished task: a project folder's pages.
-    const page = (e: Event) => {
-      const d = (e as CustomEvent<{ kind?: string; root?: string; pick?: string }>).detail;
-      if (d?.kind === "land" || d?.kind === "release") navigate({ kind: d.kind, ...(d.root ? { root: d.root } : {}), ...(d.kind === "land" && d.pick ? { pick: d.pick } : {}) });
-    };
-    window.addEventListener("friday:land-page", page);
     // Something waiting on you that isn't a session of the list (Home's row for a workflow at its Your OK): where it is answered.
     const needs = () => navigate(needsPage());
     window.addEventListener("friday:open-needs", needs);
-    return () => (window.removeEventListener("friday:open-session", on), window.removeEventListener("friday:open-needs", needs), window.removeEventListener("friday:audit", audit), window.removeEventListener("friday:land-page", page));
+    return () => (window.removeEventListener("friday:open-session", on), window.removeEventListener("friday:open-needs", needs), window.removeEventListener("friday:audit", audit));
   }, [navigate]);
   // A Code chat sent to Agents (ide/send-to-agents.tsx): filed in Agents' recents now it isn't Code's, and opened there when asked.
   useEffect(() => {
@@ -1442,6 +1486,8 @@ export function App() {
       return next;
     });
   const dropRecents = (sids: string[]) => {
+    // Not filed back by a parent's view while this app runs (threads-data.ts `dropped`).
+    for (const sid of sids) dropped.current.add(sid);
     // A session that leaves Agents' list takes its link in Code with it (a "From Agents" tab, a row in Code's history).
     sids.forEach(dropLinkedChat);
     setRecents((prev) => {
@@ -1473,6 +1519,7 @@ export function App() {
     const at = recents.findIndex((x) => x.sid === sid);
     const row = recents[at];
     deleting.current.add(sid);
+    dropped.current.add(sid);
     setRecents((prev) => {
       const next = prev.filter((x) => x.sid !== sid);
       if (next.length === prev.length) return prev;
@@ -1484,6 +1531,7 @@ export function App() {
       await api(identity, `/api/sessions/${encodeURIComponent(sid)}/delete`, { method: "POST", body: "{}" });
     } catch (e) {
       deleting.current.delete(sid);
+      dropped.current.delete(sid);
       if (row)
         setRecents((prev) => {
           if (prev.some((x) => x.sid === sid)) return prev;
@@ -1777,16 +1825,6 @@ export function App() {
     addEventListener("friday:work", on);
     return () => removeEventListener("friday:work", on);
   }, []);
-  // Code's "New chat": the empty box in its own column, never Agents' new-session page.
-  useEffect(() => {
-    if (!isLocal()) return;
-    const on = (e: Event) => {
-      const folder = (e as CustomEvent<{ folder?: string }>).detail?.folder;
-      if (folder) showCodeChat(folder, "new");
-    };
-    addEventListener("friday:ide-new-session", on);
-    return () => removeEventListener("friday:ide-new-session", on);
-  }, []);
   // A page's empty state's way in (Land, Release; the polish pass, 2026-12-10): the new-thread box, as the sidebar's New thread.
   useEffect(() => {
     const on = () => toNewSessionRef.current();
@@ -2057,7 +2095,7 @@ export function App() {
           activeSid={activeSid}
           // The New teammate page is the Crew's: the sidebar stays as it is on the Crew's home.
           // Land it and Release are a session's own pages: the sidebar stays on the sessions list.
-          view={route.kind === "new-teammate" ? "home" : route.kind === "land" || route.kind === "release" ? "session" : route.kind === "board" && route.sessions && isLocal() ? "sessions-board" : route.kind}
+          view={route.kind === "new-teammate" ? "home" : route.kind === "release" ? "session" : route.kind === "board" && route.sessions && isLocal() ? "sessions-board" : route.kind === "board" && route.tickets && isLocal() ? "sessions-board" : route.kind}
           draftProject={route.kind === "home" ? route.projectId : undefined}
           onNew={(projectId) => newIn(projectId)}
           onOpen={(r) => navigate({ kind: "session", sid: r.sid, invite: r.invite })}
@@ -2186,17 +2224,15 @@ export function App() {
           </ThreadsCtx.Provider>
         ) : route.kind === "automations" ? (
           automations()
-        ) : route.kind === "land" || route.kind === "release" ? (
-          route.kind === "land" ? (
-            <LandPage identity={identity} root={route.root} pick={route.pick} recents={recents} onPick={(root) => navigate({ kind: "land", root })} />
-          ) : (
-            <ReleasePage identity={identity} root={route.root} recents={recents} onPick={(root) => navigate({ kind: "release", root })} />
-          )
+        ) : route.kind === "release" ? (
+          <ReleasePage identity={identity} root={route.root} recents={recents} onPick={(root) => navigate({ kind: "release", root })} />
         ) : route.kind === "board" ? (
           ((board: (embedded?: boolean) => ReactNode) =>
             // The sessions board is the Sessions place's own page now, not a view inside Captains (Arun, 2026-12-09: "I need this
             // product to be so easy to use and navigate"; the audit's fix 5: nobody would look under a rocket for it).
-            isLocal() && route.sessions ? (
+            isLocal() && route.tickets ? (
+              <TicketsPage identity={identity} />
+            ) : isLocal() && route.sessions ? (
               board()
             ) : isLocal() ? (
               <CaptainsPage
@@ -2336,7 +2372,7 @@ export function App() {
               toNewSession();
               setTimeout(() => document.getElementById("code-input")?.focus(), 0);
             },
-            goto: (where) => (inCode && setViewMode("agents"), where === "settings" && askPage("settings-search"), navigate(where === "settings" ? { kind: "settings", section: settingsSection(null) } : where === "sessions-board" ? { kind: "board", sessions: true } : { kind: where })),
+            goto: (where) => (inCode && setViewMode("agents"), where === "settings" && askPage("settings-search"), navigate(where === "settings" ? { kind: "settings", section: settingsSection(null) } : where === "sessions-board" ? { kind: "board", sessions: true } : where === "tickets" ? { kind: "board", tickets: true } : { kind: where })),
             home: () => (inCode && setViewMode("agents"), toNewSession()),
             toggleSidebar: () => setLayout({ sidebarCollapsed: !layoutRef.current.sidebarCollapsed }),
             showShortcuts: () => setShortcuts(true),
@@ -2375,21 +2411,13 @@ export function App() {
 }
 
 
+/** The "?" sheet, loaded when it is first asked for (keybindings/ShortcutList.tsx): it carries the rows' names and the table's keys. */
+const ShortcutsModalLazy = lazy(() => import("./keybindings/ShortcutsModal.js"));
 function ShortcutsModal({ onClose }: { onClose: () => void }) {
-  const ref = useRef<HTMLDivElement>(null);
-  useDismiss(ref, onClose);
   return (
-    <div className="overlay">
-      <div className="modal shortcuts" ref={ref} role="dialog" aria-modal="true" aria-label="Keyboard shortcuts">
-        <div className="pop-head">
-          <h2>Keyboard shortcuts</h2>
-          <button className="icon-btn tiny" aria-label="Close" onClick={onClose}>
-            <Icon name="x" size={14} />
-          </button>
-        </div>
-        <ShortcutList />
-      </div>
-    </div>
+    <Suspense fallback={null}>
+      <ShortcutsModalLazy onClose={onClose} />
+    </Suspense>
   );
 }
 

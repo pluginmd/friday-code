@@ -6,7 +6,7 @@
  *
  */
 import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactElement } from "react";
-import { TargetIcon } from "lucide-react";
+import { LockIcon, TargetIcon } from "lucide-react";
 import { ArrowDownIcon, ArrowUpIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, FileIcon, PencilIcon, FolderGit2Icon, GitPullRequestIcon, PlusIcon, RefreshCwIcon, XIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -26,15 +26,22 @@ import { fallbacksOf, MAX_BACKUPS, type Fallback } from "../teammate-backups.js"
 import { ENGINE_TOOLS } from "../types.js";
 import { installedOn } from "./local.js";
 import { isLocal } from "./edition.js";
+import { needsOf } from "../mate-setup.js";
 import { describeCheckIn } from "../teammate-checkins.js";
 import { SkillsPanel, usable, useSkills } from "./CrewSkills.js";
 import { askRemove } from "./mate-menu.js";
 import { DecisionsPage } from "./DecisionsPage.js";
 import { MateOvernight } from "./MateOvernight.js";
+import { MateRules } from "./MateRules.js";
+// When it speaks up (MateSpeaks.tsx), loaded when its page opens: the session screen's bundle has a budget (test/client-bundle.test.ts).
+const MateLibrary = lazy(() => import("./MateLibrary.js").then((m) => ({ default: m.MateLibrary })));
+const MateSpeaks = lazy(() => import("./MateSpeaks.js").then((m) => ({ default: m.MateSpeaks })));
+import { INITIATIVE_NAMES, initiativeOf } from "../mate-initiative-words.js";
 import { MateRoutines } from "./MateRoutines.js";
 // Its wakes, loaded when their page opens: the session screen's bundle has a budget (test/client-bundle.test.ts).
 const MateWakes = lazy(() => import("./MateWakes.js"));
 import { goalsNowWords } from "../teammate-goals.js";
+import { LOCKED, LOCKED_WORDS, MAX_OWN_RULES, UNLOCKED_WORDS, type Lock } from "../crew-access.js";
 import { MateMemory } from "./MateMemory.js";
 // What it reads and its memory's history (MateKnowledge.tsx): loaded when its page opens.
 const MateKnowledge = lazy(() => import("./MateKnowledge.js").then((m) => ({ default: m.MateKnowledge })));
@@ -45,6 +52,8 @@ import { base, Face, foldersOf, markOf, mateOn, mateStatus, MATE_CATS, modelLabe
 import { setMateTab, useMateTab, type MateTab } from "./mate-tab.js";
 // A crew mate's apps (mate-apps.tsx): loaded when its page opens, with the directory's marks it shows.
 const MateAppsPage = lazy(() => import("./mate-apps.js").then((x) => ({ default: x.MateAppsPage })));
+/** What it still needs for its job (mate-apps.tsx MateNeeds): loaded only for a job whose words ask for something (mate-setup.ts). */
+const MateNeeds = lazy(() => import("./mate-apps.js").then((x) => ({ default: x.MateNeeds })));
 /** The Apps row's words, as mate-apps.tsx appsNow says them, kept here so the row needs nothing loaded. */
 const appsNow = (m: { apps?: Record<string, unknown> }) => (!m.apps ? "All apps" : Object.keys(m.apps).length ? `${Object.keys(m.apps).length} ${Object.keys(m.apps).length === 1 ? "app" : "apps"}` : "None");
 // A crew mate's goals (MateGoals.tsx), loaded when its page opens.
@@ -68,8 +77,8 @@ let nextCat: MateCat = "profile";
 export const openMateSettings = (lane: string, cat: MateCat = "profile") => ((nextCat = cat), setMateTab(lane, "settings"));
 
 /** What a settings row opens: one of its categories, or its memory or skills, as a page of the panel. */
-type MatePage = MateCat | "memory" | "knowledge" | "skills" | "look" | "activity" | "results" | "fallbacks" | "spend" | "decisions" | "apps" | "wakes" | "goals" | "overnight" | Shared;
-const PAGE_LABEL: Record<MatePage, string> = { ...Object.fromEntries(MATE_CATS.map((c) => [c.id, c.label])), tool: "Model", memory: "Memory", knowledge: "Knowledge", skills: "Skills", look: "Face", activity: "Activity", results: "Results", fallbacks: "Fallbacks", spend: "Spend", decisions: "Decisions", overnight: "While away", apps: "Apps", wakes: "Wakes on", goals: "Goals", own: "Goals", knows: "Knows", auto: "Automations", perms: "Permissions", place: "Where it works", usage: "Usage and limits" } as Record<MatePage, string>;
+type MatePage = MateCat | "memory" | "knowledge" | "skills" | "look" | "activity" | "results" | "fallbacks" | "spend" | "decisions" | "apps" | "wakes" | "goals" | "overnight" | "rules" | "speaks" | "library" | Shared;
+const PAGE_LABEL: Record<MatePage, string> = { ...Object.fromEntries(MATE_CATS.map((c) => [c.id, c.label])), tool: "Model", memory: "Memory", knowledge: "Knowledge", skills: "Skills", look: "Face", activity: "Activity", results: "Results", fallbacks: "Fallbacks", spend: "Spend", decisions: "Decisions", overnight: "While away", rules: "Rules", speaks: "Speaks up", library: "Library", apps: "Apps", wakes: "Wakes on", goals: "Goals", own: "Goals", knows: "Knows", auto: "Automations", perms: "Permissions", place: "Where it works", usage: "Usage and limits" } as Record<MatePage, string>;
 /**
  * Rows that were two of the same thing, one page each with its two halves side by side (Arun, 2026-11-30: "reworking the profile
  * side panel as well... removing stuff that may be redundant or not important"): what it reads and what it remembers, its
@@ -81,7 +90,7 @@ type Shared = "knows" | "auto" | "perms" | "place" | "usage" | "own";
 const SHARED: Record<Shared, [MatePage, string][]> = {
   knows: [["knowledge", "Knowledge"], ["memory", "Memory"]],
   auto: [["checkins", "Schedules"], ["wakes", "Wakes"]],
-  perms: [["access", "Access"], ["decisions", "Without asking"]],
+  perms: [["access", "Access"], ["rules", "Rules"], ["decisions", "Without asking"]],
   own: [["goals", "Goals"], ["overnight", "While away"]],
   place: [["where", "Folders"], ["computer", "Computer"]],
   usage: [["spend", "Spend"], ["budget", "Limits"]],
@@ -128,34 +137,43 @@ export function MateSettingsBody({ identity, lane }: { identity: Identity; lane:
   const auto = [onOf(sched) ? nOf(onOf(sched), "schedule") : "", onOf(wakes) ? nOf(onOf(wakes), "wake") : ""].filter(Boolean).join(" · ");
   const groups: { name: string; rows: Row[] }[] = [
     {
-      name: "How it works",
+      name: "Brain",
       rows: [
         { id: "tool", label: "Model", icon: <Icon name="bulb" size={16} />, ...(m.tool === "friday" ? {} : { mark: <EngineMark tool={m.tool} size={13} /> }), now: `${toolName(m.tool)} · ${modelLabel(m.tool, m.model)}${fb[0] ? `, then ${ENGINE_NAMES[fb[0].tool]}` : ""}` },
         // What it was given to read and what it remembers (MateKnowledge.tsx, MateMemory); the hosted crew keeps no knowledge here.
         { id: "knows", label: "Knows", icon: <Icon name="book" size={16} />, ...(isLocal() && m.knowledge?.length ? { now: nOf(m.knowledge.length, "source") } : {}) },
         { id: "skills", label: "Skills", icon: <Icon name="skills" size={16} />, ...(mine ? { now: String(mine) } : {}) },
+        // What it made, the files, pages and links, grouped by when (MateLibrary.tsx; spec 28, behaviour 10).
+        ...(isLocal() ? [{ id: "library" as const, label: "Library", icon: <Icon name="folder" size={16} /> }] : []),
       ],
     },
     {
-      name: "What it does on its own",
+      name: "On its own",
       rows: [
         // What it works toward on its own (teammate-goals.ts; Arun, 2026-11-30), and what it may do while you're away, on one page:
         // "1 on track · 2 overnight".
         { id: "own", label: "Goals", icon: <TargetIcon size={16} strokeWidth={1.5} />, now: [m.goals?.some((g) => !g.done) ? goalsNowWords(m.goals) : "", m.overnight?.length ? `${m.overnight.length} overnight` : ""].filter(Boolean).join(" · ") || "None" },
         // Its schedules (Routines) and what wakes it when something happens (MateWakes.tsx), on one page.
         { id: "auto", label: "Automations", icon: <Icon name="automations" size={16} />, now: auto || "None" },
+        // When it writes first (MateSpeaks.tsx; spec 28, behaviour 1): only when asked, when something needs you, or it offers work too.
+        ...(isLocal() ? [{ id: "speaks" as const, label: "Speaks up", icon: <Icon name="bell" size={16} />, now: INITIATIVE_NAMES[initiativeOf(m)] }] : []),
       ],
     },
     {
-      name: "What it may do",
+      name: "Rules",
       rows: [
         // How far it goes, and what it may do now without asking (DecisionsPage.tsx).
-        { id: "perms", label: "Permissions", icon: <Icon name="shield" size={16} />, now: `${ACCESS[m.mode ?? "full"].label}${m.trust?.length ? ` · ${m.trust.length} without asking` : ""}` },
+        { id: "perms", label: "Permissions", icon: <Icon name="shield" size={16} />, now: `${m.access === "full" ? "Full access" : m.mode && m.mode !== "full" ? ACCESS[m.mode].label : "Auto"}${m.trust?.length ? ` · ${m.trust.length} without asking` : ""}` },
         // The apps it may use, each at Read, Draft or Act (mate-apps.tsx; Arun, 2026-11-30).
         ...(isLocal() ? [{ id: "apps" as const, label: "Apps", icon: <Icon name="plug" size={16} />, now: appsNow(m) }] : []),
         { id: "place", label: "Where it works", icon: <Icon name="folder" size={16} />, now: `${dirs.length ? nOf(dirs.length + 1, "folder") : "Its folder"} · ${computer ? `${computer.label}${computer.connected ? "" : " (away)"}` : "this computer"}` },
+      ],
+    },
+    {
+      name: "Usage",
+      rows: [
         // What it spent (SpendPage.tsx) and its caps and hours.
-        { id: "usage", label: "Usage and limits", icon: <Icon name="usage" size={16} />, now: m.budget?.tokens ? `${shortTokens(m.budget.tokens)} tokens a day` : m.budget?.usd ? `$${m.budget.usd} a day` : today?.tokens ? `${shortTokens(today.tokens)} tokens today` : "No caps" },
+        { id: "usage", label: "Usage and limits", icon: <Icon name="usage" size={16} />, now: m.budget?.tokens ? `${shortTokens(today?.tokens ?? 0)} of ${shortTokens(m.budget.tokens)} today` : m.budget?.usd ? `$${m.budget.usd} a day` : today?.tokens ? `${shortTokens(today.tokens)} tokens today` : "No caps" },
       ],
     },
   ];
@@ -206,6 +224,16 @@ export function MateSettingsBody({ identity, lane }: { identity: Identity; lane:
       </Suspense>
     ) : page === "overnight" ? (
       <MateOvernight identity={identity} id={m.id} name={m.name} />
+    ) : page === "library" ? (
+      <Suspense fallback={<SkeletonLines lines={5} />}>
+        <MateLibrary identity={identity} id={m.id} name={m.name} />
+      </Suspense>
+    ) : page === "speaks" ? (
+      <Suspense fallback={<SkeletonLines lines={4} />}>
+        <MateSpeaks identity={identity} id={m.id} name={m.name} />
+      </Suspense>
+    ) : page === "rules" ? (
+      <MateRules identity={identity} id={m.id} name={m.name} />
     ) : page === "decisions" ? (
       <DecisionsPage identity={identity} id={m.id} name={m.name} />
     ) : (
@@ -227,8 +255,9 @@ export function MateSettingsBody({ identity, lane }: { identity: Identity; lane:
       </section>
     );
   return (
-    <section className="msd msd-home" aria-label={`${m.name}'s profile`}>
+    <section className="msd msd-home msd-mate" aria-label={`${m.name}'s profile`}>
       <MateWords key={m.id} identity={identity} lane={lane} onFace={() => setOpen("look")} status={s.line} />
+      <MateHomeTop identity={identity} lane={lane} onResults={() => setOpen("results")} />
       {groups.map((g) => (
         <div key={g.name} className="msd-group">
           <h3 className="msd-group-name">{g.name}</h3>
@@ -248,6 +277,19 @@ export function MateSettingsBody({ identity, lane }: { identity: Identity; lane:
                 </button>
               </li>
             ))}
+            {/* Its schedules turn on and off where they stand (MateRoutines.tsx flip), without opening the page. */}
+            {g.name === "On its own" &&
+              sched.slice(0, 3).map((c) => (
+                <li key={c.id} className="msd-switch-row">
+                  <span className="msd-row-label">{c.name || "Routine"}</span>
+                  <Switch label={`${c.name || "Routine"} on`} on={!c.off} onChange={(on) => void api(identity, `/api/teammates/${m.id}`, { method: "PATCH", body: JSON.stringify({ checkins: [...sched.map((x) => (x.id === c.id ? { ...x, off: on ? undefined : (true as const) } : x)), ...wakes] }), headers: { "Content-Type": "application/json" } }).then(() => refreshTeam(identity))} />
+                </li>
+              ))}
+            {g.name === "Usage" && m.budget?.tokens ? (
+              <li className="msd-meter" aria-label={`${shortTokens(today?.tokens ?? 0)} of ${shortTokens(m.budget.tokens)} tokens today`}>
+                <span style={{ width: `${Math.min(100, Math.round(((today?.tokens ?? 0) / m.budget.tokens) * 100))}%` }} />
+              </li>
+            ) : null}
           </ul>
         </div>
       ))}
@@ -304,7 +346,7 @@ function MateWords({ identity, lane, onFace, status }: { identity: Identity; lan
     <>
       <div className="msd-id">
         <button type="button" className="msd-id-face" onClick={onFace} aria-label={`Change ${m.name}'s face`} title="Change its face">
-          <Face seed={m.look ?? m.name} size={52} />
+          <Face seed={m.look ?? m.name} size={68} />
           <span className="msd-id-pencil" aria-hidden="true">
             <PencilIcon />
           </span>
@@ -342,9 +384,108 @@ function MateWords({ identity, lane, onFace, status }: { identity: Identity; lan
           What {m.name} does{kept === "role" && <em role="status"> · Saved</em>}
         </label>
         <Textarea id={`${uid}-role`} value={role} maxLength={4000} rows={3} placeholder="Keeps an eye on competitors, writes the weekly update, and takes the busywork I hand over." onChange={(e) => setRole(e.target.value)} onBlur={() => void keep("role", role)} aria-invalid={err?.field === "role"} />
-        {err?.field === "role" ? <small className="msd-err" role="alert">{err.text}</small> : <small>Read with every message it gets. Kept when you click away.</small>}
+        {err?.field === "role" ? <small className="msd-err" role="alert">{err.text}</small> : null}
       </div>
     </>
+  );
+}
+
+/**
+ * The top of a crew mate's profile under its name (Arun, 2026-12-12: "more detailed and intuitive and nicer and have more controls
+ * and features but streamlined"): how far it may go in one switch, and what it handed in this week.
+ */
+function MateHomeTop({ identity, lane, onResults }: { identity: Identity; lane: string; onResults: () => void }) {
+  const m = mateOn(lane)!;
+  const { runs } = useRuns(identity, m.id);
+  const [err, setErr] = useState("");
+  const save = (body: Record<string, unknown>) => (setErr(""), void api(identity, `/api/teammates/${m.id}`, { method: "PATCH", body: JSON.stringify(body), headers: { "Content-Type": "application/json" } }).then(() => refreshTeam(identity)).catch((e: Error) => setErr(e.message || "That didn't save. Try again.")));
+  // Auto or Full access (crew-access.ts; Arun, 2026-12-12 approved mock): both let it change files and run commands; Read only and
+  // Asks first stay on its Permissions page.
+  const [ask, confirmUI] = useConfirm();
+  const access = m.access === "full" ? "full" : "auto";
+  const unlocked = m.unlocked ?? [];
+  const setLock = (k: Lock, open: boolean) => save({ unlocked: open ? [...unlocked, k] : unlocked.filter((x) => x !== k) });
+  // The person's own rules, in their words (the mock's "Your rules" and "Add a rule"): told to the mate with every message.
+  const own = m.ownRules ?? [];
+  const [adding, setAdding] = useState<string | null>(null);
+  const addRule = () => {
+    const r = (adding ?? "").replace(/\s+/g, " ").trim();
+    setAdding(null);
+    if (r && !own.includes(r)) save({ ownRules: [...own, r] });
+  };
+  const handed = runs ? runs.filter((r) => r.proof).length : null;
+  const prs = runs ? new Set(runs.flatMap((r) => prsIn(r.said))).size : null;
+  const files = runs ? new Set(runs.flatMap((r) => r.files)).size : null;
+  return (
+    <div className="msd-top">
+      <Segmented className="msd-access" value={access} options={[["auto", "Auto"], ["full", "Full access"]]} onChange={(v) => save({ access: v, ...(m.mode && m.mode !== "full" ? { mode: "full" } : {}) })} />
+      {err && <small className="msd-err" role="alert">{err}</small>}
+      {access === "full" && (
+        <div className="msd-rules">
+          <p className="msd-sub" style={{ margin: "0 0 10px" }}>{m.name} never asks you. Sends and ships go ahead unless a rule of yours says ask first. Money, keys and deleting are refused until you unlock them, and a merge waits for passing checks.</p>
+          <h3 className="msd-group-name">Locked rules</h3>
+          <ul className="msd-rows">
+            {LOCKED.map((k) => {
+              const open = unlocked.includes(k);
+              return (
+                <li key={k} className="msd-switch-row msd-lock-row" data-open={open ? "" : undefined}>
+                  <LockIcon className="msd-lock" aria-hidden="true" />
+                  <span className="msd-row-label">{open ? UNLOCKED_WORDS[k] : LOCKED_WORDS[k]}</span>
+                  <Button variant="ghost" size="sm" onClick={() => (open ? setLock(k, false) : ask({ title: `Unlock “${LOCKED_WORDS[k]}”?`, body: `On Full access ${m.name} will then ${UNLOCKED_WORDS[k].replace(/^May /, "").toLowerCase()} without asking you.`, action: "Unlock", danger: true, icon: "shield", onConfirm: async () => setLock(k, true) }))}>
+                    {open ? "Lock" : "Unlock"}
+                  </Button>
+                </li>
+              );
+            })}
+          </ul>
+          <h3 className="msd-group-name">Your rules</h3>
+          <ul className="msd-rows">
+            {own.map((r) => (
+              <li key={r} className="msd-switch-row msd-own-rule">
+                <span className="msd-row-label">{r}</span>
+                <Button variant="ghost" size="icon-sm" aria-label={`Remove the rule “${r}”`} title="Remove" onClick={() => save({ ownRules: own.filter((x) => x !== r) })}>
+                  <XIcon aria-hidden="true" />
+                </Button>
+              </li>
+            ))}
+            {adding !== null ? (
+              <li className="msd-switch-row msd-own-rule">
+                <input
+                  className="msd-rule-input"
+                  autoFocus
+                  value={adding}
+                  maxLength={160}
+                  placeholder="Don't touch the deploy scripts"
+                  aria-label="New rule"
+                  onChange={(e) => setAdding(e.target.value)}
+                  onBlur={addRule}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") (e.preventDefault(), setAdding(null));
+                    if (e.key === "Enter" && !e.nativeEvent.isComposing) (e.preventDefault(), addRule());
+                  }}
+                />
+              </li>
+            ) : own.length < MAX_OWN_RULES ? (
+              <li>
+                <button type="button" className="msd-row msd-add-rule" onClick={() => setAdding("")}>
+                  <PlusIcon aria-hidden="true" />
+                  <span className="msd-row-label">Add a rule</span>
+                </button>
+              </li>
+            ) : null}
+          </ul>
+        </div>
+      )}
+      {confirmUI}
+      <button type="button" className="msd-stats" onClick={onResults} aria-label={`This week: ${handed ?? 0} handed in, ${prs ?? 0} pull requests, ${files ?? 0} files changed. Open its results`}>
+        {([[handed, "handed in"], [prs, "pull requests"], [files, "files changed"]] as const).map(([n, w]) => (
+          <span key={w} className="msd-stat">
+            <b>{n ?? "–"}</b>
+            <i>{w}</i>
+          </span>
+        ))}
+      </button>
+    </div>
   );
 }
 
@@ -713,11 +854,8 @@ export function MateTitle({ identity, lane, notify }: { identity: Identity; lane
   ];
   return (
     <div className="mt-title">
-      <span className="mt-face" title={`${m.name} · ${freeLine(m, s)}`}>
-        <Face seed={m.look ?? m.name} size={22} status={m.status} lead={t.lead === m.lane} />
-      </span>
-      <h1 className="mt-name">{m.name}</h1>
-      <MateRing status={m.status} title={freeLine(m, s)} />
+      {/* Its face and name are the pill over its chat now (Teammates.tsx MatePill; Arun, 2026-12-12); the header keeps its threads. */}
+      <h1 className="sr-only">{m.name}</h1>
       {/* Browsing now (MateScreen.tsx): "On screen", and its screen a press away. */}
       <ScreenDot mine={(l) => mateOn(l)?.id === m.id} label show />
       <div className="mt-tabs" role="tablist" aria-label={`${m.name}'s threads`}>
@@ -763,8 +901,19 @@ export function MateHello({ lane, identity, notify, empty }: { lane: string; ide
   if (!m) return null;
   let mine = true;
   const about = (m.role ?? "").split("\n").find((l) => l.trim())?.trim() ?? "";
+  // What its job's words ask for that it hasn't got (an app, a repo, a schedule), each a press away: over the chat too, since its
+  // job is its first message, until it has them.
+  const job = needsOf(m.role ?? "");
+  const how = <p className="mt-hello-how">Ask {m.name} to research something, write it up, plan the work or build it. Start a new thread for each thing you hand over.</p>;
+  const needs = (none: ReactElement | null) =>
+    identity && mine && isLocal() && (job.apps.length || job.code || job.repeats) ? (
+      <Suspense fallback={null}>
+        <MateNeeds identity={identity} lane={lane} onRepo={() => openMateSettings(lane, "where")} onSchedule={() => openMateSettings(lane, "checkins")} none={none} />
+      </Suspense>
+    ) : none;
   return (
     <>
+      {!empty && needs(null)}
       {m.held && identity && mine && (
         <p className="mt-held">
           On hold: {m.name} waits until you lift it.
@@ -781,7 +930,7 @@ export function MateHello({ lane, identity, notify, empty }: { lane: string; ide
           {m.status === "offline" ? (
             <p className="mt-hello-off">{m.name} is offline: its coding tool isn't running. What you write waits until it's back. Right-click {m.name} in the sidebar to restart it.</p>
           ) : (
-            <p className="mt-hello-how">Ask {m.name} to research something, write it up, plan the work or build it. Start a new thread for each thing you hand over.</p>
+            needs(how)
           )}
         </div>
       )}

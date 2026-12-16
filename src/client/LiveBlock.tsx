@@ -4,6 +4,7 @@ import type { CustomRendererProps } from "streamdown";
 import { Guard, GuardLine } from "./guard.js";
 import { Icon } from "./icons.js";
 import { Lightbox } from "./Lightbox.js";
+import { PictureFrame } from "./ChatPictures.js";
 
 /**
  * What an agent shows rather than says: a chart, a diagram, a small app, a picture, drawn live in the conversation.
@@ -355,7 +356,14 @@ function DraftFrame({ kind, code }: { kind: LiveKind; code: string }) {
   latest.current = code;
   useEffect(() => {
     if (!loaded) return;
-    const put = () => frame.current?.contentWindow?.postMessage({ type: "friday-draft", html: kind === "svg" ? draftOf(latest.current).replace(/(<svg\b[^>]*)>/i, '$1 style="max-width:100%;height:auto">') : draftOf(latest.current) }, "*");
+    // Only what is new: the frame sets its whole innerHTML from each one (parsed and laid out again), and a pause in the writing
+    // sent the same page six times a second.
+    let sent: string | undefined;
+    const put = () => {
+      if (latest.current === sent) return;
+      sent = latest.current;
+      frame.current?.contentWindow?.postMessage({ type: "friday-draft", html: kind === "svg" ? draftOf(sent).replace(/(<svg\b[^>]*)>/i, '$1 style="max-width:100%;height:auto">') : draftOf(sent) }, "*");
+    };
     put();
     const t = setInterval(put, 150);
     return () => clearInterval(t);
@@ -383,6 +391,35 @@ function save(name: string, type: string, text: string) {
   setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
 
+/**
+ * A crew mate's bubble that holds a page it shows takes the reply's measure ([data-live]); one that holds only the page drops its
+ * own fill and edge ([data-live="only"], teammates.css). Marked here, not by :has() in the CSS: a :has() on every crew bubble was
+ * re-checked on each streamed word. The same tests it made: any .live-block in the bubble; one that is the only child of the bubble
+ * or of a div right under it. Kept true as words stream in after the page, and once it goes.
+ */
+function markBubble(block: HTMLElement | null) {
+  const bubble = block?.closest<HTMLElement>(".tm-rsp :is(.rsp-say, .rsp-answer)");
+  if (!bubble) return;
+  const sync = () => {
+    const blocks = [...bubble.querySelectorAll<HTMLElement>(".live-block")];
+    const only = blocks.some((b) => {
+      const up = b.parentElement!;
+      return up.childElementCount === 1 && (up === bubble || (up.tagName === "DIV" && up.parentElement === bubble));
+    });
+    const mark = blocks.length ? (only ? "only" : "") : undefined;
+    if (bubble.dataset.live === mark) return;
+    if (mark === undefined) delete bubble.dataset.live;
+    else bubble.dataset.live = mark;
+  };
+  sync();
+  const watch = new MutationObserver(sync);
+  watch.observe(bubble, { childList: true, subtree: true });
+  return () => {
+    watch.disconnect();
+    queueMicrotask(sync);
+  };
+}
+
 /** A fenced ```html, ```svg or ```mermaid block, drawn instead of printed (AnswerParts routes them here). */
 function LiveBlockDrawn({ code, language, isIncomplete }: CustomRendererProps) {
   const kind = (language.toLowerCase() === "svg" ? "svg" : language.toLowerCase() === "mermaid" ? "mermaid" : "html") as LiveKind;
@@ -406,6 +443,8 @@ function LiveBlockDrawn({ code, language, isIncomplete }: CustomRendererProps) {
   // Large, it fills Friday's window, not the screen (Arun, 2026-11-02: "it doesnt load up full screen like completely but like
   // full screen on window size of the app"): the screen's own full screen took the Mac to a space of its own. Esc closes it.
   const bigEl = useRef<HTMLDivElement>(null);
+  const own = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => markBubble(own.current), []);
   const copy = () => {
     void navigator.clipboard?.writeText(code).then(() => {
       setCopied(true);
@@ -462,7 +501,7 @@ function LiveBlockDrawn({ code, language, isIncomplete }: CustomRendererProps) {
   // coding tools them self display whatever they do on the chat"); a diagram only once whole, as half of one doesn't parse.
   if (isIncomplete) {
     return (
-      <div className="live-block drawing">
+      <div ref={own} className="live-block drawing">
         {head(false)}
         <div className="live-stage" style={{ height: startHeight(kind) }}>
           {kind === "mermaid" ? (
@@ -486,7 +525,7 @@ function LiveBlockDrawn({ code, language, isIncomplete }: CustomRendererProps) {
   }
   return (
     <>
-      <div className="live-block">
+      <div ref={own} className="live-block">
         {head(false)}
         {showCode ? <pre className="live-code"><code>{code}</code></pre> : <LiveFrame kind={kind} code={code} exporter={exporter} />}
       </div>
@@ -509,33 +548,24 @@ function LiveBlockDrawn({ code, language, isIncomplete }: CustomRendererProps) {
 export { localPicture, pictureSession } from "./picture-url.js";
 import { localPicture } from "./picture-url.js";
 
-/** A picture in a message: shown at its size up to the column's width, and large on a press. */
+/**
+ * A picture in a message: the chat's one picture (ChatPictures PictureFrame), its frame, hover tools and right-click menu, and
+ * large on a press.
+ */
 export function LiveImage(props: React.ImgHTMLAttributes<HTMLImageElement> & { /** Quiet (a name in the words): told it isn't there, instead of saying so. */ onMissing?: () => void }) {
   const [big, setBig] = useState(false);
   const { node: _node, onMissing, ...rest } = props as typeof props & { node?: unknown };
   const quiet = "data-quiet" in rest;
-  // Quiet, it shows once it has loaded: a name that may be no picture never flashes a broken one while it is asked again.
-  const [loaded, setLoaded] = useState(false);
   let enlarge = () => setBig(true);
   // A picture an agent shows by where it is on this computer (/Users/…/shot.png, file://…, or a path in its folder): from there,
   // through the session (work-files.ts shownFile). The session is the page's own (?session=…&invite=…).
   const src = typeof rest.src === "string" ? localPicture(rest.src) : null;
-  // A picture still being written fails to load once or twice before it is whole: asked again twice, a moment apart, before it
-  // is said to be missing, and then with a way to ask again (Arun, 2026-10-28: "iron everything and ensure we are good").
-  const [tries, setTries] = useState(0);
-  const [gone, setGone] = useState(false);
   // One from the web waits to be asked for, as in a document (WorkPanels DocImage): an answer can be steered by what the agent
   // read, and a picture fetched the moment it is drawn tells whoever wrote its address who is watching, and whatever the
   // address was made to carry (audit M1, 2026-11-27). Friday's own, a data: or blob: one and one from the folder show at once.
   const [asked, setAsked] = useState(false);
   const far = typeof rest.src === "string" && /^https?:/i.test(rest.src) && !rest.src.startsWith(`${location.origin}/`) ? rest.src : "";
   const own = src ?? (typeof rest.src === "string" && rest.src.startsWith("/api/") ? rest.src : null);
-  if (own) (rest as { src?: string }).src = tries ? `${own}${own.includes("?") ? "&" : "?"}try=${tries}` : own;
-  // Named in passing, and not there: the name stands alone, with nothing said about a picture nobody asked to see.
-  useEffect(() => {
-    if (gone && quiet) onMissing?.();
-  }, [gone, quiet]); // eslint-disable-line react-hooks/exhaustive-deps
-  if (gone && quiet) return null;
   if (far && !asked)
     return (
       <span className="chat-media-gone">
@@ -546,28 +576,21 @@ export function LiveImage(props: React.ImgHTMLAttributes<HTMLImageElement> & { /
         </button>
       </span>
     );
-  if (gone)
-    return (
-      <span className="chat-media-gone">
-        {props.alt || "A picture"} isn't on this computer, or isn't finished yet.{" "}
-        {own && (
-          <button type="button" className="link-btn" onClick={() => (setGone(false), setTries((n) => n + 1))}>
-            Try again
-          </button>
-        )}
-      </span>
-    );
-  (rest as { onError?: () => void }).onError = () => (own && tries < 2 ? void window.setTimeout(() => setTries((n) => n + 1), 1500 * (tries + 1)) : setGone(true));
+  const shown = own ?? (typeof rest.src === "string" ? rest.src : "");
+  if (!shown) return null;
   // In a Work session a picture from its folder opens in the rail's one picture viewer, with its title, Copy, Download and Show in
   // folder, among the others beside it (WorkRail, friday:work-open), not a second viewer of its own with a path for a caption
   // (Arun, 2026-10-28: "iron everything… focusing on UI and UX"; the critique's "make one viewer").
   const named = typeof props.src === "string" ? props.src.replace(/^file:\/\//i, "") : "";
   if (src && named && !/^(\/|~|[a-z]:[\\/])/i.test(named) && document.documentElement.classList.contains("work-session")) enlarge = () => dispatchEvent(new CustomEvent("friday:work-open", { detail: { path: named } }));
+  const name = props.alt || (named ? named.split(/[\\/]/).pop() : "") || "Picture";
   return (
     <>
-      <img {...rest} className={`live-img${quiet && !loaded ? " quiet-wait" : ""}`} loading={quiet ? "eager" : "lazy"} onLoad={() => setLoaded(true)} onClick={() => enlarge()} />
+      {/* A picture still being written fails to load once or twice before it is whole: one from the folder is asked for again
+          twice, a moment apart, before it is said to be missing, and then with a way to ask again (PictureFrame retry). */}
+      <PictureFrame src={shown} name={name} {...(src && named ? { path: named } : {})} retry={!!own} quiet={quiet} {...(onMissing ? { onMissing } : {})} onOpen={() => enlarge()} />
       {/* The picture as it was drawn here (a path in the folder, made the session's address above), not as the agent wrote it. */}
-      {big && (rest.src || props.src) && <Lightbox src={(rest.src || props.src)!} alt={props.alt || (typeof props.src === "string" ? props.src : "")} onClose={() => setBig(false)} />}
+      {big && <Lightbox src={shown} alt={props.alt || named || ""} {...(src && named ? { path: named } : {})} onClose={() => setBig(false)} />}
     </>
   );
 }

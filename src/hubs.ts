@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { leadOf } from "./orchestration.js";
 import type { LLM } from "./agent/llm.js";
 import type { Bus } from "./bus.js";
 import type { Plan } from "./workspace-types.js";
@@ -10,6 +11,8 @@ import type { SessionStore } from "./session/store.js";
 import { FRIDAY } from "./shepherd.js";
 import { landedNote, STRAY_HEAD, strayFiles, strayNote } from "./agentic.js";
 import { SESSION_LANES } from "./types.js";
+import { cleanSplit, MAX_SPLIT, type SplitThread } from "./thread-split.js";
+import { exitOf } from "./baseline.js";
 import { ENGINE_NAMES, MAIN_LANE, type EngineTool, type HubTask, type RepoCall, type RouteTier, type SessionEvent } from "./types.js";
 
 /**
@@ -170,9 +173,43 @@ export interface HubDeps {
   tools: (ownerId: string) => Promise<ToolOption[]>;
   plan: (workspaceId: string) => Promise<Plan>;
   learned?: (workspaceId: string) => Promise<Learned>;
+  /** The project's own test command (app.ts projectCommand), run once every part is together. */
+  testCommand?: (sid: string) => Promise<string>;
+  /** Plans made as hubs, as before spec 32: only for the tests of the engine that still runs a hub already going. */
+  legacy?: boolean;
 }
 
-export type HubResult = { ok: true; id: string } | { ok: false; error: string };
+/** What the main agent is told when the parts pass alone and fail together. */
+export const TOGETHER = "[Friday] Every part passed on its own, but together";
+
+/** The checks the whole is held to: each part's own, then the project's tests, each once. */
+export function togetherChecks(tasks: readonly HubTask[], tests: string): string[] {
+  return [...new Set([...tasks.map((t) => t.check?.trim() ?? ""), tests.trim()].filter(Boolean))];
+}
+
+export type HubResult = { ok: true; id: string; /** Proposed as linked threads (spec 32), not as a hub. */ split?: true } | { ok: false; error: string };
+
+/**
+ * A hub's parts as a split's linked threads: each part's title, its instruction as the task, what it waits on by title, the files it
+ * owns. More parts than a split takes (MAX_SPLIT) fold into the last one, so no part of the plan is lost.
+ */
+export function hubToSplit(tasks: readonly HubTask[]): SplitThread[] {
+  const titleOf = new Map(tasks.map((t) => [t.id, t.title]));
+  const all = tasks.map((t) => ({ title: t.title, task: t.check ? `${t.instruction}\n\nDone when this passes: ${t.check}` : t.instruction, does: "", after: t.dependsOn.map((d) => titleOf.get(d)!).filter(Boolean), owns: t.files }));
+  if (all.length <= MAX_SPLIT) return all;
+  const keep = all.slice(0, MAX_SPLIT - 1);
+  const rest = all.slice(MAX_SPLIT - 1);
+  const restTitles = new Set(rest.map((t) => t.title));
+  keep.push({
+    title: rest[0]!.title,
+    task: rest.map((t) => `${t.title}: ${t.task}`).join("\n\n"),
+    does: rest.map((t) => t.title).join(", "),
+    after: [...new Set(rest.flatMap((t) => t.after).filter((a) => !restTitles.has(a)))],
+    owns: [...new Set(rest.flatMap((t) => t.owns))],
+  });
+  for (const t of keep) t.after = t.after.map((a) => (restTitles.has(a) ? rest[0]!.title : a)).filter((a) => a !== t.title);
+  return keep;
+}
 
 /** Which of a tool's models the router may pick per turn: the lane runs on Auto, so each task's turn is routed, and a miss goes up. */
 const ROUTED = new Set<EngineTool>(["claude", "codex"]);
@@ -206,14 +243,15 @@ export class Hubs {
     if (text.length < 8) return { ok: false, error: "Say what the hub should do." };
     const state = await this.deps.store.state(sid);
     if (state.hub && (state.hub.status === "planned" || state.hub.status === "running" || state.hub.status === "merging")) return { ok: false, error: "This session has a hub going already. Let it finish or cancel it first." };
-    const main = state.engines[MAIN_LANE];
+    // The thread's agent's folder: the main lane's, or its driver's in a thread switched the old way (leadOf).
+    const main = state.engines[leadOf(state, MAIN_LANE)];
     if (!main?.cwd) return { ok: false, error: "A hub works in a folder on your computer: connect one to the session first." };
     const owner = this.ownerOf(state);
     const tools = (await this.deps.tools(owner.id).catch(() => [])).filter((t) => t.ready);
     if (!tools.length) return { ok: false, error: `No coding tool is signed in on that computer: a hub needs ${Object.values(ENGINE_NAMES).slice(0, 3).join(", ")} or another to run its tasks.` };
     const who = await this.deps.llm(sid, MAIN_LANE);
     if (!who) return { ok: false, error: "There is no model here to plan with." };
-    const tree = (await this.deps.folder(sid, { op: "tree" }, MAIN_LANE).catch(() => ({ output: "" }))).output.slice(0, 8000);
+    const tree = (await this.deps.folder(sid, { op: "tree" }, leadOf(state, MAIN_LANE)).catch(() => ({ output: "" }))).output.slice(0, 8000);
     const prompt = `The work: ${text}\n\nThe repository's tree:\n${tree || "(not available)"}\n\nCoding tools on the machine: ${tools.map((t) => ENGINE_NAMES[t.tool]).join(", ")}.`;
     let answer: string;
     try {
@@ -232,12 +270,40 @@ export class Hubs {
     const plan = state.workspaceId ? await this.deps.plan(state.workspaceId).catch(() => "free" as Plan) : ("free" as Plan);
     const width = hubWidth(plan, state.lanes.length, tools);
     const id = randomBytes(5).toString("hex");
+    // Spec 32: hubs are retired. Their parts run as linked threads, one agent and one workspace each, through the split card
+    // (thread-split.ts, groups.ts), which keeps what each waits on and owns, the budget and the merge order.
+    const threads = this.deps.legacy ? null : cleanSplit(hubToSplit(tasks));
+    if (threads) {
+      await this.deps.store.append(sid, FRIDAY, { type: "split.proposed", id, fromLane: MAIN_LANE, fromName: "Friday", threads, ...(o.from !== undefined ? { from: o.from } : {}) });
+      return { ok: true, id, split: true };
+    }
     await this.deps.store.append(sid, FRIDAY, { type: "hub.planned", id, goal: text, tasks, width, tools: tools.map((t) => t.tool), by: by.name, ...(o.from !== undefined ? { from: o.from } : {}) });
     return { ok: true, id };
   }
 
+  /**
+   * An old session's hub plan nobody approved yet, moved onto linked threads (spec 32 migration): its card offers the split in its
+   * place, and the hub ends as cancelled with why. A hub already running keeps its lanes to the end; one over stays as it was.
+   */
+  async migrate(sid: string): Promise<HubResult> {
+    return this.serial(sid, async () => {
+      const state = await this.deps.store.state(sid);
+      const hub = state.hub;
+      if (!hub || hub.status !== "planned") return { ok: false, error: "There's no waiting plan to move." };
+      const threads = cleanSplit(hubToSplit(hub.tasks));
+      if (!threads) return { ok: false, error: "That plan has no parts to move." };
+      await this.deps.store.append(sid, FRIDAY, { type: "hub.ended", id: hub.id, outcome: "cancelled", why: "Now runs as linked threads", tasks: hub.tasks.length, done: 0 });
+      await this.deps.store.append(sid, FRIDAY, { type: "split.proposed", id: hub.id, fromLane: MAIN_LANE, fromName: "Friday", threads, ...(hub.from !== undefined ? { from: hub.from } : {}) });
+      return { ok: true, id: hub.id, split: true };
+    });
+  }
+
   /** A person approved the plan, with their changes: which tasks stay, and on which tool. The ready ones start now. */
   async approve(sid: string, id: string, edits: { id: string; tool?: EngineTool }[] | undefined): Promise<HubResult> {
+    // An old hub plan approved now runs as linked threads (spec 32): moved, and the split card takes the person's Start.
+    const st = await this.deps.store.state(sid);
+    if (!this.deps.legacy && st.hub?.id === id && st.hub.status === "planned") return this.migrate(sid);
+    if ((await this.deps.store.events(sid)).some((e) => e.body.type === "split.proposed" && e.body.id === id)) return { ok: true, id, split: true };
     return this.serial(sid, async () => {
       const state = await this.deps.store.state(sid);
       const hub = state.hub;
@@ -286,7 +352,7 @@ export class Hubs {
       const state = await this.deps.store.state(sid);
       const hub = state.hub;
       if (!hub) return;
-      if (hub.status === "merging" && lane === MAIN_LANE) return this.finish(sid);
+      if (hub.status === "merging" && lane === leadOf(state, MAIN_LANE)) return this.together(sid);
       if (hub.status !== "running") return;
       const task = hub.tasks.find((t) => hub.runs[t.id]?.lane === lane && hub.runs[t.id]?.status === "running");
       if (!task) return;
@@ -425,7 +491,7 @@ export class Hubs {
     const state = await this.deps.store.state(sid);
     const hub = state.hub!;
     const owner = this.ownerOf(state);
-    const cwd = state.engines[MAIN_LANE]?.cwd;
+    const cwd = state.engines[leadOf(state, MAIN_LANE)]?.cwd;
     const tool = task.tool ?? "claude";
     if (!cwd) return void (await this.giveUp(sid, task, "The session's folder isn't connected any more."));
     let lane: string;
@@ -467,15 +533,42 @@ export class Hubs {
       await this.deps.store.append(sid, FRIDAY, { type: "hub.merged", id: hub.id, task: task.id, files, conflicts: r.ok ? found : [r.error ?? "couldn't be brought over"] });
     }
     if (conflicts.length) {
-      await this.deps.store.append(sid, FRIDAY, { type: "instruction", text: `[Friday] Bringing the hub's copies together left conflict markers in: ${[...new Set(conflicts)].slice(0, 20).join(", ")}. Resolve each one, keeping what both sides meant, then run the repository's checks and say what they printed.`, interrupt: false });
-      void this.deps.bus.wake(sid, MAIN_LANE);
+      // To the thread's agent: its driver in a thread switched the old way, where the main lane only reads.
+      const lead = leadOf(state, MAIN_LANE);
+      await this.deps.store.append(sid, FRIDAY, { type: "instruction", text: `[Friday] Bringing the hub's copies together left conflict markers in: ${[...new Set(conflicts)].slice(0, 20).join(", ")}. Resolve each one, keeping what both sides meant, then run the repository's checks and say what they printed.`, interrupt: false }, { lane: lead });
+      void this.deps.bus.wake(sid, lead);
+      return;
+    }
+    await this.together(sid);
+  }
+
+  /**
+   * Every part together, checked before anything is committed (agent gaps, 2026-12-12: parts that pass alone can break each other).
+   * A failure goes to the main lane's agent with what it printed, twice at most; still failing, it is finished without a commit.
+   */
+  private async together(sid: string): Promise<void> {
+    const state = await this.deps.store.state(sid);
+    const hub = state.hub!;
+    const done = hub.tasks.filter((t) => hub.runs[t.id]?.status === "done");
+    const tests = this.deps.testCommand ? await this.deps.testCommand(sid).catch(() => "") : "";
+    for (const command of togetherChecks(done, tests)) {
+      const out = (await this.deps.folder(sid, { op: "shell", command, timeoutSec: 900 } as RepoCall, leadOf(state, MAIN_LANE)).catch(() => ({ output: "" }))).output;
+      const exit = exitOf(out);
+      if (exit === null || exit === 0) continue;
+      const events = await this.deps.store.events(sid);
+      const since = events.findLast((e) => e.body.type === "hub.planned" && e.body.id === hub.id)?.seq ?? 0;
+      const sent = events.filter((e) => e.seq > since && e.body.type === "instruction" && e.body.text.startsWith(TOGETHER)).length;
+      if (sent >= 2) return this.finish(sid, command);
+      const tail = out.split("\n").slice(-60).join("\n").slice(-4000);
+      await this.deps.store.append(sid, FRIDAY, { type: "instruction", text: `${TOGETHER} \`${command}\` fails (exit ${exit}):\n\n${tail}\n\nFix it so it passes with every part in, changing as little as you can, then run \`${command}\` again and say what it printed.`, interrupt: false }, { lane: leadOf(state, MAIN_LANE) });
+      void this.deps.bus.wake(sid, leadOf(state, MAIN_LANE));
       return;
     }
     await this.finish(sid);
   }
 
   /** Commit the folder as it now is, as one pull request where it can be, and say how the hub went. */
-  private async finish(sid: string): Promise<void> {
+  private async finish(sid: string, broken?: string): Promise<void> {
     const state = await this.deps.store.state(sid);
     const hub = state.hub!;
     if (hub.status !== "merging" && hub.status !== "running") return;
@@ -487,6 +580,11 @@ export class Hubs {
     // Split from a person's own task (spec 25 item 3) likewise: Friday never commits or pushes work nobody asked it to ship.
     if (state.options.byCaptain || hub.from !== undefined) {
       await this.deps.store.append(sid, FRIDAY, { type: "hub.ended", id: hub.id, outcome: "done", ...(missed.length ? { why: `Left out, not done: ${missed.map((t) => t.title).join("; ")}.` } : {}), tasks: hub.tasks.length, done: done.length });
+      return;
+    }
+    // Still failing together after the main agent's tries: left in the folder for the person, never pushed as a pull request.
+    if (broken) {
+      await this.deps.store.append(sid, FRIDAY, { type: "hub.ended", id: hub.id, outcome: "done", why: `\`${broken}\` still fails with every part together, so it is left in the folder, not committed.`, tasks: hub.tasks.length, done: done.length });
       return;
     }
     const message = `${hub.goal.split("\n")[0]!.slice(0, 72)}\n\nDone by a hub of ${done.length} agent${done.length === 1 ? "" : "s"} at once:\n${done.map((t) => `- ${t.title} (${ENGINE_NAMES[t.tool ?? "claude"]})`).join("\n")}${missed.length ? `\n\nLeft out, not done: ${missed.map((t) => t.title).join("; ")}.` : ""}`;

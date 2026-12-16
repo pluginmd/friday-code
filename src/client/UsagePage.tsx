@@ -195,7 +195,7 @@ export function UsagePage({ identity, solo = false }: { identity: Identity; solo
           <SectionHeader
             className="mb-0"
             title="Activity"
-            description={solo ? `Your coding tools, in tokens: ${toolList("and")}.` : "Every agent in this workspace, in tokens: Friday's own and the coding tools people bring."}
+            description={solo ? "What your coding tools used, in tokens." : "Every agent in this workspace, in tokens: Friday's own and the coding tools people bring."}
             action={<Choice<Range> label="Range" value={range} options={RANGES} onChange={(r) => (setRange(r), keepRange(r))} />}
           />
 
@@ -260,10 +260,13 @@ export function UsagePage({ identity, solo = false }: { identity: Identity; solo
                       ))}
                     </ul>
                     <dl className="us-facts">
-                      <div title="When an agent joins or takes over, what the work so far cost, minus what was handed over: an estimate">
-                        <dt>Saved by {totals.carried.count} hand-off{totals.carried.count === 1 ? "" : "s"}</dt>
-                        <dd className="num">{saved ? `≈${shortTokens(saved)}` : "—"}</dd>
-                      </div>
+                      {/* Only once there was a hand-off: "Saved by 0 hand-offs —" said nothing. */}
+                      {totals.carried.count > 0 && (
+                        <div title="An estimate: what an agent taking over would have spent reading the work so far, less the short hand-off it got instead">
+                          <dt>Saved by {totals.carried.count} hand-off{totals.carried.count === 1 ? "" : "s"}</dt>
+                          <dd className="num">{saved ? `≈${shortTokens(saved)}` : "—"}</dd>
+                        </div>
+                      )}
                       <div title={cached ? `${shortTokens(cached)} read back, cheaper and faster than reading it fresh` : "Cheaper and faster than reading it fresh"}>
                         <dt>Read from a cache</dt>
                         <dd className="num">{cached + fresh ? `${Math.round((cached / (cached + fresh)) * 100)}%` : "—"}</dd>

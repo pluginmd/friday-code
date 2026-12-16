@@ -31,14 +31,16 @@ test("the repositories inside a folder that isn't one are found, two levels down
   assert.deepEqual(found, ["apps/site", "edge"]);
 });
 
-test("Claude Code's scheduled-tasks lock and .DS_Store are nobody's change", async () => {
+test("Claude Code's scheduled-tasks lock, .DS_Store and a copy's half-cloned node_modules are nobody's change", async () => {
   const shadow = await shadowSnapshot(dir);
   assert.ok(shadow);
   await mkdir(path.join(dir, ".claude"), { recursive: true });
   await writeFile(path.join(dir, ".claude", "scheduled_tasks.lock"), "{}\n");
   await writeFile(path.join(dir, "notes", ".DS_Store"), "x");
+  await mkdir(path.join(dir, ".node_modules.friday-95397", ".bin"), { recursive: true });
+  await writeFile(path.join(dir, ".node_modules.friday-95397", ".bin", "asar"), "x");
   await writeFile(path.join(dir, "notes", "plan.md"), "plan, changed\n");
   const files = (await diffSince(dir, shadow.head, shadow)).map((f) => f.path);
   assert.ok(files.includes("notes/plan.md"));
-  assert.ok(!files.some((f) => f.endsWith(".DS_Store") || f === ".claude/scheduled_tasks.lock"), files.join(", "));
+  assert.ok(!files.some((f) => f.endsWith(".DS_Store") || f === ".claude/scheduled_tasks.lock" || f.startsWith(".node_modules.friday-")), files.join(", "));
 });

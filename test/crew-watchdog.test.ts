@@ -92,7 +92,7 @@ test("trust that grows: a go-ahead of a kind its crew mate is trusted with is sa
   const asked = (await app.store.append(team.sid, me, { type: "instruction", text: "Ship it", interrupt: false, attachments: [] }, { lane: kit.lane })) as { seq: number };
   await app.store.append(team.sid, bot, { type: "instructions.delivered", seqs: [asked.seq] }, { lane: kit.lane });
   await app.store.append(team.sid, bot, { type: "run.started", causedBy: asked.seq }, { lane: kit.lane });
-  await app.store.append(team.sid, bot, { type: "engine.approval", id: "a1", scope: "commands", items: ["git push origin main"], why: "Ships: pushes to main", guard: "ship", live: true }, { lane: kit.lane });
+  await app.store.append(team.sid, bot, { type: "engine.approval", id: "a1", scope: "commands", items: ["git push origin friday/fix"], why: "Ships: pushes a branch", guard: "ship", live: true }, { lane: kit.lane });
   const waitFor = async (f: () => Promise<boolean>) => {
     for (let i = 0; i < 100 && !(await f()); i++) await new Promise((r) => setTimeout(r, 20));
   };

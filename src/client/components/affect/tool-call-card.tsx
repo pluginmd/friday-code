@@ -3,6 +3,7 @@
 import {
   Children,
   isValidElement,
+  memo,
   useEffect,
   useId,
   useLayoutEffect,
@@ -61,6 +62,13 @@ export type ToolCallCardProps = {
   errorLabel?: string;
   /** In place of the status icon and its word: what the call came to, as a pill, before its timing (Security's "403 · held"). */
   side?: ReactNode;
+  /**
+   * A call that is over does not change, but its props are drawn up afresh each time its turn is (an icon, a body, arguments parsed
+   * again), so every card of a turn drew again at each step that came in: a turn of 300 steps redrew 300 cards per event, a key
+   * pressed meanwhile took 70 ms. Two draws with the same key (and the same name, summary and status) are the same card: the last
+   * draw stays.
+   */
+  memoKey?: string;
 };
 
 export type ToolCallGroupProps = {
@@ -82,7 +90,7 @@ export type ToolCallGroupProps = {
 
 /* ---------- Card ---------- */
 
-export function ToolCallCard({
+function ToolCallCardBase({
   name,
   summary,
   icon,
@@ -232,6 +240,11 @@ export function ToolCallCard({
     </div>
   );
 }
+
+export const ToolCallCard = memo(ToolCallCardBase, (was, now) => {
+  if (now.memoKey === undefined || was.memoKey !== now.memoKey) return false;
+  return was.name === now.name && was.summary === now.summary && was.status === now.status && was.duration === now.duration && was.startedAt === now.startedAt && was.className === now.className && was.open === now.open && was.error === now.error;
+});
 
 /* ---------- Group ---------- */
 
@@ -714,6 +727,13 @@ const css = /* css */ `
 .ui-tclc-group[data-open] > .ui-tclc__body {
   grid-template-rows: 1fr;
   opacity: 1;
+}
+/* Shut, a body is not laid out or styled at all (it is inert and 0fr tall, but its text, outputs and diffs were all still drawn): a turn
+   of 300 steps kept the page at 30 frames a second while it streamed, 740 ms of every second in style and layout. The delayed
+   switch keeps it drawn through the fold. (2026-12-13 measure: 0 frames over 20 ms of 181, from 39 of 96.) */
+.ui-tclc__body[inert] {
+  content-visibility: hidden;
+  transition: grid-template-rows 380ms var(--ui-tclc-ease), opacity 240ms ease, content-visibility 0s linear 380ms allow-discrete;
 }
 .ui-tclc__clip { min-height: 0; overflow: hidden; }
 .ui-tclc__sections {

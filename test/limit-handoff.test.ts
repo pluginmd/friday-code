@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { AgentMesh } from "../src/agent-mesh.js";
-import { backNote, humanCause, isResumeNudge, limitedLanes, limitedTask, limitTargets, RESUME_NUDGE, stillLimited } from "../src/limit-handoff.js";
+import { backNote, humanCause, isResumeNudge, limitedLanes, limitedTask, limitTargets, RESUME_NUDGE, stillLimited, whereWorkIs } from "../src/limit-handoff.js";
 import { noteRunEnd } from "../src/limited.js";
 import { nearLimit } from "../src/routing.js";
 import { project, type LaneEngine, type SessionState } from "../src/session/projection.js";
@@ -262,4 +262,47 @@ test("a tool out of usage in another session isn't handed work here, until a run
   assert.ok(!limitTargets(s, e, "lc", NOW).some((t) => t.id === "lx"), "out, said by another session");
   noteRunEnd(codex, { ts: NOW, body: { type: "run.ended", outcome: "done" } });
   assert.ok(limitTargets(s, e, "lc", NOW).some((t) => t.id === "lx"), "working again");
+});
+
+test("a model outage is tried again by itself after 2, 5, 15 and 30 minutes, as the person who asked; then left to them", async () => {
+  const down: EventBody = { type: "run.ended", outcome: "error", error: "API Error: 529 {\"type\":\"overloaded_error\"}" };
+  const run = async (extra: number, more: (e: SessionEvent[]) => void = () => {}) => {
+    const [state, events] = session({ lc: engine({}) });
+    events[9] = { ...events[9]!, body: down } as SessionEvent;
+    // Earlier outages on the lane in the last hours.
+    for (let i = 0; i < extra; i++) events.splice(9, 0, { seq: 0, ts: NOW - 30 * 60_000, actor: tool, body: down, lane: "lc" } as SessionEvent);
+    events.forEach((e, i) => (e.seq = i + 1));
+    more(events);
+    const lone = { ...state, lanes: state.lanes.filter((l) => l.id === "lc"), driver: null };
+    const appended: { actor: ActorRef; body: EventBody }[] = [];
+    const store = { state: async () => lone, events: async () => events, append: async (_s: string, actor: ActorRef, body: EventBody) => (appended.push({ actor, body }), { ok: true, seq: 99 }) };
+    await new AgentMesh(store as never, null as never, async () => ({ ok: false as const, error: "nobody" })).onLimit("s", "lc", NOW);
+    return appended;
+  };
+  const first = await run(0);
+  assert.equal(first.length, 1);
+  assert.equal(first[0]!.actor.id, ada.id);
+  assert.deepEqual(first[0]!.body, { type: "resume.scheduled", at: NOW + 2 * 60_000, auto: true });
+  assert.equal(((await run(1))[0]!.body as { at: number }).at, NOW + 5 * 60_000);
+  assert.equal(((await run(3))[0]!.body as { at: number }).at, NOW + 30 * 60_000);
+  assert.equal((await run(4)).length, 0, "a fifth in a row is left to the person");
+  // A plain error that isn't the service's is never retried by itself.
+  const [state, events] = session({ lc: engine({}) });
+  events[9] = { ...events[9]!, body: { type: "run.ended", outcome: "error", error: "TypeError: cannot read x of undefined" } } as SessionEvent;
+  const got: EventBody[] = [];
+  await new AgentMesh({ state: async () => ({ ...state, lanes: state.lanes.filter((l) => l.id === "lc") }), events: async () => events, append: async (_s: string, _a: ActorRef, b: EventBody) => (got.push(b), { ok: true, seq: 99 }) } as never, null as never, async () => ({ ok: false as const, error: "nobody" })).onLimit("s", "lc", NOW);
+  assert.equal(got.length, 0);
+});
+
+test("the one taking a task on is told where the work so far really is (audit 2026-12-13, P1-9)", () => {
+  const [s] = session({
+    [MAIN_LANE]: engine({ cwd: "/w/shop" }),
+    same: engine({ tool: "codex", cwd: "/w/shop" }),
+    copy: engine({ tool: "codex", cwd: "/w/.friday-wt/shop-1a2b3c4d", root: "/w/shop", copyOf: "/w/shop" }),
+    away: engine({ tool: "codex", cwd: "/home/bo/shop", hostId: "u-bo", hostName: "Bo" }),
+  });
+  assert.equal(whereWorkIs(s, MAIN_LANE, "same"), "the files are as it left them, in your folder");
+  assert.match(whereWorkIs(s, MAIN_LANE, "copy"), /its changes are in its folder, \/w\/shop, not in yours: look there \(git status and git diff/);
+  assert.match(whereWorkIs(s, MAIN_LANE, "away"), /on another computer, not in your folder/);
+  assert.doesNotMatch(whereWorkIs(s, MAIN_LANE, "copy"), /as it left them/);
 });

@@ -86,7 +86,7 @@ function Row({ r, open }: { r: TimelineRow; open: () => void }) {
       </span>
       <span className="ctl-cell" role="cell" data-label="Now">
         <Shine on={r.status === "working"} className="ctl-title">
-          {r.now || (r.status === "idle" ? "Free" : nowLine)}
+          {r.now || (r.status === "idle" ? "Ready for a task" : nowLine)}
         </Shine>
         <span className="ctl-line" data-tone={r.status === "waiting" ? "needs" : r.status === "stopped" ? "failed" : undefined}>
           {nowLine}

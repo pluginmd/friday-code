@@ -14,8 +14,10 @@ export type ControlMode = "ask" | "takeover";
 
 /** What non-owners may do. Owners can always do everything. */
 import type { Ask } from "./ask-parse.js";
+import type { WorkspaceInfo } from "./workspace-model.js";
 import type { CommandClass } from "./command-class.js";
 import type { Proof } from "./team-proof.js";
+import type { SuggestionKind } from "./mate-suggestion-words.js";
 export type Permission = "suggest" | "control" | "upload" | "invite";
 export type RolePolicy = Record<Permission, boolean>;
 export interface SessionPolicy {
@@ -182,6 +184,25 @@ export interface SessionOptions {
   allow: string[];
   /** The custom agent running this session, or null for Friday's coding agent. */
   agent: AgentSnapshot | null;
+  /**
+   * A linked thread (spec 31 phase 3): the thread it was started from, filed under it in the sidebar and named in its header, and the
+   * split it is one task of. A linked thread starts no linked threads of its own (depth 1). Spec 32's workspaces read this as the
+   * group a thread belongs to.
+   */
+  parent?: string;
+  group?: string;
+  /** A linked thread working in its parent's own worktree (Arun's go, 2026-12-14): file claims keep it apart from the others there. */
+  shared?: boolean;
+  /**
+   * One agent per thread (Arun, 2026-12-14: "keep it one agent per thread"): set on every Code thread made since, and its linked
+   * threads. Another agent is refused here (core.ts lane.add) and offered as a linked thread; a swap replaces the agent.
+   */
+  oneAgent?: boolean;
+  /**
+   * A linked thread opened with no task (spec 32): its title, and its branch while it has no commits, come from the person's first
+   * message in it (core.ts instruct), as a thread started from the home box is named. Cleared once named.
+   */
+  nameFromFirst?: boolean;
   /** The GitHub issue this session was started from, when it was: the pull request says it closes it. */
   issue?: IssueRef;
   /** The pull request this session was started from, when it was: its checks and review comments reach the agent. */
@@ -832,6 +853,8 @@ export interface EngineInfo {
   guarded?: true;
   /** Its tool runs in a Docker sandbox: only its folders mounted (runner/sandbox.ts). Brought back so on a restart. */
   sandbox?: { network: boolean };
+  /** The workspace Friday made for it (spec 32, workspace-model.ts): kind, branch, ports, and its setup as it goes. Absent in the person's own folder. */
+  workspace?: WorkspaceInfo;
   /**
    * The folders beside its own it works in (a multi-repo session's other repos, runner opts.dirs), as its runner says them on
    * attaching and whenever they change (folder.dirs): the sidebar lists its thread under each of their projects too.
@@ -924,6 +947,8 @@ export interface TeamBrief {
   stops?: { lane?: string; name: string; text: string; seq: number; sid?: string }[];
   /** What a mate did while the person was away under its overnight trust (overnight.ts): "clicked “Submit” on futuretools.io", by approval id for Undo. */
   overnight?: { lane: string; name: string; text: string; rule: string; id: string; undo?: true; seq: number; sid?: string }[];
+  /** Each mate's part, as the morning brief card draws it (mate-brief.ts): what it did, what it skipped and why, what waits on the person. */
+  mates?: import("./mate-brief.js").MateBrief[];
 }
 
 export interface MeshNote {
@@ -1115,6 +1140,23 @@ export type EventBody =
   | { type: "pr.shepherd.step"; step: "checks" | "comments" | "conflicts" | "pushed" | "rerequested"; text: string; sha?: string; count?: number; /** For comments: who wrote them, to ask again once they are addressed. */ who?: string[] }
   /** Friday stopped: merged, closed, or a person is needed. */
   | { type: "pr.shepherd.ended"; outcome: "merged" | "closed" | "stopped"; text: string }
+  /**
+   * Watch it land (landed-watch.ts): after a pull request Friday saw through merged, its merge commit's checks and deploys on main.
+   * "watching" while they run; "landed" when all were green; "red" when one failed (the card, with Fix it); "fixing" once Fix it
+   * started a fix turn; "stopped" when the watch ended with no verdict (two hours, nothing on main, gh unreadable).
+   */
+  | {
+      type: "pr.landed";
+      prUrl: string;
+      state: "watching" | "landed" | "red" | "fixing" | "stopped";
+      sha?: string;
+      base?: string;
+      text?: string;
+      /** For landed: how many checks and deploys were green. */
+      count?: number;
+      /** For red: what failed, with an Actions check's run and job so Fix it reads its log. */
+      failing?: { name: string; kind: "check" | "deploy"; url?: string; runId?: string; jobId?: string }[];
+    }
   /** A file or folder the team keeps in front of the agent at the start of every run. */
   | { type: "pin.added"; path: string }
   | { type: "pin.removed"; path: string }
@@ -1149,7 +1191,37 @@ export type EventBody =
   | { type: "board.waiting"; id: string; why: string }
   /** The person started a proposed board: its tasks go out now (agent-mesh round). */
   /** An agent opened a new thread in the project (agent-mesh start_thread): where it is, to open it and file it with the others. */
-  | { type: "thread.started"; sid: string; title: string; tool: string; invite: string; fromName: string }
+  | { type: "thread.started"; sid: string; title: string; tool: string; invite: string; fromName: string; /** The split it is one of (split.proposed), when it was started from one. */ split?: string; /** It works in this thread's own worktree. */ shared?: true; /** The model it runs, when one was set (thread-run.ts). */ model?: string; /** The account it runs as, when not the tool's only one. */ account?: string; /** What was asked for that it couldn't have here, and what it runs on instead: one line. */ note?: string }
+  /**
+   * Threads an agent asks to open (thread-split.ts; Arun, 2026-12-12, mock thread-mock): put to the person as one card, nothing
+   * opened until they press Start. Each thread's task is the agent's; `does` is its line on the card.
+   */
+  | { type: "split.proposed"; id: string; fromLane: string; fromName: string; threads: import("./thread-split.js").SplitThread[]; /** The person's message it splits (a big task, spec 25 item 3; hubs retired by spec 32): held until answered. */ from?: number }
+  /** The person's answer to a split: started (as edited, when they edited it), or done here by the agent itself. */
+  | { type: "split.answered"; id: string; answer: "start" | "here"; threads?: import("./thread-split.js").SplitThread[]; /** The group's budget in dollars, chosen on its first split (spec 31 decision 8). */ budget?: number; /** Started by the project's switch while the person was Away. */ auto?: true; /** Its threads work in the parent's own worktree, file claims keeping them apart (Arun's go, 2026-12-14). */ shared?: true }
+  /**
+   * A group of linked threads (spec 31 phase 3, groups.ts), said in the parent's log: its budget changed, its new starts paused at 80%
+   * of it or let go again, what the watcher saw (one line each, never posted in the chat), an escalation put to the person and its
+   * answer, a check Friday ran itself for a thread that said done with nothing behind it, and the end check once all are done.
+   */
+  | { type: "group.budget"; usd: number }
+  | { type: "group.paused"; spent: number; budget: number }
+  | { type: "group.resumed" }
+  | { type: "group.watch"; sid: string; title: string; kind: import("./groups.js").WatchKind; detail?: string; /** The child's run.ended this is about, so it is said once. */ endSeq?: number }
+  | { type: "group.escalated"; id: string; kind: "failed" | "stuck" | "budget"; sid?: string; title: string; what: string; tried?: string; /** For a stall, why (groups.ts StallWhy): which two answers fit. */ why?: "asked" | "stopped" | "silent" | "slow" }
+  | { type: "group.answered"; id: string; /** "moved": nobody answered; the thread went on by itself (it spoke, changed files or ended), so the ask is moot. */ choice: "tool" | "takeover" | "raise" | "stop" | "dismiss" | "moved" | "decide" | "go" }
+  | { type: "group.checked"; sid: string; endSeq: number; ok: boolean; command: string; note: string; tail?: string }
+  | { type: "group.ended"; split?: string; rows: import("./groups.js").EndRow[]; order: string[] }
+  /** A linked thread reported back (spec 31 phase 3, Orca's "Update from worker"): its end and its short result, as one card in the parent. */
+  | { type: "group.update"; sid: string; title: string; state: import("./orchestration.js").TaskState; text: string; files: number; tool?: string; invite?: string; /** It works in the parent's worktree: its files are committed there, not brought in. */ shared?: true }
+  /** A thread taken out of this one's group (its link undone): it stays as it is, a thread of its own. */
+  | { type: "thread.unlinked"; sid: string; title: string }
+  /** A linked thread was renamed (its first message named it, or the person did): the group calls it that from here on. */
+  | { type: "thread.renamed"; sid: string; title: string }
+  /** Threads brought together as one commit (thread-combine.ts): the card as it stands now, each time it changes. */
+  | { type: "split.combine"; view: import("./thread-split.js").CombineView }
+  /** An agent here renamed, stopped, closed or handed work to a thread it opened (manage_threads): a line where it happened. */
+  | { type: "thread.managed"; sid: string; title: string; fromName: string; action: "renamed" | "closed" | "handed" | "stopped"; was?: string; note?: string }
   | { type: "board.started" }
   | { type: "board.claimed"; id: string; lane: string; name: string; /** Why this agent, when the board picked it: "best at tests here", "the others are nearly out of usage". */ why?: string; /** The task's own branch, readied in the agent's copy of the repo (agent-mesh prepareTask). */ branch?: string }
   | { type: "board.finished"; id: string; lane: string; name: string; status: "done" | "blocked"; report: string }
@@ -1202,7 +1274,7 @@ export type EventBody =
    * Proof of work (team-proof.ts): a teammate's own review of what it did, checked and is unsure of, with the page it touched
    * (post_proof), for the board task `id` or its run; and the picture of that page its runner took (`proof`: that post's seq).
    */
-  | { type: "proof.posted"; id?: string; done: string; checked: string; unsure: string; page?: string }
+  | { type: "proof.posted"; id?: string; done: string; checked: string; unsure: string; page?: string; /** What kind of work it was (proof-kinds.ts): code is the default. */ kind?: import("./proof-kinds.js").WorkKind; /** What shows it, by kind: a sent message's id, a posted link, a booking number, a file. */ evidence?: import("./proof-kinds.js").Evidence; /** How the kind's claim stands: sent, posted, booked, or not checked when no evidence came. */ standing?: import("./proof-kinds.js").Standing; /** The proof line for that kind, one sentence ("Sent to dana@yourteam.co (message 18c4f2)"). */ line?: string }
   | { type: "ui.card"; id: string; card: import("./gen-ui-model.js").UiCard } // A card an agent drew in the chat (gen-ui.ts).
   | { type: "proof.shot"; proof: number; url: string; file: string; width?: number; height?: number }
   /**
@@ -1227,11 +1299,25 @@ export type EventBody =
    * `try`: which try this run is (1 to MAX_TRIES), `root`: the run.ended of the first try in its chain; `sent`: a follow-up went back
    * to the same agent with the failure (instruction.verify).
    */
-  | { type: "proof.verdict"; run: number; root: number; try: number; phase: import("./verdict.js").VerdictPhase; why?: string; claim?: { kind: "tests" | "build" | "lint" | "types"; words: string; backed: boolean }; claims: number; stages: import("./verdict.js").VerifyStage[]; checks: import("./verdict.js").VerifyCheck[]; files: import("./verdict.js").VerifyFile[]; more?: number; /** Lines added and removed over every changed file. */ lines?: { add: number; del: number }; /** What tools and installs changed in the same run (skills folders, a lockfile beside an unchanged manifest; run-scope.ts): shown folded, not counted as the change. */ tools?: import("./verdict.js").VerifyFile[]; toolsMore?: number; /** Files already changed before this run, the same after it: not counted. */ earlier?: number; notChecked: string[]; sent?: true; commit?: string; where: string; started: number; ui?: true; /** Another agent's read of the change (verdict.ts VerifyReview). */ review?: import("./verdict.js").VerifyReview; /** The page walked (spec 19, walk.ts): the walk as planned, where it came from, or why there was none. */ walk?: import("./verdict.js").VerifyWalk; /** Each width walked, with its video, steps, console and network. */ walks?: import("./walk.js").WalkResult[]; /** Read as stopped: left on Checking past verdict-read.ts STALE_MS (never kept so; set as it is read). */ stopped?: true; /** A newer turn started before it finished (spec 22 row 18): kept for the Checks list, not drawn under the reply. */ dropped?: true; /** A recording of the change (proof-offer.ts recordDecision): recorded, offered on one quiet line, or why not; `key` is the change's. */ record?: { action: "record" | "offer" | "none"; why: string; key?: string } }
+  /** One press of Ship and where it has got to (ship.ts): the whole record each time, the card drawing the latest. */
+  | { type: "ship"; ship: import("./ship.js").ShipRecord }
+  | { type: "proof.verdict"; run: number; root: number; try: number; phase: import("./verdict.js").VerdictPhase; why?: string; claim?: { kind: "tests" | "build" | "lint" | "types"; words: string; backed: boolean }; claims: number; stages: import("./verdict.js").VerifyStage[]; checks: import("./verdict.js").VerifyCheck[]; files: import("./verdict.js").VerifyFile[]; more?: number; /** Lines added and removed over every changed file. */ lines?: { add: number; del: number }; /** What tools and installs changed in the same run (skills folders, a lockfile beside an unchanged manifest; run-scope.ts): shown folded, not counted as the change. */ tools?: import("./verdict.js").VerifyFile[]; toolsMore?: number; /** Files already changed before this run, the same after it: not counted. */ earlier?: number; notChecked: string[]; sent?: true; commit?: string; where: string; started: number; ui?: true; /** Another agent's read of the change (verdict.ts VerifyReview). */ review?: import("./verdict.js").VerifyReview; /** The page walked (spec 19, walk.ts): the walk as planned, where it came from, or why there was none. */ walk?: import("./verdict.js").VerifyWalk; /** Each width walked, with its video, steps, console and network. */ walks?: import("./walk.js").WalkResult[]; /** Read as stopped: left on Checking past verdict-read.ts STALE_MS (never kept so; set as it is read). */ stopped?: true; /** A newer turn started before it finished (spec 22 row 18): kept for the Checks list, not drawn under the reply. */ dropped?: true; /** A recording of the change (proof-offer.ts recordDecision): recorded, offered on one quiet line, or why not; `key` is the change's. */ record?: { action: "record" | "offer" | "none"; why: string; key?: string }; /** How the change weakened the checks themselves (proof-honesty.ts weakenedChecks): it is Not proven by them passing. */ weakened?: string[]; /** Code changed in a project with no tests Friday knows: said once, with Write tests. */ noTests?: true }
   | { type: "proof.status"; stage: "testing" | "server" | "recording" | "saving" | "failed"; why?: string; asked?: true; /** A Captain's plan it is for (the bug sweep, 2026-12-10: a plan's clips were told apart by time, which a later plan cut off). */ plan?: string; /** About the tests Test it runs, not a clip; `command` is the one running. */ tests?: true; command?: string }
   | { type: "proof.clip"; page: string; file: string; durationMs: number; /** A Captain's plan it shows (see proof.status). */ plan?: string; marks?: { atMs: number; label: string }[]; before?: string; phone?: string; gif?: string; /** The page before the change, as a GIF, for the pull request's side by side. */ gifBefore?: string; /** The same clips as MP4 (H.264), which an iPhone plays where WebM doesn't. */ mp4?: string; mp4Before?: string; mp4Phone?: string; /** What was changed, in the agent's words (clip-summary.ts), and the files it touched. */ summary?: string; files?: string[]; by: "check" | "queued" }
   /** An agent given a name of its own ("Reviewer" for the second Claude Code); the main lane's too. */
   | { type: "lane.renamed"; laneId: string; name: string }
+  /**
+   * The thread's driver changed (spec 31 rule 1: a swap, not an add): `to` writes in the folder from now on, `from` stops and only
+   * reads. A usage limit, a tool that kept failing, or the person picking another tool. One quiet line in the chat.
+   */
+  | { type: "driver.swapped"; from: string; to: string; fromName: string; toName: string; why: "limit" | "switch" | "person" | "signed-out" | "safeguards" }
+  /**
+   * A helper (spec 31 section 3): another agent called for one job (a second opinion, a review of the diff, read-only research),
+   * read only, in the driver's folder. One card in the chat; what went back to the driver is capped (orchestration.ts BACK_CHARS).
+   * `followOf`: the helper whose answer this one follows up ("Ask a follow-up" starts a new helper, never a message to an old one).
+   */
+  | { type: "helper.started"; id: string; kind: import("./orchestration.js").HelperKind; question: string; tool: EngineTool; model?: string; by: "driver" | "person"; followOf?: string }
+  | { type: "helper.done"; id: string; ok: boolean; answer: string; verdict: string; ms: number; error?: string; /** "default" when the cheap model was turned down and the tool's own default answered instead. */ model?: string }
   /**
    * A person took a check's tests as its proof (the Check panel's Count the tests, check-panel v2, 2026-12-06): on a run left Not
    * proven by a step that isn't a test or build. Kept for the audit log with who chose it (the event's actor); the verdict itself
@@ -1378,7 +1464,7 @@ export type EventBody =
    */
   | { type: "run.checkpoint"; checkpoint: string }
   /** Somebody committed the session's changes, and perhaps pushed them and opened a pull request. */
-  | { type: "folder.committed"; sha: string; branch: string; message: string; files: number; pushed?: boolean; prUrl?: string; prCreated?: boolean; /** Not pushed, and the folder has no remote to push to: the commit is only on this computer. */ local?: boolean; /** What the pull request merges into, when it was opened: the default branch, or the one below it in a stack. */ base?: string; error?: string; /** No commit made: a pull request opened for what was already pushed (the Changes tab's PR form), `sha` the branch's head. */ prOnly?: true; /** Opened as a draft. */ draft?: true }
+  | { type: "folder.committed"; sha: string; branch: string; message: string; files: number; /** The files named for it (a commit of some, not all): only their claims are let go. */ paths?: string[]; pushed?: boolean; prUrl?: string; prCreated?: boolean; /** Not pushed, and the folder has no remote to push to: the commit is only on this computer. */ local?: boolean; /** What the pull request merges into, when it was opened: the default branch, or the one below it in a stack. */ base?: string; error?: string; /** No commit made: a pull request opened for what was already pushed (the Changes tab's PR form), `sha` the branch's head. */ prOnly?: true; /** Opened as a draft. */ draft?: true }
   /** The folder's git worked by hand from the Git panel: changes thrown away, or the branch pulled. Staging is said nowhere: it changes no file. */
   | { type: "folder.git"; action: "discard" | "pull" | "sync" | "force" | "abort" | "continue" | "merge"; paths?: string[]; note?: string }
   /** The folder moved to another branch. */
@@ -1386,6 +1472,8 @@ export type EventBody =
   | { type: "folder.switched"; branch: string; from: string; noticed?: true }
   /** The folders beside its own a lane works in, changed while it runs (EngineInfo.dirs). */
   | { type: "folder.dirs"; dirs: string[] }
+  /** The lane's workspace changed: made, setting up, waiting on the person's approval, failed, parked (spec 32). */
+  | { type: "workspace.state"; workspace: WorkspaceInfo }
   /** Somebody ran a command in the folder themselves, rather than asking an agent to. */
   | { type: "folder.ran"; command: string; output: string; isError?: boolean }
   /** Somebody edited a file in the folder by hand. */
@@ -1502,7 +1590,7 @@ export type EventBody =
    * turn ending (`on.lane`), a board task landing (`on.task`), or a time (`on.at`), whichever comes first. `then` is what it
    * said it would do.
    */
-  | { type: "wake.set"; id: string; on: { lane?: string; task?: string; at?: number }; then: string; /** Set by Friday from a turn that ended waiting, not asked for. */ auto?: true }
+  | { type: "wake.set"; id: string; on: { lane?: string; task?: string; at?: number; /** Wakes it when the person writes to it (or in its room): no clock (wake_me_when `person`). */ person?: true }; then: string; /** Set by Friday from a turn that ended waiting, not asked for. */ auto?: true }
   /** The wake went off (`why` what happened) or was called off: the agent was told, or a person took over. */
   | { type: "wake.fired"; id: string; why: string }
   | { type: "wake.cancelled"; id: string }
@@ -1571,6 +1659,8 @@ export type EventBody =
       cacheWrite?: number;
       reasoning?: number;
       model?: string;
+      /** How long the prompt cache its last request wrote lives, in ms (Claude Code: 5 minutes or 1 hour, from `cache_creation`), when it says (engine/idle-compact.ts). */
+      cacheTtl?: number;
     }
   /**
    * What the router picked for Friday's agent or a coding tool, and why (see routing.ts): said when the pick changes, not every
@@ -1607,6 +1697,8 @@ export type EventBody =
       window?: number;
       /** Compacted mid-turn by the tool itself, its context full (Claude Code's auto compaction), rather than by a /compact. */
       auto?: true;
+      /** Compacted by Friday while the lane sat idle, just before its prompt cache ran out (engine/idle-compact.ts). */
+      idle?: true;
       /**
        * Friday's agent on an own model (HANDOFF-local-models-2026-11-28, phase 2): what it came to after, in tokens; how many of
        * its turns were summarised; the summary its model wrote (Goal, Done, Next, Files, Decisions), sent in their place from now
@@ -1635,7 +1727,7 @@ export type EventBody =
   /** A teammate given folders or repos to work in, or one taken away (teammates.ts): a line in each of its team's chats. */
   | { type: "teammate.folders"; name: string; lane: string; added: string[]; removed: string[] }
   /** A teammate's tool ran out of usage and it switched to its backup to carry on (teammates.ts). */
-  | { type: "teammate.switched"; name: string; lane: string; from: EngineTool; to: EngineTool; until: number | null; /** Back on its own tool, its limit lifted. */ back?: boolean; /** Back: what it did on its backup, told to its own tool with its next turn (hub.teammate). */ brief?: string }
+  | { type: "teammate.switched"; name: string; lane: string; from: EngineTool; to: EngineTool; until: number | null; /** Back on its own tool, its limit lifted. */ back?: boolean; /** Back: what it did on its backup, told to its own tool with its next turn (hub.teammate). */ brief?: string; /** Signed out, not out of usage: the same tool on another of the person's accounts, by its name (crew-accounts.ts); back, the one it is back on. */ signedOut?: true; account?: string }
   /** A teammate added, or its role changed, by a teammate in the Team room (manage_teammate, agent-mesh.ts). */
   | { type: "teammate.changed"; name: string; lane: string; added: boolean; role: string }
   /**
@@ -1667,6 +1759,21 @@ export type EventBody =
    * `change` is the change in its memory's history (mate-memory.ts); `of`, on one with `undone`, the seq of the line it undid.
    */
   | { type: "mate.learned"; mate: string; name: string; change: string; lines: string[]; more?: number; sections?: string[]; undone?: true; of?: number }
+  /**
+   * One suggestion card for everything a crew mate wants to automate or keep (spec 28, behaviour 2; mate-suggestions.ts): a routine, a
+   * wake, a fact, a lesson, a rule or a change, as one row under its reply with "Not now" and Add, Save, Keep or Update. `id` is its
+   * record's on the mate (Teammate.suggestions); the person's answer is a `mate.suggestion.answered`. `skill.proposed`, `overnight.offer`
+   * and `mate.learned` still draw as they did for what was said before this.
+   */
+  | { type: "mate.suggestion"; id: string; mate: string; name: string; kind: SuggestionKind; title: string; line: string; /** The button's words when they are not the kind's own ("Turn on"). */ act?: string }
+  /** The person's answer to a suggestion (by its id): added (saved, kept, updated) or not now. */
+  | { type: "mate.suggestion.answered"; id: string; state: "added" | "dismissed"; note?: string }
+  /**
+   * A crew mate speaking first (spec 28, behaviour 1; mate-initiative.ts): one message in its own chat, drawn as its own words with
+   * "started on its own at 7:52 AM" above it. `offer` ties it to a suggestion of kind offer (Teammate.suggestions) whose card, Go ahead
+   * and Not now, is under it. `held`: written while the person was away, drawn nowhere but the morning brief.
+   */
+  | { type: "mate.note"; mate: string; name: string; text: string; offer?: { id: string; task: string }; held?: true; /** What the head says in place of "Spoke first" ("Morning brief"): then there is no "started on its own" line. */ why?: string }
   /** The agent on this lane has read the team updates up to `upTo`: it checked (check_messages) or a turn carried them to it. */
   | { type: "mesh.read"; upTo: number }
   | { type: "peer.sent"; to: { sid: string; title: string; lane: string; name: string }; text: string; held: boolean; /** Sent as a question its agent waits on (ask_session), by the ask's id. */ ask?: string }
@@ -1707,11 +1814,20 @@ export type EventBody =
   /** Friday ending a crew mate's turn that went too long with nothing to show (app.ts watchQuiet): it ends as an error, tried again later. */
   | { type: "run.stuck"; minutes: number }
   /** A go-ahead (engine.approval `id`) Friday said yes to as the person, the crew mate being trusted with its kind (Teammate.trust). */
-  | { type: "goahead.trusted"; id: string; tag: string; name: string; /** Said yes for the person's go on this goal step (teammate-goals.ts GoalStep.go), not a standing trust. */ step?: string; /** Said yes while the person was away, under the mate's overnight trust (overnight.ts): the rule in words, what it did, and whether Undo can take it back. */ overnight?: { kind: string; rule: string; did: string; undo?: true } }
+  | { type: "goahead.trusted"; id: string; tag: string; name: string; /** The rule that let it through (mate-rules.ts), in words. */ rule?: string; /** Said yes because the mate is on Full access and no rule of the person's says to ask, not because they allowed this one: the line says so instead of "you allowed it". */ full?: true; /** Said yes for the person's go on this goal step (teammate-goals.ts GoalStep.go), not a standing trust. */ step?: string; /** Said yes while the person was away, under the mate's overnight trust (overnight.ts): the rule in words, what it did, and whether Undo can take it back. */ overnight?: { kind: string; rule: string; did: string; undo?: true } }
   /** After the person said yes by day to a go-ahead overnight trust could cover (overnight.ts offerFor): "Allow this overnight from now on", once per kind per mate. */
   | { type: "overnight.offer"; mate: string; name: string; kind: string; scope: string; rule: string }
   /** The person pressed Undo on an action taken under overnight trust (goahead.trusted `id`): the mate was asked to take it back. */
   | { type: "overnight.undo"; id: string }
+  /**
+   * A rule saved from a go-ahead's Always allow (mate-rules.ts; spec 28): "Ivy may email dana@yourteam.co without asking", with Undo
+   * (`ruleId` is the mate's rule; `via` the phone shows Undo for ten minutes only). `ask`: the go-ahead it came from.
+   */
+  | { type: "rule.saved"; mate: string; name: string; ruleId: string; rule: string; via: "desktop" | "phone"; ask?: string }
+  /** A go-ahead from a background run nobody answered in time: shown as Expired, with Ask again; the mate keeps the draft. */
+  | { type: "goahead.expired"; id: string; after: number }
+  /** The person pressed Ask again on an expired go-ahead: the mate was told to ask now. */
+  | { type: "goahead.reasked"; id: string }
   /** A room running on its own put to sleep until something wakes it (team-selfrun.ts): its goal isn't done and nothing can be done now. `at`: when it looks again by the clock. */
   | { type: "selfrun.sleeping"; what: string; at?: number }
   /** A crew mate's routine, wake or goal step not started, because another mate is already on the same work (crew-dupes.ts). */

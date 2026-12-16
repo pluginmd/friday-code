@@ -79,6 +79,21 @@ test("committing clears every claim", () => {
   assert.deepEqual(collisionsOf(s), []);
 });
 
+test("a commit of some files lets go of only those, and a copy's own claims stay (agent gaps, 2026-12-12)", () => {
+  const s = fold([
+    [BUILD, "l-build", diff("src/cart.ts", "src/total.ts")],
+    [REVIEW, "l-review", diff("src/cart.ts")],
+    [BUILD, undefined, { type: "folder.committed", sha: "a".repeat(40), branch: "main", message: "total", files: 1, paths: ["src/total.ts"] }],
+  ]);
+  assert.deepEqual(s.claims.map((c) => `${c.lane} ${c.path}`).sort(), ["l-build src/cart.ts", "l-review src/cart.ts"]);
+  assert.equal(collisionsOf(s).length, 1, "still on the same file: still said");
+  const copy = initialState("s1");
+  copy.engines = { "l-review": { copyOf: "/w/shop" } } as unknown as SessionState["engines"];
+  let t = apply(copy, { seq: 1, ts: 1, actor: REVIEW, body: diff("src/cart.ts"), lane: "l-review" } as SessionEvent);
+  t = apply(t, { seq: 2, ts: 2, actor: BUILD, body: { type: "folder.committed", sha: "b".repeat(40), branch: "main", message: "all", files: 3 } } as SessionEvent);
+  assert.deepEqual(t.claims.map((c) => c.lane), ["l-review"], "a copy's work isn't in the commit");
+});
+
 test("putting the folder back clears them too", () => {
   const s = fold([
     [BUILD, "l-build", diff("src/cart.ts")],

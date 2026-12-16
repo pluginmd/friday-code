@@ -20,6 +20,9 @@
 .rl .rl-tools .rl-group > .rsp-steps { margin: 2px 0 6px 8px; }
 /* While the kit loads (a moment, once a session): the group's line alone, in its place. */
 .rl .rl-wait { display: flex; align-items: center; max-width: 680px; height: 38px; padding: 0 12px; border: 1px solid var(--border); border-radius: calc(var(--r-md) + 2px); background: var(--card); color: var(--text-muted); font: 400 13px/20px var(--font); }
+/* A finished turn's line while the kit loads: the quiet line it becomes, its words where they will be after the chevron, not a
+   bordered box that turned into a line a moment later and moved the reply under it. */
+.rl:not(.live) .rl-wait { height: 28px; padding: 0 0 0 20px; border: 0; background: none; }
 /* Done with nothing to open: the line alone, quiet. */
 .rl-quiet { color: var(--text-muted); font-size: 13px; line-height: 20px; }
 
@@ -47,9 +50,16 @@
 
 /* Done: the reply's steps fold to one quiet line that opens to them, its mark on the left (2026-12-05 mock). While it works, the old
    working line and its steps as they come (Arun, 2026-12-05: "BRING BACK THE OLD WORKING UI COMPONENT"). */
+/* Done in under a second: no "· 1ms" after its steps, a figure nobody acts on. */
+.rl-tools.rl-quick > .ui-tclc-group__head .ui-tclc-group__time { display: none; }
 .rl:not(.live) .rl-tools > .ui-tclc-group__head { gap: 6px; min-height: 26px; color: var(--text-muted); }
 .rl:not(.live) .rl-tools > .ui-tclc-group__head:hover { color: var(--ink); }
 .rl:not(.live) .rl-tools > .ui-tclc-group__head .ui-tclc-group__stack { display: none; }
 .rl:not(.live) .rl-tools > .ui-tclc-group__head .ui-tclc-group__label { font-weight: 400; }
 .rl:not(.live) .rl-tools > .ui-tclc-group__head .ui-tclc__chevron { order: -1; transform: rotate(-90deg); }
 .rl:not(.live) .rl-tools[data-open] > .ui-tclc-group__head .ui-tclc__chevron { transform: none; }
+
+/* A closed line's steps in words, hidden until a find reaches them (run-line.tsx FoundSteps). */
+.rl-found > div { white-space: pre-line; color: var(--text-muted); font-size: 12px; }
+/* A past turn not drawn in full yet (run-block.tsx RunSketch): its words as plain paragraphs, in the reply's own type. */
+.rsp-sketch-text { margin: 0 0 10px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); font-size: 14px; line-height: 22px; }

@@ -210,7 +210,7 @@ export interface BriefSettings {
   notify: boolean;
   /**
    * Finished work on the phone (spec 24 wave 4): 0 off, 1 each as it happens, else at most one push every so many minutes, saying
-   * all that finished since (local/phone-push.ts DoneBatch). Absent: every 15 minutes.
+   * all that finished since (local/phone-push.ts DoneBatch). Absent: off (a finished task never pushes on its own; spec 28).
    */
   doneEvery?: number;
   /** The morning brief also as a Slack DM to the person, where Slack is connected (his build's Slack app). Off unless turned on. */

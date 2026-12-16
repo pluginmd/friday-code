@@ -80,6 +80,11 @@ export default function MirrorEditor({
           look.current.of(lookFor(currentTheme())),
           EditorView.updateListener.of((u) => {
             if (u.docChanged) handlers.current.onChange(u.state.doc.toString());
+            // The lines a selection covers, for Quote, Cite and Side chat (cite-pick.ts): the editor draws only the lines in view.
+            if (u.selectionSet || u.docChanged) {
+              const r = u.state.selection.main;
+              el.dataset.citeLines = r.empty ? "" : `${u.state.doc.lineAt(r.from).number}-${u.state.doc.lineAt(r.to).number}`;
+            }
           }),
         ],
       }),
@@ -129,7 +134,7 @@ export default function MirrorEditor({
     v.focus();
   }, [path, line, value]);
 
-  return <div ref={host} className="code-wrap code-cm" aria-label={`Edit ${path}`} />;
+  return <div ref={host} className="code-wrap code-cm" aria-label={`Edit ${path}`} data-cite-path={path} />;
 }
 
 /** Friday's colours for the editor, light or dark: the chrome from the app's own variables, the syntax from GitHub's high-contrast palettes, as the diffs are. */

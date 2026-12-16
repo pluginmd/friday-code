@@ -27,7 +27,6 @@ import {
   TableIcon,
   Undo2Icon,
   UploadIcon,
-  WandSparklesIcon,
   XIcon,
 } from "lucide-react";
 import {
@@ -36,12 +35,10 @@ import {
   commandOf,
   devServerOf,
   fieldOf,
-  fixText,
   isDataCommand,
   isLong,
   isTestCommand,
   logSummary,
-  marksOf,
   pickedIn,
   planInText,
   planOf,
@@ -51,14 +48,12 @@ import {
   storyEdits,
   storyWords,
   tableIn,
-  testCardOf,
   toCsv,
   type AdeCall,
   type DataTable,
   type LogCard,
   type PlanCard as Plan,
   type StoryBatch,
-  type TestCard,
 } from "../../ade.js";
 import { askReply, type Ask } from "../../ask-parse.js";
 import type { SessionState } from "../../session/projection.js";
@@ -142,28 +137,9 @@ function TurnCards(p: AdeTurnProps & { calls: AdeCall[] }) {
   const wantsDiff = useMemo(() => DIFF_ASK.test(askOf(p.events as SessionEvent[], p.to)), [p.to, p.events.length]); // eslint-disable-line react-hooks/exhaustive-deps
   const batches = useMemo(() => (wantsDiff ? batchEdits(storyEdits(calls)) : []), [calls, wantsDiff]);
   const ask = useMemo(() => askOf(p.events as SessionEvent[], p.to), [p.to, p.events.length]); // eslint-disable-line react-hooks/exhaustive-deps
-  const wantsTests = TEST_ASK.test(ask);
   const wantsLog = LOG_ASK.test(ask);
   const wantsData = DATA_ASK.test(ask);
-  // Each test command's last run in the turn (an earlier one of the same command is what "failed the same way" reads).
-  const tests = useMemo(() => {
-    const out: { call: AdeCall; card: TestCard }[] = [];
-    const seen = new Map<string, string>();
-    for (const c of calls) {
-      const cmd = commandOf(c);
-      if (!cmd || c.running || !isTestCommand(cmd) || !c.output) continue;
-      const card = testCardOf(cmd, c.output, c.ms, seen.get(cmd));
-      seen.set(cmd, c.output);
-      if (!card) continue;
-      const at = out.findIndex((x) => commandOf(x.call) === cmd);
-      if (at >= 0) out.splice(at, 1);
-      out.push({ call: c, card });
-    }
-    // Only a run that failed, and only the turn's last one: a card per green run was noise (Arun, 2026-12-06, four "Tests 13 passed"
-    // cards stacked under a reply: "get rid of this too ... too much noise"). Passing runs show in the Check tab.
-    const last = out.at(-1);
-    return last && last.card.failed > 0 ? [last] : [];
-  }, [calls]);
+  // No Tests card in the chat (Arun, 2026-12-15: "get rid of this generative UI BS too"): a run is in the turn's lines and the Check tab.
   const logs = useMemo(() => calls.filter((c) => !c.running && c.output && commandOf(c) && isLong(c.output, c.full)), [calls]);
   const server = useMemo(() => {
     for (const c of [...calls].reverse()) {
@@ -185,11 +161,10 @@ function TurnCards(p: AdeTurnProps & { calls: AdeCall[] }) {
   // Only when the person asked for it in this turn's message (Arun, 2026-12-06: "these should only appear if asked").
   const asked = useMemo(() => p.latest && askedForMade(p.events as SessionEvent[], p.to), [p.latest, p.to, p.events.length]); // eslint-disable-line react-hooks/exhaustive-deps
   const made = useMemo(() => (asked ? madeIn(p.events).length : 0), [asked, p.active ? -1 : p.to]); // eslint-disable-line react-hooks/exhaustive-deps
-  if (!batches.length && !(wantsTests && tests.length) && !(wantsLog && logs.length) && !server && !(wantsData && data.length) && made < 1) return null;
+  if (!batches.length && !(wantsLog && logs.length) && !server && !(wantsData && data.length) && made < 1) return null;
   return (
     <div className="ade-stack">
       {batches.length > 0 && <StoryCards {...p} batches={batches} />}
-      {wantsTests && tests.map((t) => <TestCardView key={t.call.id} {...p} call={t.call} card={t.card} />)}
       {wantsLog && logs.map((c) => <LogCardView key={c.id} {...p} call={c} />)}
       {wantsData && data.map((d) => <DataCardView key={d.call.id} {...p} call={d.call} table={d.table} command={d.command} />)}
       {server && <PreviewCard {...p} url={server} />}
@@ -407,90 +382,6 @@ function StoryCards(p: AdeTurnProps & { batches: StoryBatch[] }) {
   );
 }
 
-// ── Tests (frame 5) ────────────────────────────────────────────────────────────────────────────
-
-function TestCardView(p: AdeTurnProps & { call: AdeCall; card: TestCard }) {
-  const { card } = p;
-  const [open, setOpen] = useState(0);
-  const [libOpen, setLibOpen] = useState<number | null>(null);
-  const total = Math.max(1, card.passed + card.failed + card.skipped);
-  const fix = () => void p.send({ type: "instruct", text: fixText(card), ...laneArg(p.lane) }).then((r) => !r.ok && p.notify(r.error ?? "Couldn't send that."));
-  const again = () => {
-    const names = card.fails.map((f) => f.name.split(" › ").at(-1)!).slice(0, 6);
-    void p.send({ type: "instruct", text: `Run only the failing tests again: \`${card.command}\`${names.length ? ` (${names.map((x) => `"${x}"`).join(", ")})` : ""}. Say whether they pass now.`, ...laneArg(p.lane) }).then((r) => !r.ok && p.notify(r.error ?? "Couldn't send that."));
-  };
-  return (
-    <section className="ade cd" aria-label="Tests" data-ade="tests">
-      <div className="cd-h">
-        <span className="cd-ic"><FlagIcon className="ai" /></span>
-        <span className="cd-t">Tests</span>
-        <span className="cd-f">
-          {n(card.passed)} passed{card.failed ? <><i>·</i><span className="rd">{n(card.failed)} failed</span></> : null}
-          {card.skipped ? <><i>·</i>{n(card.skipped)} skipped</> : null}
-          {card.ms ? <><i>·</i>{took(card.ms)}</> : null}
-        </span>
-        <span className="cd-a">
-          {card.failed > 0 && !p.viewer && <Btn icon={<RotateCcwIcon />} onClick={again}>Run failed again</Btn>}
-          <IB label="Show the whole output" onClick={() => showCanvas(p.sid, { kind: "ade", id: `log:${p.call.id}`, label: "Test log", view: { type: "log", call: p.call.id, lane: p.lane, title: card.command } })}><SquareTerminalIcon /></IB>
-        </span>
-      </div>
-      <div className="tr-bar" aria-hidden="true">
-        <i style={{ flex: card.passed / total }} />
-        {card.failed > 0 && <i className="bad" style={{ flex: Math.max(card.failed / total, 0.02) }} />}
-        {card.skipped > 0 && <i className="skip" style={{ flex: card.skipped / total }} />}
-      </div>
-      {card.fails.map((f, k) => {
-        const on = open === k;
-        const top = f.frames[0];
-        return (
-          <div className="tfl" key={`${k}-${f.name}`}>
-            <button type="button" className="tf-h" aria-expanded={on} onClick={() => setOpen(on ? -1 : k)}>
-              <Mark t="bad" />
-              <span className="n" title={f.name}>{f.name}</span>
-              {(f.file || top) && <span className="f">{base(f.file ?? top!.file)}{f.line ? `:${f.line}` : ""}</span>}
-              {on ? <ChevronDownIcon size={13} /> : <ChevronRightIcon size={13} />}
-            </button>
-            {on && (
-              <div className="tf-b">
-                {f.expected !== undefined && (
-                  <div className="eg">
-                    <div className="eg-r"><span className="eg-k">Expected</span><code>{f.expected}</code></div>
-                    <div className="eg-r bad"><span className="eg-k">Got</span><code>{f.got ?? "—"}</code></div>
-                  </div>
-                )}
-                {f.frames.length > 0 ? (
-                  <ul className="stack" aria-label="Where it failed">
-                    {f.frames.map((fr, j) => (
-                      <li key={j} className={`fr${j === 0 ? " top" : ""}`}>
-                        <span className="fn">{fr.fn}</span>
-                        <button type="button" className="at" onClick={() => openFile(fr.file, fr.line, p.lane)} title={`Open ${fr.file} at line ${fr.line}`}>{fr.file}:{fr.line}</button>
-                      </li>
-                    ))}
-                    {f.lib > 0 && (
-                      <li className="fr lib">
-                        <button type="button" className="ab" style={{ height: 20, padding: 0 }} onClick={() => setLibOpen(libOpen === k ? null : k)}>
-                          {libOpen === k ? <ChevronDownIcon /> : <ChevronRightIcon />} {f.lib} frame{f.lib === 1 ? "" : "s"} in {f.libWhere.join(" and ") || "libraries"}
-                        </button>
-                      </li>
-                    )}
-                  </ul>
-                ) : f.excerpt ? <pre className="tf-x">{f.excerpt}</pre> : null}
-                {libOpen === k && f.excerpt && <pre className="tf-x">{f.excerpt}</pre>}
-                <div className="tf-acts">
-                  {!p.viewer && <Btn kind="pri" icon={<WandSparklesIcon />} onClick={fix}>Fix it</Btn>}
-                  {top && <Btn kind="line" icon={<CodeIcon />} onClick={() => openFile(top.file, top.line, p.lane)}>Open {base(top.file)}:{top.line}</Btn>}
-                  {card.repeat === "same" && <span>Failed the same way twice: not flaky</span>}
-                  {card.repeat === "different" && <span>Failed differently last time: may be flaky</span>}
-                </div>
-              </div>
-            )}
-          </div>
-        );
-      })}
-    </section>
-  );
-}
-
 // ── Long output (frame 9) ──────────────────────────────────────────────────────────────────────
 
 /** A long output's whole text: the file the runner kept, else the head and tail in the log. */
@@ -524,8 +415,6 @@ function LogCardView(p: AdeTurnProps & { call: AdeCall }) {
   const [q, setQ] = useState("");
   const [hit, setHit] = useState(0);
   const found = useMemo(() => searchLog(lines, q), [lines, q]);
-  const marks = useMemo(() => marksOf(lines, q), [lines, q]);
-  const errMarks = useMemo(() => (q ? marksOf(lines, "") : []), [lines, q]);
   const title = titleOfCommand(commandOf(call));
   const id = `log:${call.id}`;
   const opened = useOpenHere(p.sid, id);
@@ -574,12 +463,6 @@ function LogCardView(p: AdeTurnProps & { call: AdeCall }) {
           </>
         )}
       </label>
-      {(marks.length > 0 || errMarks.length > 0) && (
-        <div className="mmap" aria-hidden="true">
-          {errMarks.map((m, k) => <i key={`e${k}`} className="bad" style={{ left: `${m.at * 100}%` }} />)}
-          {marks.map((m, k) => <i key={k} className={m.error ? "bad" : q ? "m" : ""} style={{ left: `${m.at * 100}%` }} />)}
-        </div>
-      )}
       <div className="lgv" role="log" aria-label="Lines of the output">
         {rows
           ? rows.map((r) => <div key={r.n} className={`lgl ${level(r.s)}${r.n === at + 1 ? " hit" : ""}`}><span className="n">{n(r.n)}</span><span className="c">{mark(r.s)}</span></div>)
@@ -806,7 +689,6 @@ function DataCardView(p: AdeTurnProps & { call: AdeCall; table: DataTable; comma
 export const DIFF_ASK = /\b(show|walk|explain|see|review|go through)\b[^.?!\n]{0,40}\b(diffs?|changes|edits|what (you )?changed)\b|\bwhat (did|have) you (change|changed|edit|edited)\b/i;
 /** Asks for a turn's test results, a long output read for you, or a query's rows drawn (Arun, 2026-12-06: "this type of stuff
  * shouldnt just appear in the chat!!!! only when asked"). */
-export const TEST_ASK = /\b(test results?|which tests|show (me )?(the )?tests?|tests? (output|report|run))\b/i;
 export const LOG_ASK = /\b(show|read|explain|summari[sz]e|look at|go through|what does)\b[^.?!\n]{0,40}\b(output|logs?)\b/i;
 export const DATA_ASK = /\b(chart|graph|plot|table|visuali[sz]e)\b/i;
 export const MADE_ASK = /\b(what|everything|all)\b[^.?!\n]{0,40}\b(you|was|we|it|they)('ve| have| has)?\s+(made|make|built|build|created|create|produced)\b|\bmade in this session\b|\bthe shelf\b|\bshow (me )?(the )?(things|stuff|artifacts|files) (you )?(made|built)\b/i;
@@ -937,9 +819,8 @@ export function QuestionForm({ sid, invite, lane, state, asks, text, send, viewe
                 <div className="opts many" role="group" aria-label={a.question}>
                   {a.options.map((o, k) => (
                     <button key={o.key} type="button" role="checkbox" className="opt" aria-checked={ticked[i]!.includes(o.label)} onClick={() => tick(i, o.label)}>
-                      <b><span className="check" />{o.label}</b>
+                      <b><span className="check" /><span className="l">{o.label}</span>{picks[i] === k && <span className="rec">I'd pick</span>}</b>
                       {o.detail && <span className="d">{o.detail}</span>}
-                      {picks[i] === k && <span className="rec">I'd pick</span>}
                     </button>
                   ))}
                 </div>
@@ -948,9 +829,8 @@ export function QuestionForm({ sid, invite, lane, state, asks, text, send, viewe
                 <div className="opts" role="radiogroup" aria-label={a.question}>
                   {a.options.map((o, k) => (
                     <button key={o.key} type="button" role="radio" className="opt" aria-checked={answers[i] === o.label} onClick={() => set(i, answers[i] === o.label ? undefined : o.label)}>
-                      <b><span className="radio" />{o.label}</b>
+                      <b><span className="radio" /><span className="l">{o.label}</span>{picks[i] === k && <span className="rec">I'd pick</span>}</b>
                       {o.detail && <span className="d">{o.detail}</span>}
-                      {picks[i] === k && <span className="rec">I'd pick</span>}
                     </button>
                   ))}
                 </div>

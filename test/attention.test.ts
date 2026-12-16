@@ -358,3 +358,14 @@ test("the dock over the box lists what attentionIn counts, oldest first (Decisio
   assert.deepEqual(dockItems(s, ME, "cc").map((i) => i.kind), ["decision"], "a column of one agent shows its own");
   assert.deepEqual(dockItems(s, "u-maya"), []);
 });
+
+test("a clash while threads are brought together is the agent's, not the dock's; another thread's held message is docked (Arun, 2026-12-16)", async () => {
+  const { dockItems } = await import("../src/client/DecisionDock.js");
+  const s = engineLane();
+  const conflict = { file: "cart.js", line: 2, why: "", lines: [], settled: false, places: 2, ours: "Rates", theirs: "Totals" };
+  const card = (seq: number, state: string, c: Record<string, unknown>) => ({ ...ev(seq, { type: "split.combine", view: { id: "c1", state, steps: [], conflicts: [c], message: "", branch: "main" } }, "main"), actor: { kind: "system", id: "friday", name: "Friday" } }) as SessionEvent;
+  const settling = [card(50, "settling", conflict)];
+  assert.deepEqual(dockItems(s, ME, null, settling), [], "the parent's agent settles it: no card over the box");
+  s.peersHeld = [{ id: "p1", lane: "cc", fromTitle: "Checkout", fromName: "Maya's Codex", seq: 53 }];
+  assert.deepEqual(dockItems(s, ME).map((i) => [i.kind, i.lane, i.seq]), [["peer", "cc", 53]]);
+});

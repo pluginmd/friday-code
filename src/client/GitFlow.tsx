@@ -3,7 +3,12 @@ import { ChevronDownIcon, CloudUploadIcon, RefreshCwIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { Textarea } from "@/components/ui/textarea";
+import { Popover } from "@/components/affect/popover";
+import { TextArea } from "@/components/affect/text-area";
+import { StatusMark } from "./status-mark.js";
+import { PR_CHANGED, usePrNow } from "./changes-pr.js";
+import { checksLine, primaryOf } from "./changes-step.js";
+import { shipNotice } from "./ship-api.js";
 import { driverOf, type SessionState } from "../session/projection.js";
 import { ENGINE_NAMES, MAIN_LANE, type Member, type SessionEvent } from "../types.js";
 import { commitPaths } from "../commit-paths.js";
@@ -17,6 +22,7 @@ import "./git-flow.css";
 import { readPushFindings, PushHints, PushStop, usePushHints } from "./eng/PushHint.js";
 import { pushStops, type PushFinding } from "../prepush.js";
 import { readyForReview, type CheckRun } from "../pr-craft.js";
+import { wordsOf } from "../forge/detect.js";
 import type { EngWays } from "../runner/eng.js";
 import { eng } from "./eng/eng-api.js";
 import { isLocal } from "./edition.js";
@@ -69,7 +75,7 @@ export function useFlow({ state, sid, invite, send, me, lane, events }: FlowProp
     if (b.type === "folder.committed" && b.prCreated && b.branch) prBranch = b.branch;
   }
   const step: Step | null = s
-    ? nextStep({ staged: s.staged.length, agentFiles: agent.length, changed, upstream: !!s.upstream, ahead: s.ahead, behind: s.behind, origin: s.origin, github: !!s.github, onDefault: DEFAULT_BRANCH.test(s.branch), prOpen: !!state.pr && !state.pr.merged && (!prBranch || prBranch === s.branch), conflicted: s.conflicted.length, base: s.base ?? null, unmerged: s.unmerged ?? null })
+    ? nextStep({ staged: s.staged.length, agentFiles: agent.length, changed, upstream: !!s.upstream, ahead: s.ahead, behind: s.behind, origin: s.origin, github: !!(s.github || s.forge), ...(s.forge ? { forge: s.forge.kind } : {}), onDefault: DEFAULT_BRANCH.test(s.branch), prOpen: !!state.pr && !state.pr.merged && (!prBranch || prBranch === s.branch), conflicted: s.conflicted.length, base: s.base ?? null, unmerged: s.unmerged ?? null })
     : null;
   const a: Act | null = where ? { where, send } : null;
   // The newest run's checkpoint on this lane, while nothing has undone or committed it since: "Undo this turn's changes".
@@ -100,23 +106,24 @@ type Flow = ReturnType<typeof useFlow>;
 const stepIcon = (step: Step, size = 14) =>
   step.icon === "cloud" ? <CloudUploadIcon className="gf-ic" size={size} /> : step.icon === "sync" ? <RefreshCwIcon className="gf-ic" size={size} /> : step.icon ? <Icon name={step.icon} size={size} /> : null;
 
-/** The ▾'s rows, the same in the box and on the thread card's row (Arun, 2026-12-05, item 2). */
-function flowItems(f: Flow, h: { commit: (then?: "push" | "pr") => void; step: (k: keyof typeof STEP_CMD) => void; force: () => void; undo: () => void; canCommit: boolean; write?: () => void }): MenuItem[] {
+/** The ▾'s rows, the same in the box and on the thread card's row (Arun, 2026-12-05, item 2; the Changes mock, 2026-12-13: Commit and push, Pull, Sync). */
+function flowItems(f: Flow, h: { commit: (then?: "push" | "pr") => void; step: (k: keyof typeof STEP_CMD) => void; force: () => void; undo: () => void; canCommit: boolean; write?: () => void; /** The panel has Force push as a row of its own, only when it is needed. */ noForce?: boolean }): MenuItem[] {
   const s = f.s;
   const off = !f.may || !!f.snap.busy;
   return [
     { label: "Commit", icon: "gitCommit", disabled: off || !h.canCommit || f.running, onSelect: () => h.commit() },
     { label: "Commit and push", icon: "arrowUp", disabled: off || !h.canCommit || f.running || !s?.origin, onSelect: () => h.commit("push") },
     // The form, for whoever wants to write the title and description or pick the base: after a commit when there is one to make.
-    { label: "Fill in the pull request…", icon: "gitPullRequest", disabled: off || !s?.github || (h.canCommit ? f.running : f.step?.kind !== "pr"), onSelect: () => (h.canCommit ? h.commit("pr") : openFlow(f.where!.sid, "pr")) },
+    { label: h.canCommit ? `Commit and create ${wordsOf(s?.forge?.kind).short}` : `Create ${wordsOf(s?.forge?.kind).short}`, icon: "gitPullRequest", disabled: off || !(s?.github || s?.forge) || (h.canCommit ? f.running : f.step?.kind !== "pr"), onSelect: () => (h.canCommit ? h.commit("pr") : openFlow(f.where!.sid, "pr")) },
     ...(h.write ? [{ label: "Write the message myself", icon: "pencil" as const, disabled: off || !h.canCommit, onSelect: h.write }] : []),
     { heading: "" },
     { label: "Push", icon: "arrowUp", disabled: off || !s?.origin || (!!s.upstream && !s.ahead), onSelect: () => h.step(s?.upstream ? "push" : "publish") },
     { label: "Pull", icon: "arrowDown", disabled: off || !s?.upstream || f.running, onSelect: () => h.step("pull") },
+    { label: "Sync", icon: "refresh", disabled: off || !s?.upstream || f.running, onSelect: () => h.step("sync") },
     { label: "Fetch", icon: "refresh", disabled: off || !s?.origin, onSelect: () => h.step("fetch") },
     { heading: "" },
     // "with lease" said in the row itself: the menu puts words that aren't a key on a second, grey line (Arun, 2026-11-28: "hardly any grey").
-    { label: "Force push with lease", icon: "arrowUp", disabled: off || !s?.upstream || DEFAULT_BRANCH.test(s.branch), onSelect: h.force },
+    ...(h.noForce ? [] : [{ label: "Force push with lease", icon: "arrowUp" as const, disabled: off || !s?.upstream || DEFAULT_BRANCH.test(s.branch), onSelect: h.force }]),
     { label: "Undo this turn's changes", icon: "rewind", disabled: !f.may || !f.undo || f.running, onSelect: h.undo },
   ];
 }
@@ -185,8 +192,8 @@ function useMoves(f: Flow, p: FlowProps, o: { message: string; setMessage: (m: s
       openFlow(p.sid, "pr");
       return false;
     }
-    const ok = await act(f.a, "pr", { type: "folder.pr", title: d.title, body: d.body ?? "", ...(d.base ? { base: d.base } : {}), ...(draft ? { draft: true } : {}) }, { title: "Pull request stopped", stage: "push" });
-    if (ok) dispatchEvent(new CustomEvent("friday:notice", { detail: draft ? "Opened as a draft: the repo's checks didn't pass." : "Pull request opened." }));
+    const ok = await act(f.a, "pr", { type: "folder.pr", title: d.title, body: d.body ?? "", ...(d.base ? { base: d.base } : {}), ...(draft ? { draft: true } : {}) }, { title: `${wordsOf(f.s?.forge?.kind).Change} stopped`, stage: "push" });
+    if (ok) dispatchEvent(new CustomEvent("friday:notice", { detail: draft ? "Opened as a draft: the repo's checks didn't pass." : `${wordsOf(f.s?.forge?.kind).Change} opened.` }));
     return ok;
   };
   const step = (k: keyof typeof STEP_CMD, checked = false) => {
@@ -271,81 +278,141 @@ export function CommitBox(p: FlowProps) {
     addEventListener(FLOW_OPEN, on);
     return () => removeEventListener(FLOW_OPEN, on);
   }, [p.sid]);
+  const prUrl = f.prOpen && p.state.pr?.url ? p.state.pr.url : "";
+  const prNow = usePrNow(p.sid, p.invite, prUrl);
+  const [forcing, setForcing] = useState(false);
+  const [merging, setMerging] = useState(false);
   if (!f.where || !f.s) return null;
-  const st = f.step!;
+  const s = f.s;
   const busy = f.snap.busy;
-  const committing = st.kind.startsWith("commit");
+  const committing = !!m.kind;
+  // This computer's GitHub login merges it (runner pr.act, as Code Review's Merge does); the hosted edition has no such login, so it opens GitHub.
+  const mergeHere = isLocal();
+  const prim = primaryOf({ staged: s.staged.length, agentFiles: f.agent.length, changed: f.changed, upstream: !!s.upstream, ahead: s.ahead, behind: s.behind, origin: s.origin, github: !!(s.github || s.forge), ...(s.forge ? { forge: s.forge.kind } : {}), onDefault: DEFAULT_BRANCH.test(s.branch), prOpen: f.prOpen, conflicted: s.conflicted.length, base: s.base ?? null, unmerged: s.unmerged ?? null, pr: prNow?.view ?? null, mergeHere });
   const blocked = !f.may ? "Only the driver or an owner can commit or push." : committing && f.running ? "Wait for the run to finish." : "";
-  const nothing = st.kind === "none";
-  /**
-   * One press, the whole way (Arun, 2026-12-11: "a better one click commit and open PR... very simple and easy"): with something to
-   * commit, the message written if you didn't, committed, pushed and the pull request opened from the session. Where there is no
-   * GitHub it goes as far as it can (push, or the commit alone); with a pull request open, a commit and push updates it. With nothing
-   * to commit, the next step as before, and an open pull request one press away.
-   */
-  const hub = !!f.s.github;
-  const origin = !!f.s.origin;
-  const commitWay: { label: string; icon: "gitPullRequest" | "arrowUp"; then: "pr-now" | "push" } | null =
-    // Staged by hand, you're doing the git work yourself: a plain commit of what you staged, ⌘↵ from the box.
-    !m.kind || m.kind === "staged" || !hub || !origin ? null : f.prOpen ? { label: "Commit and update PR", icon: "arrowUp", then: "push" } : { label: "Commit and open PR", icon: "gitPullRequest", then: "pr-now" };
-  const viewPr = !commitWay && nothing && f.prOpen && p.state.pr?.url ? p.state.pr.url : "";
-  const once = async (plain = false) => {
-    if (!commitWay && !committing) return viewPr ? void window.open(viewPr, "_blank", "noopener") : m.go();
+  const once = async (then?: "push" | "pr") => {
     // The message written for you when you didn't write one.
     const written = message.trim() || (await draft());
     if (!written) return (setWriting(true), focus());
-    await m.commit(plain ? undefined : commitWay?.then, false, written);
+    await m.commit(then, false, written);
   };
-  // Staged by hand, you're choosing what goes in, so the box is there for its message too.
-  const showBox = writing || !!message || !!f.s.staged.length;
-  const label = busy === "commit" ? "Committing…" : busy === "push" || busy === "publish" ? "Pushing…" : busy === "pr" ? "Opening the PR…" : m.checking ? "Running checks…" : busy === "pull" ? "Pulling…" : busy === "sync" ? "Syncing…" : busy === "fetch" ? "Fetching…" : busy === "merge" ? "Merging…" : drafting && !writing ? "Writing the message…" : commitWay ? commitWay.label : viewPr ? "View pull request" : st.label;
+  const merge = async () => {
+    setMerging(true);
+    try {
+      const r = await eng<{ note?: string }>("pr.act", { url: prUrl, action: "merge", method: "squash", ...(prNow?.head ? { head: prNow.head } : {}) });
+      shipNotice(r.note ?? "Merged.");
+      dispatchEvent(new CustomEvent(PR_CHANGED));
+    } catch (e) {
+      shipNotice((e as Error).message);
+    } finally {
+      setMerging(false);
+    }
+  };
+  const press = () => {
+    switch (prim.kind) {
+      case "commit-staged":
+      case "commit-files":
+      case "commit-all":
+        return void once();
+      case "pr":
+        return openFlow(p.sid, "pr");
+      case "fix-checks":
+        return void p.send({ type: "pr.checks", lane: f.laneId, prUrl }).then((r) => shipNotice(r.ok ? "The failing checks are with the agent." : (r.error ?? "Couldn't hand the checks to the agent.")));
+      case "merge-pr":
+        return void merge();
+      case "open-pr":
+        return void window.open(prUrl, "_blank", "noopener");
+      case "checks":
+      case "merged":
+        return;
+      default:
+        return m.go();
+    }
+  };
+  const label = busy === "commit" ? "Committing…" : busy === "push" || busy === "publish" ? "Pushing…" : busy === "pr" ? `Opening the ${wordsOf(s.forge?.kind).short}…` : busy === "pull" ? "Pulling…" : busy === "sync" ? "Syncing…" : busy === "fetch" ? "Fetching…" : busy === "merge" ? "Merging…" : merging ? "Merging…" : drafting ? "Writing the message…" : prim.label;
+  const prNum = /\/pull\/(\d+)/.exec(prUrl)?.[1];
+  const line = prNow ? checksLine(prNow.done, prNow.total, prNow.view.checks, prNow.failed) : "";
+  // Two sides of a branch that went different ways (a rebase or an amend, or a teammate): a plain push would be refused, a force
+  // push replaces the remote's commits, so it is a row of its own, asked about first (the Changes mock, p09, p10).
+  const diverged = f.may && !!s.upstream && s.ahead > 0 && s.behind > 0 && !DEFAULT_BRANCH.test(s.branch);
   return (
     <footer className="gf-foot" aria-label="Commit">
       {m.confirmUI}
-      {f.snap.failure && <FailNote f={f} />}
+      {f.snap.failure && <FailNote f={f} message={message} />}
       {held && <PushStop stops={held.stops} onCancel={() => setHeld(null)} onPush={() => (setHeld(null), held.go())} />}
       {f.may && !held && <PushHints hints={hints.shown} onAway={hints.away} />}
-      {/* Only while there is something to commit: it sat under "Merge into main" and "Push 2" too, where a message goes nowhere
-          (Arun, 2026-12-10: "we need to fix the logic for this appearing... and making it collapsable or something"). One line until
-          it is written in or has the keyboard (git-flow.css). */}
-      {f.may && !!m.kind && showBox && (
+      {prUrl && (
+        <div className="gf-prline">
+          <a className="gf-prnum" href={prUrl} target="_blank" rel="noreferrer" title={`Open the ${wordsOf(s.forge?.kind).change}`}>
+            <Icon name="gitPullRequest" size={13} />#{prNum ?? ""}
+            <Icon name="external" size={12} />
+          </a>
+          {prNow && prNow.view.state === "open" && prNow.view.checks !== "none" && (
+            <span className="gf-checks">
+              <StatusMark state={prNow.view.checks === "pending" ? "working" : prNow.view.checks === "failing" ? "failed" : "done"} size="sm" label="" />
+              {line}
+            </span>
+          )}
+        </div>
+      )}
+      {diverged && (
+        <div className="gf-force">
+          <span className="gf-force-label">{`Replace ${s.behind} ${s.behind === 1 ? "commit" : "commits"} on origin/${s.branch}`}</span>
+          <span className="gf-force-pop">
+            <Button type="button" variant="outline" size="sm" disabled={!!busy || f.running} onClick={() => setForcing((v) => !v)} aria-expanded={forcing}>
+              Force push
+            </Button>
+            <Popover open={forcing} onClose={() => setForcing(false)} side="top" align="end" width={290} title={`Replace ${s.behind} ${s.behind === 1 ? "commit" : "commits"} on origin/${s.branch}?`} description="Uses force-with-lease, so it stops if someone else pushed.">
+              <div className="gf-force-acts">
+                <Button type="button" variant="outline" size="sm" onClick={() => setForcing(false)}>
+                  Cancel
+                </Button>
+                <Button type="button" size="sm" onClick={() => (setForcing(false), m.step("force"))}>
+                  Force push with lease
+                </Button>
+              </div>
+            </Popover>
+          </span>
+        </div>
+      )}
+      {/* The message, whenever there is something to commit (mock p01): Generate writes it from what goes in. */}
+      {f.may && committing && (
         <div className="gf-box">
-          <Textarea
+          <div className="gf-box-head">
+            <label htmlFor="gf-message">Message</label>
+            <Button type="button" variant="ghost" size="xs" className="gf-spark" aria-label="Write it" title="Write the message from the changes" disabled={drafting || !committing} onClick={() => void draft()}>
+              {drafting ? <span className="spinner tiny" /> : <Icon name="agent" size={14} />}
+              Generate
+            </Button>
+          </div>
+          <TextArea
             ref={box}
+            id="gf-message"
             className="gf-msg"
-            rows={1}
+            minRows={2}
+            maxRows={8}
             value={message}
             aria-label="Commit message"
-            placeholder={drafting ? "Writing it…" : "Commit message"}
+            placeholder={drafting ? "Writing it…" : "Message"}
             onChange={(e) => setMessage(e.target.value)}
             onKeyDown={(e) => {
               // ⌘↵ commits, from the box (Arun, 2026-12-05, item 3).
               if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
                 e.preventDefault();
-                if (m.kind && !busy && !f.running) void once();
+                if (!busy && !f.running) void once();
               }
             }}
           />
-          <Button type="button" variant="ghost" size="icon-xs" className="gf-spark" aria-label="Write it" title="Write it" disabled={drafting || !m.kind} onClick={() => void draft()}>
-            {drafting ? <span className="spinner tiny" /> : <Icon name="agent" size={14} />}
-          </Button>
         </div>
       )}
-      {/* Two buttons where the whole way is one press (Arun, 2026-12-11: "make it two separate buttons"): Commit alone, and Commit and
-          open PR; the ▾ its own button beside them. */}
+      {/* One big button that follows where the work stands, its ▾ beside it (mock p01 to p07). */}
       <div className="gf-actions">
-        {!!commitWay && (
-          <Button type="button" variant="outline" className="gf-plain" disabled={!f.may || !!busy || drafting || m.checking || f.running} title={blocked || undefined} onClick={() => void once(true)} data-testid="gf-commit">
-            <Icon name="gitCommit" size={14} />
-            Commit
-          </Button>
-        )}
-        <Button type="button" className="gf-go" disabled={!f.may || !!busy || drafting || m.checking || (nothing && !viewPr) || (committing && f.running)} title={blocked || undefined} onClick={() => void once()} data-testid="gf-go">
-          {busy || m.checking || (drafting && !writing) ? <span className="spinner tiny" /> : commitWay ? <Icon name={commitWay.icon} size={14} /> : viewPr ? <Icon name="gitPullRequest" size={14} /> : stepIcon(st)}
+        <Button type="button" className="gf-go" disabled={!f.may || !!busy || drafting || merging || prim.waiting || (committing && f.running)} title={blocked || undefined} onClick={press} data-testid="gf-go">
+          {busy || merging || drafting ? <span className="spinner tiny" /> : prim.kind === "checks" ? <StatusMark state="working" size="sm" label="" /> : stepIcon({ kind: "none", label: "", icon: prim.icon } as Step)}
           {label}
-          {committing && !busy && showBox && <kbd className="gf-kbd">⌘↵</kbd>}
+          {committing && !busy && <kbd className="gf-kbd">⌘↵</kbd>}
         </Button>
-        <MenuButton label="More git actions" className={cn(buttonVariants({ variant: "outline", size: "icon" }), "gf-caret")} end above items={() => flowItems(f, { ...m, canCommit: !!m.kind, write: () => (setWriting(true), focus()) })}>
+        <MenuButton label="More git actions" className={cn(buttonVariants({ variant: "default", size: "icon" }), "gf-caret")} end above items={() => flowItems(f, { ...m, canCommit: committing, noForce: true })}>
           <ChevronDownIcon size={14} />
         </MenuButton>
       </div>
@@ -355,7 +422,7 @@ export function CommitBox(p: FlowProps) {
 }
 
 /** Why a commit or a push stopped, git's words under it, and Fix it, which hands them to the agent (mock git-c5). */
-function FailNote({ f }: { f: Flow }) {
+function FailNote({ f, message = "" }: { f: Flow; /** What was written for the commit that stopped. */ message?: string }) {
   const [all, setAll] = useState(false);
   const fail = f.snap.failure!;
   const gist = (fail.output || fail.error)
@@ -366,10 +433,15 @@ function FailNote({ f }: { f: Flow }) {
     .join("\n");
   // "and stage the fix" only where what's staged is what was being committed: asked after "Commit 5 files" (nothing staged), the one
   // staged fix became the whole next commit, "Commit 1 staged", and the other four stayed behind (the 2026-12-10 sweep).
+  // Fix with AI: the hook's words, the message and the staged files go to the agent, who is told to fix what it reports and not to get
+  // round the hook (the Changes mock, p08).
+  const staged = f.s?.staged.map((e) => e.path) ?? [];
   const fix = () =>
     void f
-      .tell(`${fail.title}${fail.stage ? ` at the ${fail.stage}` : ""}. Fix what it reports${/hook/.test(fail.stage) && f.s?.staged.length ? " and stage the fix" : ""}; don't commit or push, I'll do that.\n\nWhat git said:\n\`\`\`\n${(fail.output || fail.error).slice(-4000)}\n\`\`\``)
-      // Handed over, the note goes: it stayed over the box with its Fix it, and a second press sent the agent the same words again.
+      .tell(
+        `${fail.title}${fail.stage ? ` at the ${fail.stage}` : ""}. Fix what it reports${/hook/.test(fail.stage) && staged.length ? " and stage the fix" : ""}. Don't skip or bypass the hook (no --no-verify, no turning it off); don't commit or push, I'll do that.${message.trim() ? `\n\nThe commit message:\n${message.trim()}` : ""}${staged.length ? `\n\nStaged files:\n${staged.map((x) => `- ${x}`).join("\n")}` : ""}\n\nWhat git said:\n\`\`\`\n${(fail.output || fail.error).slice(-4000)}\n\`\`\``,
+      )
+      // Handed over, the note goes: it stayed over the box with its Fix with AI, and a second press sent the agent the same words again.
       .then((ok) => (ok && f.where ? (putAway(f.where), refreshRepo(f.where)) : undefined));
   return (
     <section className="gf-fail" role="alert" aria-label={fail.title}>
@@ -383,7 +455,7 @@ function FailNote({ f }: { f: Flow }) {
           {f.may && (
             <Button type="button" size="sm" onClick={fix}>
               <AgentMark f={f} />
-              Fix it
+              Fix with AI
             </Button>
           )}
           <Button type="button" size="sm" variant="outline" aria-expanded={all} onClick={() => setAll((v) => !v)}>

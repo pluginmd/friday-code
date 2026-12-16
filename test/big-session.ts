@@ -19,7 +19,7 @@ const PREFIX = "friday:";
 const logFile = (k: string) => path.join("logs", `${createHash("sha256").update(k).digest("hex").slice(0, 32)}.jsonl`);
 const WORDS = "the a to of and in is it that for on with as this file test run src const function return error build agent page row".split(" ");
 
-export async function seedBigSession(home: string, o: { events?: number; lanes?: number; files?: number; patchLines?: number; sid?: string } = {}): Promise<BigSession> {
+export async function seedBigSession(home: string, o: { events?: number; lanes?: number; files?: number; patchLines?: number; sid?: string; /** A word of its own in each turn's answer and command (ANSWER-n, TOOL-n), for a test to look for. */ marks?: boolean; /** Turns of very different heights: short replies, long ones with lists and code blocks, several steps. */ varied?: boolean } = {}): Promise<BigSession> {
   const sid = o.sid ?? "bigSess1";
   const N = o.events ?? 20_000;
   const laneIds = ["main", ...Array.from({ length: (o.lanes ?? 4) - 1 }, (_, i) => `lane${i + 1}`)];
@@ -57,9 +57,18 @@ export async function seedBigSession(home: string, o: { events?: number; lanes?:
     const asked = push(you, { type: "instruction", text: `Step ${turn}: ${text(120)}`, interrupt: false }, lane);
     push(bot, { type: "run.started", causedBy: asked, checkpoint: createHash("sha1").update(`${lane}:${turn}`).digest("hex") }, lane);
     push(bot, { type: "instructions.delivered", seqs: [asked] }, lane);
-    push(bot, { type: "agent.message", text: text(200), toolCalls: [{ id: `c${turn}`, name: "bash", arguments: JSON.stringify({ command: `npm test -- src/${turn % 40}` }) }] }, lane);
+    const kind = o.varied ? turn % 5 : -1;
+    const long = kind === 1 ? `${text(300)}\n\n${Array.from({ length: 6 + (turn % 7) }, (_, i) => `- ${text(70).replace(/\n+/g, " ")} ${i}`).join("\n")}\n\n\`\`\`ts\n${Array.from({ length: 8 + (turn % 9) }, (_, i) => `const v${i} = ${i};`).join("\n")}\n\`\`\`\n\n${text(200)}` : kind === 3 ? text(1_800) : kind === 0 ? text(40) : text(400);
+    // A tool-heavy turn (varied): a dozen steps between its first words and its answer.
+    if (kind === 2) {
+      for (let j = 0; j < 12; j++) {
+        push(bot, { type: "agent.message", text: j % 4 === 0 ? text(120) : "", toolCalls: [{ id: `x${turn}-${j}`, name: j % 3 === 0 ? "read" : "bash", arguments: JSON.stringify({ command: `grep -rn "${text(14).trim()}" src/${j}` }) }] }, lane);
+        push(bot, { type: "tool.result", callId: `x${turn}-${j}`, name: "bash", output: text(300), isError: false }, lane);
+      }
+    }
+    push(bot, { type: "agent.message", text: text(200), toolCalls: [{ id: `c${turn}`, name: "bash", arguments: JSON.stringify({ command: `npm test -- src/${turn % 40}${o.marks ? ` TOOL-${turn}` : ""}` }) }] }, lane);
     push(bot, { type: "tool.result", callId: `c${turn}`, name: "bash", output: text(1_200), isError: false }, lane);
-    push(bot, { type: "agent.message", text: text(400), toolCalls: [] }, lane);
+    push(bot, { type: "agent.message", text: `${o.marks ? `ANSWER-${turn} ` : ""}${o.varied ? long : text(400)}`, toolCalls: [] }, lane);
     // The change set: every file the lane has changed so far, one of them changed again this turn.
     const set = sets.get(lane)!;
     const changed = `src/${lane}/file${Math.floor(turn / laneIds.length) % FILES}.ts`;

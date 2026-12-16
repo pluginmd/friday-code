@@ -1,8 +1,5 @@
 /* Pull request autopilot on Code Review (autopilot-ui.tsx): its bar over the Yours list, and what it did in the pane. */
 .ap-bar { display: flex; align-items: center; gap: 12px; margin: 4px 0 12px; padding: 12px; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--card); }
-.ap-tile { position: relative; display: grid; flex: none; place-items: center; width: 34px; height: 34px; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--hover); color: var(--text-muted); transition: background-color var(--t-hover) var(--ease-out), color var(--t-hover) var(--ease-out); }
-.ap-bar[data-on] .ap-tile { border-color: var(--acc-line); background: var(--acc-soft); color: var(--acc-text); }
-.ap-tile-live { position: absolute; top: -3px; right: -3px; width: 9px; height: 9px; border: 2px solid var(--card); border-radius: 50%; background: var(--live); }
 .ap-bar-text { display: flex; flex: 1; flex-direction: column; gap: 3px; min-width: 0; }
 .ap-title { display: flex; align-items: center; gap: 7px; }
 .ap-title > b { color: var(--ink); font-size: 14px; font-weight: 600; }
@@ -15,7 +12,6 @@
 .ap-stat[data-tone="working"] > i { background: var(--live); box-shadow: 0 0 0 3px color-mix(in srgb, var(--live) 20%, transparent); }
 .ap-stat[data-tone="watching"] > i { background: var(--acc); }
 .ap-stat[data-tone="stopped"] > i { background: var(--amber); }
-.ap-menu-btn { flex: none; color: var(--text-muted); }
 .ap-switch { position: relative; flex: none; width: 30px; height: 18px; padding: 0; border: 0; border-radius: var(--r-md); background: color-mix(in srgb, var(--ink) 22%, transparent); cursor: pointer; transition: background-color var(--t-hover) var(--ease-out); }
 .ap-switch > i { position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / .25); transition: transform 160ms var(--ease-out, ease-out); }
 .ap-switch[aria-checked="true"] { background: var(--acc); }

@@ -1,3 +1,4 @@
+import { wordsOf } from "../forge/detect.js";
 import { useEffect, useSyncExternalStore } from "react";
 import type { LogEntry } from "../runner/git.js";
 import type { FlowStatus, Midway } from "../runner/git-flow.js";
@@ -39,6 +40,8 @@ export interface StepInput {
   behind: number;
   origin: boolean;
   github: boolean;
+  /** The code host when it is not GitHub: its words (forge/detect.ts). Absent is GitHub. */
+  forge?: "gitlab" | "bitbucket";
   /** On main, master, trunk or develop: what a pull request merges into, so none is offered from it. */
   onDefault: boolean;
   /** A pull request is open for this branch already. */
@@ -67,7 +70,7 @@ export function nextStep(s: StepInput): Step {
   if (s.upstream && s.ahead > 0 && s.behind > 0) return { kind: "sync", label: `Sync ↓${s.behind} ↑${s.ahead}`, icon: "sync" };
   if (s.upstream && s.ahead > 0) return { kind: "push", label: `Push ${s.ahead}`, icon: "arrowUp" };
   if (s.upstream && s.behind > 0) return { kind: "pull", label: `Pull ${s.behind}`, icon: "arrowDown" };
-  if (s.upstream && s.github && !s.onDefault && !s.prOpen) return { kind: "pr", label: "Create pull request", icon: "gitPullRequest" };
+  if (s.upstream && s.github && !s.onDefault && !s.prOpen) return { kind: "pr", label: `Create ${wordsOf(s.forge).change}`, icon: "gitPullRequest" };
   // No origin to push to: the honest ending is merging the branch here, on Land it (the 2026-12-09 audit's fix 13: Code Review offered
   // Push & open PR to a repository with no remote, and a commit had no next step at all).
   if (!s.origin && !s.onDefault && s.base && s.unmerged !== 0) return { kind: "merge", label: `Merge into ${s.base}`, icon: "gitMerge" };
@@ -154,14 +157,26 @@ export async function readRepo<T>(w: Where, op: string, extra = "", said?: (e: s
  * The folder read again: its status always; with `full`, its history and how it stands to main too (the Git view). Two asks for
  * the same folder at once are one.
  */
-export function refreshRepo(w: Where, full = false): Promise<void> {
+/** What a folder's status says that a commit, a pull, a switch or an edit would change: the timer's cue to read its history again. */
+const sigOf = (st: FlowStatus) =>
+  JSON.stringify([st.branch, st.upstream, st.ahead, st.behind, st.unmerged, st.staged.map((f) => f.path), st.unstaged.map((f) => f.path), st.untracked, st.conflicted, st.midway]);
+const sigs = new Map<string, string>();
+
+export function refreshRepo(w: Where, full = false, tick = false): Promise<void> {
   const key = `${keyOf(w)}|${full ? 1 : 0}`;
   const had = inflight.get(key);
   if (had) return had;
   const k = keyOf(w);
   const p = (async () => {
     let error = "";
+    // The timer's look (`tick`) reads the status first and the history and how it stands to main only when the status moved: an
+    // idle Git view asked for all three every 15 s (12 requests a minute, each a git run on the server), now 4.
+    if (full && tick && snapOf(k).log) {
+      const now = await readRepo<FlowStatus>(w, "status", "", (e) => (error = e));
+      if (now && sigOf(now) === sigs.get(k)) return put(k, { status: now, unread: false, error: "", at: Date.now() });
+    }
     const [status, log] = await Promise.all([readRepo<FlowStatus>(w, "status", "", (e) => (error = e)), full ? readRepo<{ commits: LogEntry[] }>(w, "log", "&limit=40") : Promise.resolve(undefined)]);
+    if (status && full) sigs.set(k, sigOf(status));
     // How the branch stands to main, when it isn't that branch; a nicety, so trouble reading it is never shown.
     const compare = full && status && !DEFAULT_BRANCH.test(status.branch) ? await readRepo<Compare & { missing?: true }>(w, "compare", "&ref=main") : undefined;
     put(k, {
@@ -197,8 +212,13 @@ export function useRepo(w: Where | null, o: { full?: boolean; poll?: boolean; ru
     if (!w) return;
     void refreshRepo(w, o.full);
     if (!o.poll) return;
-    const t = setInterval(() => document.visibilityState === "visible" && void refreshRepo(w, o.full), 15_000);
-    return () => clearInterval(t);
+    // Read again while someone is in Friday's window, and at once when they come back to it (from the editor, where files change):
+    // with the window in the background nothing changes the folder but the agent, whose runs ending read it (runsEnded). Every
+    // 15 s regardless was a git status 4 times a minute for every open thread at rest (2026-12-13 rest pass).
+    const t = setInterval(() => document.visibilityState === "visible" && document.hasFocus() && void refreshRepo(w, o.full, true), 15_000);
+    const back = () => void refreshRepo(w, o.full, true);
+    addEventListener("focus", back);
+    return () => (clearInterval(t), removeEventListener("focus", back));
   }, [key, o.full, o.poll, o.runsEnded]); // eslint-disable-line react-hooks/exhaustive-deps
   return snap;
 }

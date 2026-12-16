@@ -1,4 +1,4 @@
-import { lazy, Suspense, useContext, useEffect, useId, useState, type ReactNode } from "react";
+import { lazy, Suspense, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { ToolCallStatus } from "@/components/affect/tool-call-card";
 import { stepKind } from "../run-strip.js";
 import { editCounts, testCounts } from "../rich-steps.js";
@@ -11,7 +11,7 @@ import { useHeldWords } from "./work-line.js";
 import { Orb } from "@/components/aicss/Orb";
 import { StepList, tookFor, type Step } from "./Response.js";
 import { IdeChatContext } from "./ide/mode.js";
-import { goingOver, LIVE_WORDS } from "../step-words.js";
+import { goingOver, LIVE_WORDS, runWords } from "../step-words.js";
 import { foldReads } from "../ade-fold.js";
 
 // The kit's Tool Call Group and Thinking Loader (components/affect), fetched as this file loads, so they are in hand by the first turn
@@ -39,8 +39,15 @@ function stepSays(s: Step): string {
   return "";
 }
 const PLAN_STEP = /^(todo|todowrite|todo_write|update_plan)$/i;
-/** Calls that answer at once (a read, a write): their milliseconds say nothing, and four writes read "4ms" (ADE audit). */
-const INSTANT = new Set(["read", "edit", "search"]);
+/**
+ * The least time a call's card says (and its group adds up): under a second it says nothing true. A read or a write answers at once
+ * and four writes read "4ms" (ADE audit); and a call's time is from when its step was logged to its result, so a step logged as its
+ * result came in reads "1ms" (real logs, 2026-12-16: `sleep 60; du -sh …` at 1ms, about 1 in 5 sleeps), and the group's clock fell
+ * from its running count to that between steps.
+ */
+const SURE_MS = 1000;
+/** A call's time as its card says it: none under SURE_MS. */
+export const cardTime = (ms: number | undefined): number | undefined => (ms !== undefined && ms >= SURE_MS ? ms : undefined);
 const ThinkingLoader = lazy(() => thinkKit.then((m) => ({ default: m.ThinkingLoader })));
 // The kit's Thinking State (affectUI Pro, rebuilt; components/affect-pro): the working line's head, its pixel mark, the step under
 // way shining and its clock (kit experiment, 2026-11-28).
@@ -93,6 +100,23 @@ export function plainStep(blocks: readonly Block[], waiting = false): { words: s
   return { words: doingVerb(s.verb).replace(/…$/, ""), full, kind: "work" };
 }
 
+/**
+ * A coding session's step under way, said as exactly what it is (Arun, 2026-12-15: "show what is being ran or done… rather than just
+ * getting started... running a command"): "Running npm test", "Reading cart.ts", "Searching for “roundHalf”", where the crew's line
+ * keeps its plain words (plainStep). The whole step stays on hover.
+ */
+export function exactStep(s: Step): string {
+  const t = (s.target ?? "").replace(/\s+/g, " ").trim();
+  if (!t) return plainStep([{ kind: "work", id: "", steps: [s] }]).words;
+  if (s.verb === "Searched the web") return `Searching the web for “${clip(t, 48)}”`;
+  const k = stepKind(s);
+  if (k === "run" || k === "test") return runWords(s.call && typeof s.call.args.command === "string" ? s.call.args.command : t, typeof s.call?.args.description === "string" ? s.call.args.description : undefined, 60);
+  if (k === "read") return `Reading ${clip(baseOf(t), 48)}`;
+  if (k === "edit") return `${s.verb === "Wrote" ? "Writing" : "Editing"} ${clip(baseOf(t), 48)}`;
+  if (k === "search") return `Searching for “${clip(t, 44)}”`;
+  return clip(doingOf(s), 72);
+}
+
 /** Each kind of step's mark in the opened line (Arun, 2026-11-17: "add svg icons next to the steps like looked at, searched, changed, ran"). */
 function GroupIcon({ k, tip }: { k: string; tip?: string }) {
   const I = k === "think" ? BrainIcon : k === "read" ? EyeIcon : k === "search" ? SearchIcon : k === "edit" ? PencilLineIcon : k === "run" ? SquareTerminalIcon : k === "web" ? GlobeIcon : k === "open" ? SquareArrowOutUpRightIcon : k === "ask" ? MessageCircleQuestionIcon : k === "crew" ? UsersIcon : CircleDotIcon;
@@ -138,9 +162,51 @@ export function Clock({ since }: { since: number }) {
   return <span className="rl-clock">{now - since >= 1000 ? tookFor(now - since) : ""}</span>;
 }
 
-export function RunLine({ blocks, live, since, took, waiting = false, writing = false, drafting = "", forecast, notes, plain = false, startOpen = false, bare = false }: { blocks: readonly Block[]; live: boolean; since?: number; took: number; waiting?: boolean; writing?: boolean; /** The step it is writing out now, in words ("Writing instructions for 9 subagents"). */ drafting?: string; forecast?: string; /** What it said along the way, shown when the line is opened. */ notes?: ReactNode; /** A crew mate's: the step under way and the clock, without a tick per step. */ plain?: boolean; /** Shown opened (a crew mate's work, asked for from its message). */ startOpen?: boolean; /** Its steps alone, under a line that already says the one under way (work-line.tsx WorkLine): no head, each kind closed until pressed. */ bare?: boolean }) {
+/** The runs whose steps were opened, by RunLine's openKey: still open when the feed draws them again. */
+const OPENED = new Set<string>();
+/** Opens a run's steps before its line is drawn (a find that reached them in a row not drawn in full yet: RunSketch). */
+export const keepOpen = (key: string): void => void OPENED.add(key);
+
+/**
+ * A turn's steps in words where the turn isn't drawn in full yet (run-block.tsx RunSketch): hidden until a search finds them
+ * (hidden="until-found"), the browser's own find and the chat's (ChatFind.tsx), and found, the turn's steps open once it is drawn
+ * (Arun, 2026-12-12: "It is hard to search for things in the past turns").
+ */
+export function FoundSteps({ groups, onFound }: { groups: { key: string; steps: Pick<Step, "verb" | "target">[] }[]; onFound: (group: string) => void }) {
+  const box = useRef<HTMLDivElement>(null);
+  const found = useRef(onFound);
+  found.current = onFound;
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    // childNodes, not children: React draws no text between the groups, and the tests' DOM (test/fake-dom.ts) has no `children`,
+    // where iterating it threw and the feed drew nothing (test/client-perf-feed.test.ts).
+    for (const g of Array.from(el.childNodes)) (g as Element).setAttribute?.("hidden", "until-found");
+    const on = (e: Event) => found.current((e.target as HTMLElement).dataset.g ?? "");
+    el.addEventListener("beforematch", on);
+    return () => el.removeEventListener("beforematch", on);
+  }, [groups.length]);
+  return (
+    <div ref={box} className="rl-found">
+      {groups.map((g) => (
+        <div key={g.key} data-g={g.key}>
+          {g.steps.map((x) => [x.verb, x.target].filter(Boolean).join(" ")).join("\n")}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** How long before the first word a coding session's line goes from "Reading your message" to who it is waiting on. */
+const SLOW_START_MS = 10_000;
+
+export function RunLine({ blocks, live, since, took, waiting = false, writing = false, drafting = "", thought = "", waitingOn = "", forecast, notes, asides = [], plain = false, startOpen = false, bare = false, openKey }: { /** Friday's notes to the agent in this settled turn (and its tool compacting): a row each after its steps, counted on its line. */ asides?: { key: number; name: string; what: string; text: string }[]; /** What it is thinking about now, in a line (useLaneThought), while it thinks aloud. */ thought?: string; /** The model its first word is coming from ("Opus 5.5"), said once it has been a while; "the model" when it isn't known. */ waitingOn?: string; /** The run this line is for (session, lane and run): opened once, it opens again wherever it is drawn again. */ openKey?: string; blocks: readonly Block[]; live: boolean; since?: number; took: number; waiting?: boolean; writing?: boolean; /** The step it is writing out now, in words ("Writing instructions for 9 subagents"). */ drafting?: string; forecast?: string; /** What it said along the way, shown when the line is opened. */ notes?: ReactNode; /** A crew mate's: the step under way and the clock, without a tick per step. */ plain?: boolean; /** Shown opened (a crew mate's work, asked for from its message). */ startOpen?: boolean; /** Its steps alone, under a line that already says the one under way (work-line.tsx WorkLine): no head, each kind closed until pressed. */ bare?: boolean }) {
   const inColumn = useContext(IdeChatContext) !== null;
-  const [open, setOpen] = useState(startOpen || bare);
+  const [open, setOpenNow] = useState(startOpen || bare || (!!openKey && OPENED.has(openKey)));
+  const setOpen = (v: boolean) => {
+    setOpenNow(v);
+    if (openKey) void (v ? OPENED.add(openKey) : OPENED.delete(openKey));
+  };
   // The group opened: undefined follows the step under way while it works (its group opens as the line does), null is none.
   const [group, setGroup] = useState<string | null | undefined>(undefined);
   // The step opened in a kind: undefined follows the first failure, so its output shows without a press.
@@ -170,9 +236,23 @@ export function RunLine({ blocks, live, since, took, waiting = false, writing = 
   // Its subagents out: said as that, where the line said "Getting started" for as long as they worked (subagents aren't steps, so a
   // reply with only them had none; Arun's own Friday, 2026-11-30, two subagents). Anything in the reply at all is past starting.
   const subsOut = blocks.reduce((n, b) => n + (b.kind === "subs" && "rows" in b ? (b.rows as { state: string }[]).filter((r) => r.state === "working").length : 0), 0);
-  const word = waiting ? "Waiting for an answer" : writing ? LIVE_WORDS.writing : drafting ? drafting : running ? plainNow.words : subsOut ? `Waiting on ${subsOut === 1 ? "a subagent" : `${subsOut} subagents`}` : blocks.length || steps.length ? (steps.length && blocks.at(-1)?.kind !== "think" && goingOver(plainNow.words)) || LIVE_WORDS.thinking : LIVE_WORDS.starting;
+  // A coding session's line says each step exactly (exactStep: "Running npm test", not "Running the tests"), what it is thinking about
+  // while it thinks aloud (`thought`, its last finished sentence), and before its first word, that it has the message, then after a
+  // while who it is waiting on (Arun, 2026-12-15: "give the working states more info and stuff rather than just getting started").
+  const exact = !plain && !bare;
+  const lastDone = steps.findLast((s) => s.state !== "running" && s.state !== "waiting");
+  const starting = live && !waiting && !writing && !drafting && !thought && !running && !subsOut && !blocks.length && !steps.length;
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    if (!starting || !exact || since === undefined) return;
+    const t = setTimeout(() => setSlow(true), Math.max(0, since + SLOW_START_MS - Date.now()));
+    return () => clearTimeout(t);
+  }, [starting, exact, since]);
+  const startWords = !exact ? LIVE_WORDS.starting : slow ? `Waiting on ${waitingOn || "the model"}` : "Reading your message";
+  const between = (exact && lastDone ? goingOver(exactStep(lastDone)) : goingOver(plainNow.words)) || LIVE_WORDS.thinking;
+  const word = waiting ? "Waiting for an answer" : writing ? LIVE_WORDS.writing : drafting ? drafting : running ? (exact ? exactStep(running) : plainNow.words) : subsOut ? `Waiting on ${subsOut === 1 ? "a subagent" : `${subsOut} subagents`}` : exact && thought ? thought : blocks.length || steps.length ? (steps.length && blocks.at(-1)?.kind !== "think" ? between : LIVE_WORDS.thinking) : startWords;
   // Nothing to open yet (a reply only writing): the line is its words and clock alone.
-  const empty = !steps.length && !thinks.length;
+  const empty = !steps.length && !thinks.length && !asides.length;
   const full = running && !drafting ? doingOf(running) : word;
   const words = useHeldWords(word, live);
   // A failed step is the one worth reading: done, its kind opens first and the step shows what it printed (its error), where a
@@ -206,28 +286,40 @@ export function RunLine({ blocks, live, since, took, waiting = false, writing = 
   // A coding session's turn (the redesign of 2026-11-27): while it works, what it is doing rolls through in a small box of its own
   // (the words shining, its clock beside them); its tool calls are one card under it, "Used 4 tools · 1 failed", opening to them by
   // kind and each to its result. Done, the card's line is the run's summary. A crew mate's steps (bare) keep their thin rule.
+  // A kind's row and the thinking's, one each for the opened line and Code's column.
+  const thinkRow = thinks.length > 0 && (
+    <>
+      <button type="button" className="rl-row" aria-expanded={opened === "think"} onClick={() => pick("think")}>
+        <span className="rl-label"><GroupIcon k="think" {...(inColumn && thoughtOwn ? { tip: "Thought" } : {})} /><span className="rl-lt" {...(thoughtOwn ? { "data-own": "" } : {})}>Thought</span></span>
+        <span className="rl-what">{clip(thinks.map((t) => t.thought).join(" "), 90)}</span>
+        <span className="rl-side">{thoughtSecs ? tookFor(thoughtSecs * 1000) : ""}</span>
+      </button>
+      {opened === "think" && <p className="rsp-tl-thought rl-thought">{thinks.map((t) => t.thought).join("\n\n")}</p>}
+    </>
+  );
+  const groupHead = (g: { key: string; label: string; steps: Step[] }) => {
+    const st = side(g);
+    // Code's column says the kind with its mark alone (data-own), where the mark is its own and the row has words to go with it.
+    const own = OWN_MARK.has(g.key) && !!what(g);
+    return (
+      <button type="button" className="rl-row" aria-expanded={opened === g.key} onClick={() => pick(g.key)}>
+        <span className="rl-label"><GroupIcon k={g.key} {...(inColumn && own ? { tip: g.label } : {})} /><span className="rl-lt" {...(own ? { "data-own": "" } : {})}>{g.label}</span></span>
+        <span className="rl-what">{what(g)}</span>
+        <span className={`rl-side${st.tone ? ` ${st.tone}` : ""}`}>{st.text}</span>
+      </button>
+    );
+  };
   const bodyEl = open && !empty && (
     <div id={body} className="rl-body">
       {thinks.length > 0 && (
         <div className="rl-group">
-          <button type="button" className="rl-row" aria-expanded={opened === "think"} onClick={() => pick("think")}>
-            <span className="rl-label"><GroupIcon k="think" {...(inColumn && thoughtOwn ? { tip: "Thought" } : {})} /><span className="rl-lt" {...(thoughtOwn ? { "data-own": "" } : {})}>Thought</span></span>
-            <span className="rl-what">{clip(thinks.map((t) => t.thought).join(" "), 90)}</span>
-            <span className="rl-side">{thoughtSecs ? tookFor(thoughtSecs * 1000) : ""}</span>
-          </button>
-          {opened === "think" && <p className="rsp-tl-thought rl-thought">{thinks.map((t) => t.thought).join("\n\n")}</p>}
+          {thinkRow}
         </div>
       )}
       {groups.map((g) => {
-        const s = side(g);
         return (
           <div key={g.key} className="rl-group">
-            <button type="button" className="rl-row" aria-expanded={opened === g.key} onClick={() => pick(g.key)}>
-              {/* Code's column says the kind with its mark alone (data-own), where the mark is its own and the row has words to go with it. */}
-              <span className="rl-label"><GroupIcon k={g.key} {...(inColumn && OWN_MARK.has(g.key) && what(g) ? { tip: g.label } : {})} /><span className="rl-lt" {...(OWN_MARK.has(g.key) && what(g) ? { "data-own": "" } : {})}>{g.label}</span></span>
-              <span className="rl-what">{what(g)}</span>
-              <span className={`rl-side${s.tone ? ` ${s.tone}` : ""}`}>{s.text}</span>
-            </button>
+            {groupHead(g)}
             {opened === g.key && <StepList steps={g.steps} />}
           </div>
         );
@@ -241,40 +333,39 @@ export function RunLine({ blocks, live, since, took, waiting = false, writing = 
   // rows by kind (Arun, 2026-11-17: "add svg icons next to the steps like looked at, searched, changed, ran"). Done, its line is
   // the run's summary.
   // The group says how many failed itself ("· 1 failed"), so the summary leaves its own count out.
-  const doneLabel = ((t) => t.charAt(0).toUpperCase() + t.slice(1))(summary.replace(/\s*[·,]\s*\d+ failed\b/g, ""));
+  // Friday's notes said after the steps, "Read 4 files, ran 5 commands · 3 Friday notes" (Arun, 2026-12-16), or alone.
+  const fn = asides.filter((a) => a.name === "friday").length;
+  const doneLabel = [steps.length || thinks.length ? ((t) => t.charAt(0).toUpperCase() + t.slice(1))(summary.replace(/\s*[·,]\s*\d+ failed\b/g, "")) : "", fn ? `${fn} Friday note${fn === 1 ? "" : "s"}` : ""].filter(Boolean).join(" · ") || "Compacted its context";
+  const asideCards = asides.map((a) => <ToolCallCard key={`n${a.key}`} name={a.name} summary={a.what} icon={<GroupIcon k={a.name} />} status="success" result={a.text} />);
+  // While it works, the card says what it has done so far ("Read README.md, edited README.md, ran 1 command") rather than "Used 6 tools",
+  // the step under way being the line above it; a failure is counted in it while a step runs, as the card says it beside its own line after.
+  const doneSoFar = steps.filter((s) => s.state !== "running" && s.state !== "waiting");
+  const liveRunning = exact && doneSoFar.length ? stepsSummary(doneSoFar, 0) : toolsLine;
+  const liveLabel = exact && doneSoFar.length ? liveRunning.replace(/\s*[·,]\s*\d+ failed\b/g, "") : toolsLine;
   const card = !empty && (
-    <Suspense fallback={<div className="rl-card rl-wait"><span className="rl-done">{live ? toolsLine : doneLabel}</span></div>}>
-      <ToolCallGroup open={open} onOpenChange={setOpen} label={live ? (steps.length ? toolsLine : summary) : doneLabel} runningLabel={toolsLine} className="rl-tools" {...(!live && took >= 1000 ? { duration: took } : {})}>
+    <Suspense fallback={<div className="rl-card rl-wait"><span className="rl-done">{live ? liveLabel : doneLabel}</span></div>}>
+      <ToolCallGroup open={open} onOpenChange={setOpen} label={live ? (steps.length ? liveLabel : summary) : doneLabel} runningLabel={liveRunning} className={!live && took > 0 && took < 1000 ? "rl-tools rl-quick" : "rl-tools"} {...(!live && took >= 1000 ? { duration: took } : {})}>
         {inColumn ? (
           [
             thinks.length > 0 && (
             <KindRow key="think" status="success" icon={<GroupIcon k="think" />}>
-              <button type="button" className="rl-row" aria-expanded={opened === "think"} onClick={() => pick("think")}>
-                <span className="rl-label"><GroupIcon k="think" {...(inColumn && thoughtOwn ? { tip: "Thought" } : {})} /><span className="rl-lt" {...(thoughtOwn ? { "data-own": "" } : {})}>Thought</span></span>
-                <span className="rl-what">{clip(thinks.map((t) => t.thought).join(" "), 90)}</span>
-                <span className="rl-side">{thoughtSecs ? tookFor(thoughtSecs * 1000) : ""}</span>
-              </button>
-              {opened === "think" && <p className="rsp-tl-thought rl-thought">{thinks.map((t) => t.thought).join("\n\n")}</p>}
+              {thinkRow}
             </KindRow>
             ),
             ...groups.map((g) => {
-            const st = side(g);
             const status = statusOf(g.steps);
             return (
               <KindRow key={g.key} status={status} icon={<GroupIcon k={g.key} />} {...(status === "running" && since !== undefined ? { startedAt: since } : {})}>
-                <button type="button" className="rl-row" aria-expanded={opened === g.key} onClick={() => pick(g.key)}>
-                  <span className="rl-label"><GroupIcon k={g.key} {...(inColumn && OWN_MARK.has(g.key) && what(g) ? { tip: g.label } : {})} /><span className="rl-lt" {...(OWN_MARK.has(g.key) && what(g) ? { "data-own": "" } : {})}>{g.label}</span></span>
-                  <span className="rl-what">{what(g)}</span>
-                  <span className={`rl-side${st.tone ? ` ${st.tone}` : ""}`}>{st.text}</span>
-                </button>
+                {groupHead(g)}
                 {opened === g.key && <StepList steps={g.steps} shown={shownStep === undefined ? (g.steps.find((x) => x.state === "failed" && x.detail)?.id ?? null) : shownStep} onShown={setShownStep} />}
               </KindRow>
             );
           }),
+          ...asideCards,
           ]
         ) : (
           [
-            ...(thinks.length ? [<ToolCallCard key="think" name="thinking" summary={clip(thinks.map((t) => t.thought).join(" "), 90)} icon={<GroupIcon k="think" />} status="success" result={thinks.map((t) => t.thought).join("\n\n")} {...(thoughtSecs ? { duration: thoughtSecs * 1000 } : {})} />] : []),
+            ...(thinks.length ? [<ToolCallCard key="think" memoKey={`think|${thinks.length}|${thinks.reduce((n, t) => n + t.thought.length, 0)}`} name="thinking" summary={clip(thinks.map((t) => t.thought).join(" "), 90)} icon={<GroupIcon k="think" />} status="success" result={thinks.map((t) => t.thought).join("\n\n")} {...(thoughtSecs ? { duration: thoughtSecs * 1000 } : {})} />] : []),
             // Reads and searches in a row are one line (ADE frame 1): "Looked at how the cart is totalled · cart.ts · tax.ts · 4 more".
             ...foldReads(steps, (x) => (x.state !== "failed" && x.state !== "running" && (stepKind(x) === "read" || stepKind(x) === "search") ? (stepKind(x) as "read" | "search") : null), (x) => x.file ?? (stepKind(x) === "read" ? (x.target ?? "") : ""), (x) => x.thought ?? "").map((f) => {
               if (f.kind === "reads") {
@@ -282,6 +373,7 @@ export function RunLine({ blocks, live, since, took, waiting = false, writing = 
                 return (
                   <ToolCallCard
                     key={`reads-${ss[0]!.id}`}
+                    memoKey={`reads|${ss.map((x) => `${x.id}:${x.state}:${x.call?.output.length ?? 0}`).join(",")}`}
                     name="read"
                     className="rl-reads"
                     summary={[f.title, ...f.files!, ...(f.more ? [`${f.more} more`] : [])].join(" · ")}
@@ -296,13 +388,14 @@ export function RunLine({ blocks, live, since, took, waiting = false, writing = 
               return (
                 <ToolCallCard
                   key={x.id}
+                  memoKey={`${x.id}|${x.state}|${x.call?.ms ?? ""}|${x.call?.output.length ?? 0}`}
                   name={(x.call?.name ?? x.verb).toLowerCase()}
                   summary={`${x.target ? `${x.verb} ${clip(x.target, 80)}` : x.verb}${x.state === "waiting" ? " · didn't run" : ""}${((t) => (t ? ` · ${t}` : ""))(stepSays(x))}`}
                   icon={<GroupIcon k={groupOf(x).key} />}
                   status={status}
                   {...(x.call ? { args: x.call.args, startedAt: x.call.startedAt } : {})}
                   {...(x.call?.output ? { result: x.call.output.length > 6000 ? `${x.call.output.slice(0, 6000)}\n…` : x.call.output } : {})}
-                  {...(x.call?.ms !== undefined && !(INSTANT.has(stepKind(x)) && x.call.ms < 1000) ? { duration: x.call.ms } : {})}
+                  {...((d) => (d !== undefined ? { duration: d } : {}))(cardTime(x.call?.ms))}
                   {...(status === "error" ? { error: lastLine(x.call?.output ?? ""), defaultOpen: true } : {})}
                   {...(x.call && status !== "running" && RICH.has(stepKind(x)) && (stepKind(x) !== "edit" || editCounts(x.call.args))
                     ? {
@@ -316,6 +409,7 @@ export function RunLine({ blocks, live, since, took, waiting = false, writing = 
                 />
               );
             }),
+            ...asideCards,
           ]
         )}
       </ToolCallGroup>

@@ -235,6 +235,9 @@ function MapDialog({ state, onClose, onAdd }: { state: State; onClose: () => voi
 }
 
 /** Runs on › Add a computer…: Settings' own way of adding one, in a dialog over the new-session page. */
+/** Add a computer…, from anywhere that offers it (the new-thread box's Work in › Another computer). */
+export const AddComputerDialog = ({ onClose }: { onClose: () => void }) => <AddComputer onClose={onClose} />;
+
 function AddComputer({ onClose }: { onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
   useDismiss(ref, onClose);

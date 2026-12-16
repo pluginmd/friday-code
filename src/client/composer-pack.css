@@ -1,0 +1,21 @@
+/* The composer pack (composer-pack.tsx): the box's + (composer.tsx PlusMenu), a pasted-text chip and its view. Rounded squares,
+   the one accent. */
+/* The + is the kit's ghost Icon Button in its kit menu (composer.tsx PlusMenu, composer-menus.tsx): its look is the kit's. Drafts set
+   aside here: the kit's Badge, its dot alone, on the +'s corner; the button's name says how many. */
+.cp-plus-wrap, .cp-plus-anchor { position: relative; display: inline-flex; flex: none; }
+.cp-plus-wait { display: inline-block; width: 28px; height: 28px; flex: none; }
+.ui-bdgc.cp-plus-dot { position: absolute; top: 3px; right: 3px; height: auto; padding: 0; gap: 0; background: none; --dot: var(--accent, var(--violet)); pointer-events: none; }
+.pi-att.cp-chip { padding: 0 6px 0 0; gap: 0; }
+.cp-open { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 5px 4px 5px 5px; border: 0; border-radius: var(--r-md); background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.cp-open:hover { background: var(--hover); }
+.cp-open:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
+.cp-open .pi-att-tile { color: var(--violet); background: var(--violet-soft); }
+.cp-dialog { max-width: min(720px, calc(100vw - 24px)); }
+.cp-pre { margin: 0; max-height: min(52vh, 460px); overflow: auto; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--card-2); color: var(--ink); font: 12.5px/1.5 var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace); white-space: pre-wrap; overflow-wrap: anywhere; }
+.cp-pre:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 1px; }
+.cp-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+/* A queued row's move and send controls (plan-queue.tsx). */
+.qi-tools .qi-now { display: inline-flex; align-items: center; height: 24px; padding: 0 8px; border: 0; border-radius: var(--r-md); background: transparent; color: var(--violet); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
+.qi-tools .qi-now:hover:not(:disabled) { background: var(--violet-soft); }
+.qi-tools .qi-now:disabled { color: var(--faint); cursor: default; }
+.qi-tools .qi-now:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 1px; }

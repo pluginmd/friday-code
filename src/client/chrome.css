@@ -124,7 +124,6 @@ html .modal .pop-head > .icon-btn:hover { background: var(--ch-glow); color: var
    the one that does it at the end of a 28px row. */
 html .modal.confirm { width: min(400px, 100%); padding: 20px 20px 16px; }
 html .modal.confirm .confirm-head { gap: 10px; margin: 0; }
-html .modal.confirm .confirm-icon { width: 16px; height: 16px; }
 html .modal.confirm .confirm-body { margin: 6px 0 0; font-size: 13px; line-height: 20px; color: var(--text-muted); overflow-wrap: anywhere; }
 html .modal.confirm .confirm-input { height: 32px; margin-top: 14px; padding: 0 10px; border: 0; border-radius: var(--r-md); background: var(--ch-f3); box-shadow: inset 0 0 0 var(--hair) var(--border-strong); font-size: 13px; }
 html .modal.confirm .confirm-input:focus { box-shadow: inset 0 0 0 var(--hair) var(--border-strong), 0 0 0 3px color-mix(in srgb, var(--border-focus) 22%, transparent); }

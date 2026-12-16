@@ -29,6 +29,8 @@ export const usePrs = () => useSyncExternalStore(subscribe, () => state);
 
 let inflight: Promise<void> | null = null;
 let onOpen: (() => void) | null = null;
+/** When the last look at the pull requests ended (ms): coming back to the window looks again only if it's older than the watch's. */
+let lastLook = 0;
 export function refreshPrs(identity: Identity): Promise<void> {
   inflight ??= (async () => {
     set({ busy: true });
@@ -42,6 +44,7 @@ export function refreshPrs(identity: Identity): Promise<void> {
       set({ error: machineError(e), busy: false });
     } finally {
       inflight = null;
+      lastLook = Date.now();
     }
   })();
   return inflight;
@@ -56,8 +59,15 @@ export function usePrWatch(identity: Identity, open: () => void): void {
   useEffect(() => {
     if (!linked) return;
     void refreshPrs(identity);
-    const t = setInterval(() => void refreshPrs(identity), WATCH_MS);
-    return () => clearInterval(t);
+    // Not while the window is hidden (a hidden app asked GitHub every three minutes); coming back looks again once the last look is old.
+    const shown = () => document.visibilityState === "visible";
+    const t = setInterval(() => shown() && void refreshPrs(identity), WATCH_MS);
+    const onShow = () => shown() && Date.now() - lastLook >= WATCH_MS && void refreshPrs(identity);
+    document.addEventListener("visibilitychange", onShow);
+    return () => {
+      clearInterval(t);
+      document.removeEventListener("visibilitychange", onShow);
+    };
   }, [identity.id, linked]); // eslint-disable-line react-hooks/exhaustive-deps
 }
 

@@ -1,0 +1,10 @@
+/* Open a linked thread (second-writer-offer.tsx; design B, compact pickers, Arun 2026-12-14): two Selects side by side, then where
+   it works. The fields are affectUI's own; this only lays them out. */
+.lt-body { display: grid; gap: 14px; }
+.lt-two { display: grid; grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr); gap: 10px; }
+.lt-where { display: grid; gap: 6px; }
+.lt-label { color: var(--aui-ink, var(--ink)); font-size: 13px; font-weight: 500; line-height: 20px; }
+.lt-hint { margin: 0; color: var(--ink-3); font-size: 12px; line-height: 17px; }
+@media (max-width: 420px) {
+  .lt-two { grid-template-columns: minmax(0, 1fr); }
+}

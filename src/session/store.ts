@@ -225,6 +225,18 @@ export class SessionStore {
   private whole = new Set<string>();
   /** Sessions looked for and found nowhere, a moment ago: a link to one that never existed doesn't ask Postgres each time. */
   private absent = new Map<string, number>();
+  /**
+   * Remember a session as absent for `ms`. Every id ever looked for stayed in the map for good, so links that never worked (and
+   * anything trying ids) grew it for the server's whole life: the ones whose time is up go as it grows.
+   */
+  private markAbsent(sid: string, ms: number): void {
+    if (this.absent.size >= 1000) {
+      const now = Date.now();
+      for (const [k, until] of this.absent) if (until <= now) this.absent.delete(k);
+    }
+    this.absent.set(sid, Date.now() + ms);
+  }
+
   /** Restores under way, by session: everyone opening it at once shares one. */
   private restoring = new Map<string, Promise<boolean>>();
 
@@ -256,20 +268,20 @@ export class SessionStore {
       if ((await this.redis.llen(k.events)) > 0) return true;
       const raws = await this.archive!.read(sid);
       if (!raws.length) {
-        this.absent.set(sid, Date.now() + ABSENT_MS);
+        this.markAbsent(sid, ABSENT_MS);
         return false;
       }
       // Whole or not at all: a kept log missing its start (events from before the archive, never copied) would be numbered
       // wrong once in Redis, and every seq after it would point at the wrong event.
-      const seqs = raws.map((r) => (JSON.parse(r) as { seq: number }).seq);
-      if (seqs.some((q, i) => q !== i + 1)) {
-        console.error(`[archive] not putting back ${sid}: the kept log runs ${seqs[0]}…${seqs.at(-1)} with gaps (${raws.length} events)`);
-        this.absent.set(sid, Date.now() + GAPPED_MS);
+      const events = raws.map((r) => JSON.parse(r) as SessionEvent);
+      if (events.some((e, i) => e.seq !== i + 1)) {
+        console.error(`[archive] not putting back ${sid}: the kept log runs ${events[0]!.seq}…${events.at(-1)!.seq} with gaps (${raws.length} events)`);
+        this.markAbsent(sid, GAPPED_MS);
         return false;
       }
       // The archive keeps the log as it was written, so the copy put back is checked for secrets again from its start.
       await this.redis.multi().del(k.shielded).rpush(k.events, ...raws).exec();
-      const state = project(sid, raws.map((r) => JSON.parse(r) as SessionEvent));
+      const state = project(sid, events);
       const drivers: [string, { id: string; name: string } | null][] = [[MAIN_LANE, state.driver], ...Object.entries(state.laneDrivers)];
       for (const [lane, d] of drivers) {
         await this.redis.hsetnx(k.control, `driver:${lane}`, d?.id ?? "");
@@ -516,8 +528,13 @@ export class SessionStore {
     const c = this.cache.get(sid);
     const need = c?.trimmed.size ? events.filter((e) => c.trimmed.has(e.seq)) : [];
     if (!need.length) return events;
-    const lo = Math.min(...need.map((e) => e.seq));
-    const hi = Math.max(...need.map((e) => e.seq));
+    // One pass, not Math.min(...seqs): spread as arguments, a long session's whole log asked for at once threw a RangeError.
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (const e of need) {
+      if (e.seq < lo) lo = e.seq;
+      if (e.seq > hi) hi = e.seq;
+    }
     const raw = await this.redis.lrange(this.keys(sid).events, lo - 1, hi - 1);
     const got = new Map<number, SessionEvent>();
     for (const e of need) {
@@ -544,20 +561,38 @@ export class SessionStore {
    */
   private evict(keep: Cached): void {
     if (this.cachedBytes <= this.budget && this.cache.size <= MAX_SESSIONS) return;
+    // Over budget only on sessions in use, nothing can go before the first of them has gone unread for HOT_MS: until then a pass
+    // frees nothing. It copied and sorted every cached session on every read meanwhile, several reads an event, for as long as one
+    // long session kept the cache over (a log bigger than the budget, read every few seconds, does for good).
+    if (this.cache.size <= MAX_SESSIONS && Date.now() < this.stuckUntil) return;
     const byAge = [...this.cache.entries()].sort((a, b) => a[1].used - b[1].used);
+    this.stuckUntil = 0;
     if (this.cachedBytes > this.budget) {
       // Over budget on sessions in use (read within HOT_MS), the cache stays over: those are read again at once if dropped.
-      const hot = Date.now() - this.hotMs;
+      const now = Date.now();
+      const hot = now - this.hotMs;
+      let firstCold = Infinity;
       for (const [, c] of byAge) {
         if (this.cachedBytes <= this.budget * 0.9) break;
-        if (!c.events || c === keep || c.used > hot) continue;
+        if (!c.events) continue;
+        // In use: it can go once it has been unread for HOT_MS, not before (a read only makes that later). `keep` is just read.
+        if (c === keep || c.used > hot) {
+          firstCold = Math.min(firstCold, c.used + this.hotMs);
+          continue;
+        }
         this.cachedBytes -= c.bytes;
         c.events = null;
         c.bytes = 0;
       }
+      // Still over, on sessions in use alone: the next pass that could free anything is when the first of them cools. A session
+      // read whole meanwhile is the one just read, in use too, so it changes nothing; `drop` and trimming only lower the bytes.
+      if (this.cachedBytes > this.budget && firstCold > now) this.stuckUntil = firstCold;
     }
     if (this.cache.size > MAX_SESSIONS) for (const [sid] of byAge.slice(0, this.cache.size - Math.floor(MAX_SESSIONS * 0.9))) this.drop(sid);
   }
+
+  /** Until when an eviction pass can free nothing (see evict). */
+  private stuckUntil = 0;
 
   /** What the cache is holding, for a deployment that wants to watch it. */
   get cacheStats(): { sessions: number; bytes: number } {
@@ -596,6 +631,22 @@ export class SessionStore {
     if (!this.liveIndex) return null;
     const [ready, sids] = await Promise.all([this.redis.exists(`${this.liveIndex}:ready`), this.redis.smembers(this.liveIndex)]);
     return ready ? sids : null;
+  }
+  /**
+   * Sessions with a lane a restart cut off lately (the open-source edition): what a start said offline because the Friday that
+   * held it was gone. Kept apart from the live list, which only says what is going now, so a start killed seconds after saying so
+   * (an update's relaunch, two launches at once) doesn't leave the next start thinking the lane was already offline before it
+   * closed, and waiting for its session to be opened (Arun, 2026-12-12: "on load it should be auto connected").
+   */
+  async markCut(sid: string, at = Date.now()): Promise<void> {
+    if (this.liveIndex) await this.redis.zadd(`${this.liveIndex}:cut`, at, sid);
+  }
+  /** The sessions cut off since `since`; older marks are dropped as they are read. */
+  async cutSince(since: number): Promise<string[]> {
+    if (!this.liveIndex) return [];
+    const key = `${this.liveIndex}:cut`;
+    await this.redis.zremrangebyscore(key, 0, since);
+    return this.redis.zrangebyscore(key, since, "+inf");
   }
   /** The list is filled: from now on, it is the whole of what had something going. */
   async liveReady(): Promise<void> {

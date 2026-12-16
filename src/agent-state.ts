@@ -146,6 +146,7 @@ export function plainError(raw: string | undefined | null): string {
   const raw_ = /node:internal|\x1b\[|^\s*at\s|\(\S+:\d+:\d+\)|\S+\.(?:[cm]?[jt]sx?|py|rb|go|rs|java):\d+|\b[A-Z][A-Za-z]*(?:Error|Exception)\b|\bTraceback\b|\b(?:E[A-Z]{3,}|ERR_[A-Z_]+)\b|^\s*[{<[]|npm ERR!|^panic:|\berrno\b|\b\d{3}\b|\berror\b|fetch failed|socket hang up/im.test(e);
   if (one && !raw_ && e.length <= 90) return e.replace(/\.$/, "").replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase());
   if (/timed? ?out|ETIMEDOUT|deadline exceeded/i.test(e)) return "it timed out";
+  if (/\bkilled\b|SIGKILL|SIGTERM|terminated|exited with code (?:137|143)|out of memory/i.test(e)) return "its tool was shut down before it finished";
   if (/\b5\d\d\b|overloaded|internal server error|service unavailable|bad gateway/i.test(e)) return "its model's service had a problem";
   if (/ECONNRESET|ECONNREFUSED|ENOTFOUND|socket hang up|network|fetch failed|disconnected|connection (?:closed|lost|dropped)/i.test(e)) return "it lost its connection";
   return "something went wrong";

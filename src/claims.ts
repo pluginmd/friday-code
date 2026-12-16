@@ -89,9 +89,19 @@ export function commandFor(kind: ClaimKind, pkg: string | null, has: (file: stri
   if (kind === "tests") {
     const s = script(["test"]);
     if (s) return run(s);
-    if (has("pytest.ini") || has("pyproject.toml") || has("setup.cfg")) return "python -m pytest -q";
+    // Through the project's own manager, as repo-ways.ts does: plain python had no pytest in a uv project ("python -m pytest …
+    // isn't installed here", 22 checks in a week).
+    if (has("pytest.ini") || has("pyproject.toml") || has("setup.cfg")) return `${has("uv.lock") ? "uv run " : has("poetry.lock") ? "poetry run " : ""}python -m pytest -q`;
     if (has("go.mod")) return "go test ./...";
     if (has("Cargo.toml")) return "cargo test";
+    if (has("Gemfile") && has("spec")) return "bundle exec rspec";
+    if (has("Gemfile") && has("bin/rails")) return "bin/rails test";
+    if (has("gradlew")) return "./gradlew test";
+    if (has("pom.xml")) return "mvn -q test";
+    if (has("mix.exs")) return "mix test";
+    if (has("deno.json") || has("deno.jsonc")) return "deno test";
+    if (has("Package.swift")) return "swift test";
+    if (has("phpunit.xml") || has("phpunit.xml.dist")) return "vendor/bin/phpunit";
     return "";
   }
   if (kind === "build") {

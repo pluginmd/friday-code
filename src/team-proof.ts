@@ -1,5 +1,6 @@
 import { commandFailed, keyOf, receiptOf, type ReceiptFlag } from "./receipt.js";
 import { MAIN_LANE, type DiffFile, type SessionEvent } from "./types.js";
+import { STANDING_WORDS, type Evidence, type Standing, type WorkKind } from "./proof-kinds.js";
 
 /**
  * Proof of work (Arun, 2026-10-31: check a teammate's results at a glance instead of reading logs). Every piece of work a
@@ -65,6 +66,8 @@ export interface Proof {
   changed: { files: ProofFile[]; more: number; add: number; del: number };
   page?: ProofPage;
   review?: ProofReview;
+  /** Work that isn't code (proof-kinds.ts): what kind, how it stands (Sent, Posted, Booked, Done or Not checked), and the proof line. */
+  work?: { kind: WorkKind; standing: Standing; line: string; evidence: Evidence };
   /** What a whole proof has and this lacks, for the person: "a self-review", "checks". */
   missing: string[];
   /** The session it was handed in, when known: where Check it asks for the checks it lacks (ProofCard.tsx). */
@@ -156,7 +159,9 @@ function proofIn(events: readonly SessionEvent[], s: Stretch): Proof {
     posted?.body.type === "proof.posted" && posted.body.page
       ? { url: posted.body.page, ...(shot?.body.type === "proof.shot" ? { file: shot.body.file, ...(s.sid ? { sid: s.sid } : {}), ...(shot.body.width ? { width: shot.body.width, height: shot.body.height } : {}) } : {}) }
       : undefined;
-  const missing = [!review ? "a self-review" : "", !checks.some((c) => !c.skipped) ? "checks" : ""].filter(Boolean);
+  const made = posted?.body.type === "proof.posted" && posted.body.kind && posted.body.kind !== "code" ? { kind: posted.body.kind, standing: posted.body.standing ?? ("not-checked" as const), line: posted.body.line ?? "", evidence: posted.body.evidence ?? {} } : undefined;
+  // Work that isn't code is proved by its evidence, not by checks that don't apply to it.
+  const missing = made ? [!review ? "a self-review" : "", made.standing === "not-checked" ? "evidence" : ""].filter(Boolean) : [!review ? "a self-review" : "", !checks.some((c) => !c.skipped) ? "checks" : ""].filter(Boolean);
   return {
     ...(s.task ? { task: s.task } : {}),
     title: s.title,
@@ -169,6 +174,7 @@ function proofIn(events: readonly SessionEvent[], s: Stretch): Proof {
     changed: { files: diffFiles.slice(0, 40).map((f) => ({ path: f.path, status: f.status, add: f.additions, del: f.deletions })), more: Math.max(0, diffFiles.length - 40) + more, add: diffFiles.reduce((n, f) => n + f.additions, 0), del: diffFiles.reduce((n, f) => n + f.deletions, 0) },
     ...(page ? { page } : {}),
     ...(review ? { review } : {}),
+    ...(made ? { work: made } : {}),
     missing,
     ...(s.sid ? { sid: s.sid } : {}),
   };
@@ -257,6 +263,7 @@ const firstWords = (text: string) => clip((text.split("\n").find((l) => l.replac
 
 /** "Checks pass · 3 files +40 −2 · picture · self-reviewed": a proof in one line. */
 export function proofSummary(p: Proof): string {
+  if (p.work) return [p.work.standing === "not-checked" ? "Not checked" : STANDING_WORDS[p.work.standing], p.work.line.replace(/^(?:Not checked: |Sent|Posted|Booked|Saved)\s*/, ""), p.review ? "self-reviewed" : "no self-review"].filter(Boolean).join(" · ");
   const failed = p.checks.find((c) => !c.ok && !c.skipped);
   const ran = p.checks.filter((c) => !c.skipped);
   const parts = [
@@ -279,7 +286,8 @@ export function proofText(p: Proof): string {
   const lines = [
     `Proof, from ${p.name}${p.review ? "" : " (no self-review: it didn't post_proof)"}:`,
     p.review ? `- Done: ${clip(p.review.done, 600)}\n- Checked: ${clip(p.review.checked, 600)}\n- Still uncertain: ${clip(p.review.unsure, 600)}` : "",
-    p.checks.length ? `- Checks: ${p.checks.map((c) => `\`${clip(c.command, 80)}\` ${c.skipped ? "couldn't run" : c.ok ? "passed" : "failed"}${c.by === "friday" ? " (run by Friday in its folder)" : ""}`).join("; ")}` : "- Checks: none ran",
+    p.work ? `- ${STANDING_WORDS[p.work.standing]}: ${p.work.line}` : "",
+    p.work ? "" : p.checks.length ? `- Checks: ${p.checks.map((c) => `\`${clip(c.command, 80)}\` ${c.skipped ? "couldn't run" : c.ok ? "passed" : "failed"}${c.by === "friday" ? " (run by Friday in its folder)" : ""}`).join("; ")}` : "- Checks: none ran",
     p.changed.files.length ? `- Changed: ${p.changed.files.slice(0, 10).map((f) => `${f.path} +${f.add} −${f.del}`).join(", ")}${p.changed.files.length + p.changed.more > 10 ? `, and ${p.changed.files.length + p.changed.more - 10} more` : ""}` : "- Changed: no files",
     p.page ? `- Page: ${p.page.url}${p.page.file ? " (a picture is with the proof)" : ""}` : "",
     p.flags.length ? `- Look out: ${p.flags.map((f) => f.text).join("; ")}` : "",

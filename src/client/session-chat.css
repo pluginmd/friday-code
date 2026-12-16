@@ -1,6 +1,12 @@
 /* The coding session's chat, its agents' switch and header, matched to Friday Teams' session-chat.css (2026-11-14). The rules for
    several people in one session (control, suggestions, people's messages) stay in the hosted edition. */
 
+@media (max-width: 600px) {
+  .rsp-err .rsp-err-line { width: 100%; flex-wrap: wrap; text-align: left; }
+  .rsp-err-line .rsp-err-message { order: 1; flex-basis: 100%; overflow-wrap: anywhere; }
+  .rsp-err-line .rsp-err-more { margin-left: auto; }
+}
+
 .rsp-needs.is-theirs { color: var(--text-muted); background: transparent; }
 
 /* ── the agents' switch (Arun, 2026-11-09, option C): one segmented control pinned at the top of the chat column, centred over
@@ -83,13 +89,6 @@
   .session-view > .topbar .tb-right > .tb-divider { display: none; }
 }
 
-/* Buttons and chips are rounded squares, never pills, everywhere (Arun, 2026-11-14: "stop switching between like completely
-   rounded buttons and only stick the square ones ... FOLLOW MY DESIGN LANGUAGE"). Dots, faces, switches and counts stay round. */
-.ctl-asks,
-.composer-ask-stop,
-.composer-send .composer-suggest-btn,
-.their-q-opt { border-radius: var(--r-md); }
-
 /* Spec 13, Wave 3 E (Arun, 2026-11-20: "everything needs to feel like a working clock"). */
 /* "Done · unverified" as the way to check it (Activity.tsx CheckBadge): the badge, then Check it beside it; while the check runs the
    badge turns, and once the tests are in it says how they went, a failure with Fix it. */
@@ -107,3 +106,10 @@
 .rsp-verdict-act .rsp-verdict-go { color: var(--acc-text); font-weight: 500; }
 /* Where a crew mate's changes went, one quiet line under its reply (Activity.tsx whereWords; the 2026-12-09 audit's fix 8). */
 .rsp-where { margin: 6px 0 0; color: var(--text-muted); font-size: 12.5px; line-height: 18px; }
+/* A crew mate's finished work in a room (v4 group chat mock): what shows it, in one line with a tick and its link, and how long it took when that was long. */
+.rsp-result { width: fit-content; margin: -6px 0 2px; padding: 8px 12px; max-width: 560px; border: 1px solid var(--border); border-radius: var(--r-lg, 12px); background: var(--bg); }
+.rsp-result-line { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--ink); font-size: 13.5px; line-height: 20px; }
+.rsp-result-text { min-width: 0; flex: 1; }
+.rsp-result-line a { flex: none; color: var(--accent); text-decoration: none; font-weight: 500; }
+.rsp-result-line a:hover { text-decoration: underline; }
+.rsp-result-meta { margin: 4px 0 0 24px; color: var(--ink-3); font-size: 12.5px; line-height: 18px; }

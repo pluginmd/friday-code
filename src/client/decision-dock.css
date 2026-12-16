@@ -38,6 +38,8 @@ html.dark .dkc { box-shadow: var(--aui-shadow-card, 0 0 0 1px var(--border-stron
 .dkc-qs > .dkc-q { padding: 0 0 0 2px; }
 .dkc-qs > .dkc-q::marker { color: var(--ink-3); font-weight: 500; font-variant-numeric: tabular-nums; }
 .dkc-rec { margin: 0; padding: 0 6px 2px; color: var(--text-muted); font-size: 13px; line-height: 18px; overflow-wrap: anywhere; }
+/* A clash's side or a held message's answer refused ("already settled"): said under the rows (DecisionDock.tsx AskRows). */
+.dkc-err { padding-top: 6px; color: var(--red); }
 .dkc-rows { display: grid; min-width: 0; }
 .dkc-opt { display: flex; align-items: flex-start; gap: 10px; min-width: 0; min-height: 36px; padding: 7px 8px 7px 6px; border: 0; border-radius: var(--r-md); background: none; color: var(--ink); font: 500 13px/20px var(--font); text-align: left; cursor: pointer; transition: background-color .12s; }
 .dkc-opt:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; background: var(--hover); }
@@ -92,7 +94,6 @@ html.dark .dkc { box-shadow: var(--aui-shadow-card, 0 0 0 1px var(--border-stron
 
 /* What else you can do, quiet, at the card's foot. */
 .dkd-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; padding: 2px 0 0; }
-.dkd-sp { flex: 1; min-width: 0; }
 @media (prefers-reduced-motion: reduce) { .dkc, .dkd-body, .dkc-opt, .dkc-key { animation: none; transition: none; } }
 
 /* Folded while you type (frame 2): one pill over the box, never gone by itself. */

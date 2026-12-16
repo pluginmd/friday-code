@@ -6,6 +6,7 @@ import { useLaneStream } from "./useSession.js";
 import { stepFor } from "./Response.js";
 import { answerRights } from "./Activity.js";
 import { agentState, lowerWord, plainError } from "../agent-state.js";
+import { nudgeLabel } from "../nudge-label.js";
 
 /**
  * Friday's own terminal view of one agent, for every coding tool and Friday's own (Arun, 2026-10-30: "lets add a custom TUI
@@ -57,7 +58,7 @@ export function tuiLines(events: SessionEvent[], lanes: string[], me: string, fr
       // A yes or no to a permission ask is said by the menu that asked it; Friday's own carry-on is a quiet line.
       if (b.approval) continue;
       if (b.keepGoing) {
-        out.push({ lane, k: "sys", key: `s${e.seq}`, text: "↻ carrying on with the task" });
+        out.push({ lane, k: "sys", key: `s${e.seq}`, text: `↻ ${nudgeLabel(b.text, { keepGoing: true })}` });
         continue;
       }
       out.push({ lane, k: "you", key: `y${e.seq}`, who: e.actor.name, mine: e.actor.id === me, text: b.text });

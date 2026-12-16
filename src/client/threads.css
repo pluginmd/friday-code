@@ -12,7 +12,7 @@
 .thr-strip[data-l][data-r] { mask-image: linear-gradient(to right, transparent, #000 28px, #000 calc(100% - 28px), transparent); }
 
 .thr-tab {
-  position: relative; display: inline-flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 112px; max-width: 200px; height: 28px;
+  position: relative; display: inline-flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 112px; max-width: 240px; height: 28px;
   padding: 0 10px 0 8px; border-radius: var(--r-sm); color: color-mix(in srgb, var(--ink) 62%, transparent);
   font: 500 13px/20px var(--font); cursor: pointer; white-space: nowrap;
   transition: background-color .14s ease, color .14s ease, box-shadow .18s ease;
@@ -25,7 +25,7 @@
   box-shadow: var(--aui-shadow-card, 0 0 0 1px var(--border)), 0 1px 2px rgb(0 0 0 / .06);
 }
 .thr-tab.new .thr-name { color: var(--ink); font-weight: 600; }
-.thr-tab:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.thr-tab:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--focus-ring); }
 .thr-tab .state-ring { flex: none; }
 .thr-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; padding: 1px 0; }
 
@@ -35,6 +35,8 @@
   display: none; place-items: center; flex: none; width: 18px; height: 18px; padding: 0; border: 0; border-radius: var(--r-sm);
   background: none; color: color-mix(in srgb, var(--ink) 45%, transparent); cursor: pointer; transition: background-color .14s ease, color .14s ease;
 }
+.thr-x { position: relative; }
+.thr-x::after { content: ""; position: absolute; inset: -3px; }
 .thr-x:hover { background: var(--aui-subtle, var(--hover-strong)); color: var(--ink); }
 .thr-tab.on .thr-x { display: grid; margin: 0 -5px 0 -1px; }
 .thr-tab:not(.on):hover .thr-x, .thr-tab:not(.on) .thr-x:focus-visible { display: grid; position: absolute; right: 5px; top: 50%; translate: 0 -50%; }
@@ -47,7 +49,7 @@
 }
 /* + is the kit's ghost icon button: no edge, a soft fill under the pointer. */
 .thr-new:hover, .thr-new.on { background: var(--aui-subtle, var(--hover)); color: var(--ink); }
-.thr-new:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.thr-new:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--focus-ring); }
 
 /* All threads: shown once the strip runs past its edge; how many, and a dot when one out of sight waits on you. */
 .thr-all {
@@ -57,7 +59,7 @@
   transition: background-color .14s ease, color .14s ease;
 }
 .thr-all:hover, .thr-all.on { background: var(--aui-subtle, var(--hover)); color: var(--ink); }
-.thr-all:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.thr-all:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--focus-ring); }
 .thr-all + .thr-new { margin-left: 2px; }
 .thr-all-dot { position: absolute; top: -3px; right: -3px; width: 8px; height: 8px; border-radius: 50%; background: var(--amber); box-shadow: 0 0 0 2px var(--bg); }
 
@@ -122,9 +124,20 @@
 
 /* ── new thread ───────────────────────────────────────────────────────── */
 
+.thr-pop-title { flex: none; color: var(--ink); font-size: 14px; font-weight: 600; letter-spacing: -0.01em; }
+
+@media (max-width: 560px) {
+  .thr-tab { min-width: 96px; max-width: 150px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .thr-tab, .thr-x, .thr-new, .thr-all, .thr-start, .thr-opt, .thr-box { transition: none; }
+}
+
+html.desktop :is(.thr-from-btn, .thr-from-item, .thr-from-x) { cursor: pointer; }
+
+/* Captains' rules, back with the Captains page (2026-12-15): the 12-12 CSS sweep dropped them while Captains were gone. */
 .thr-pop { z-index: 90; display: flex; flex-direction: column; gap: 14px; padding: 14px; border-radius: var(--r-lg); font: 400 13px/1.4 var(--font); color: var(--ink-2); }
 .thr-pop-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.thr-pop-title { flex: none; color: var(--ink); font-size: 14px; font-weight: 600; letter-spacing: -0.01em; }
 .thr-pop-in { display: inline-flex; align-items: center; gap: 5px; min-width: 0; padding: 2px 7px; border-radius: var(--r-sm); background: var(--hover); color: var(--ink-2); font-size: 12px; }
 .thr-pop-in svg { flex: none; color: var(--text-muted); }
 .thr-pop-in span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -133,8 +146,6 @@
   display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 4px; border: 1px solid var(--border); border-radius: var(--r-sm);
   background: transparent; color: var(--text-muted); font: 500 11px/1 var(--font);
 }
-
-/* The task and how it runs, in one box, as the composer has them. */
 .thr-box {
   display: flex; flex-direction: column; border: 1px solid var(--border-strong); border-radius: var(--r-lg); background: var(--bg);
   transition: border-color var(--t-hover) var(--ease-out), box-shadow var(--t-hover) var(--ease-out);
@@ -159,10 +170,8 @@
 .thr-start kbd { display: inline-grid; place-items: center; width: 18px; height: 18px; border: 0; border-radius: 4px; background: color-mix(in srgb, var(--bg) 18%, transparent); color: inherit; font: 500 11px/1 var(--font); }
 .thr-start .spinner { width: 12px; height: 12px; margin-right: 2px; }
 .thr-grow { flex: 1; }
-
 .thr-where-block { display: flex; flex-direction: column; gap: 8px; }
 .thr-label { color: var(--text-muted); font-size: 12px; font-weight: 500; }
-/* A track with the choice lifted off it (style.css .segmented). */
 .thr-where { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; padding: 3px; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--panel); }
 .thr-opt {
   display: flex; flex-direction: column; align-items: flex-start; gap: 3px; min-width: 0; padding: 8px 10px; border: 0; border-radius: var(--r-md);
@@ -177,26 +186,16 @@
 .thr-where-note { display: flex; align-items: baseline; gap: 6px; min-width: 0; margin: 0; color: var(--text-muted); font-size: 12px; }
 .thr-where-note > svg { flex: none; align-self: center; }
 .thr-where-note > span { line-height: 18px; }
-/* The branch on the words' own line: monospace sits higher in a line box of its own height, so both get the same 18px and the
-   name is nudged to the words' baseline (Arun, 2026-11-16: "please line up the text"). */
 .thr-where-note code { display: inline-block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); font: 12px/18px var(--mono); }
 .thr-warn { display: inline-flex; align-items: center; gap: 7px; color: color-mix(in srgb, var(--amber) 75%, var(--ink)); }
 .thr-warn-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--amber); flex: none; }
-
 .thr-note { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; margin: -2px 0 0; padding-top: 12px; border-top: 1px solid var(--border); color: var(--text-muted); font-size: 12px; line-height: 1.4; }
 .thr-note.error { color: var(--red); }
 .thr-dot { color: var(--faint); margin: 0 2px; }
 .thr-said { display: inline-flex; align-items: center; gap: 5px; color: var(--green); }
-
 @media (max-width: 560px) {
   .thr-where { grid-template-columns: 1fr; }
-  .thr-tab { min-width: 96px; max-width: 150px; }
 }
-@media (prefers-reduced-motion: reduce) {
-  .thr-tab, .thr-x, .thr-new, .thr-all, .thr-start, .thr-opt, .thr-box { transition: none; }
-}
-
-/* ── start from an issue, a pull request or a branch (Arun, 2026-11-16: Orca's Create worktree) ───────── */
 .thr-from-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .thr-from-row .thr-label { margin: 0 4px 0 0; }
 .thr-from-btn { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 9px; border: 1px solid var(--border); border-radius: var(--r-md); background: none; color: var(--ink-2); font: 500 12px/1 var(--font); cursor: pointer; white-space: nowrap; transition: background-color var(--t-hover) var(--ease-out), border-color var(--t-hover) var(--ease-out); }
@@ -204,7 +203,6 @@
 .thr-from-btn:hover, .thr-from-btn.on { background: var(--hover); border-color: var(--border-strong); color: var(--ink); }
 .thr-from-btn.picked { border-color: color-mix(in srgb, var(--violet) 45%, var(--border)); color: var(--ink); }
 .thr-from-btn:focus-visible { outline: none; box-shadow: var(--focus-ring); }
-
 .thr-from-list { display: flex; flex-direction: column; margin-top: -6px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--bg); overflow: hidden; }
 .thr-from-find { height: 34px; padding: 0 10px; border: 0; border-bottom: 1px solid var(--border); background: none; color: var(--ink); font: 400 13px var(--font); outline: none; }
 .thr-from-find::placeholder { color: var(--faint); }
@@ -216,14 +214,11 @@
 .thr-from-item-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); font-size: 12px; }
 .thr-from-empty { display: flex; align-items: center; gap: 8px; padding: 10px; color: var(--text-muted); font-size: 13px; }
 .thr-from-empty .spinner { width: 12px; height: 12px; }
-
 .thr-from-chip { display: flex; align-items: center; gap: 6px; align-self: flex-start; max-width: 100%; height: 24px; margin: 8px 10px 0; padding: 0 4px 0 8px; border-radius: var(--r-sm, 6px); background: color-mix(in srgb, var(--violet) 14%, transparent); color: var(--ink); font: 500 12px var(--font); }
 .thr-from-chip .fi { flex: none; color: var(--violet); }
 .thr-from-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .thr-from-x { display: grid; place-items: center; flex: none; width: 18px; height: 18px; padding: 0; border: 0; border-radius: var(--r-sm, 6px); background: none; color: var(--text-muted); cursor: pointer; }
 .thr-from-x:hover { background: var(--hover); color: var(--ink); }
 .thr-from-where { margin: -4px 0 0; }
-html.desktop :is(.thr-from-btn, .thr-from-item, .thr-from-x) { cursor: pointer; }
-/* Nothing in the popover gives way to fit: it scrolls instead, so an open list never folds to nothing. */
 .thr-pop { overflow-y: auto; }
 .thr-pop > * { flex-shrink: 0; }

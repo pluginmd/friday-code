@@ -1,3 +1,4 @@
+import { rulesNote, type Lock } from "./crew-access.js";
 import type { SelfRun } from "./team-selfrun.js";
 import type { MateApps } from "./mate-apps.js";
 import type { Hold, MateBudget } from "./team-budget.js";
@@ -7,6 +8,7 @@ import { CUT_OFF_CHECK } from "./handoff.js";
 import { homedir } from "node:os";
 import path from "node:path";
 import type { GoAhead } from "./guardrails.js";
+import type { Rule } from "./mate-rules.js";
 import type { Redis } from "ioredis";
 import { isOwnModel, ownModelParts } from "./own-model-id.js";
 import { cleanCheckIn, MAX_CHECKINS, type CheckIn } from "./teammate-checkins.js";
@@ -16,6 +18,8 @@ import { EFFORT_LEVELS, ENGINE_MODEL_INFO, ENGINE_NAMES, ENGINE_TOOLS, isEngineE
 import { cleanProject, type RoomProject } from "./room-project.js";
 import type { KnowledgeSource } from "./mate-knowledge.js";
 import { memoryRead } from "./mate-memory.js";
+import type { FactsAsk, Suggestion } from "./mate-suggestions.js";
+import type { Initiative } from "./mate-initiative-words.js";
 
 /**
  * Teammates: persistent AI teammates on this computer (Arun, 2026-10-27: "i think my local build should be like open bot:
@@ -27,7 +31,8 @@ import { memoryRead } from "./mate-memory.js";
  * is queued, what teammates ask, the check-ins the person sets), and never start new work on their own.
  *
  * Every teammate runs on the person's own accounts doing the person's work only (own-plan.ts): the team session has nobody
- * else in it, each start pins the account picked, and none ever moves to another account by itself.
+ * else in it and each start pins the account picked. It moves to another of the person's accounts for its tool only when its own
+ * is signed out, never to get past a usage limit, and back once it is signed in again (crew-accounts.ts).
  *
  * Or on one of the person's own models (Settings › Your models: an OpenAI-format server such as Ollama or LM Studio, or a
  * provider on their key), through Friday Code (Arun, 2026-10-27: "be able to run your own models and stuff for teammates as
@@ -68,8 +73,11 @@ export interface Teammate {
   onLimit?: "ask";
   /** A switch waiting on the person: where it ran out, what it would go to, and when its own tool said it is back. */
   switchAsk?: { to: EngineTool; from: EngineTool; sid: string; lane: string; endSeq: number; resetsAt: number | null; at: number };
-  /** On its backup now: the tool it ran out on, when that lifts (null when it didn't say) and when it switched. */
-  switched?: { from: EngineTool; fromModel?: string; fromAccount?: string; fromEffort?: EngineEffort; until: number | null; at: number };
+  /**
+   * On its backup now: the tool it ran out on, when that lifts (null when it didn't say) and when it switched. `signedOut`: the same
+   * tool on another of the person's accounts, its own account's sign-in gone (crew-accounts.ts); back once that is signed in again.
+   */
+  switched?: { from: EngineTool; fromModel?: string; fromAccount?: string; fromEffort?: EngineEffort; until: number | null; at: number; signedOut?: true };
   /** What it does by itself on a schedule (CheckIn): a stand-up, a sweep of new issues, a weekly write-up. */
   checkins?: CheckIn[];
   /** How hard its tool thinks, for a tool that takes a level (EFFORT_LEVELS); absent is the tool's own (Auto). */
@@ -103,6 +111,17 @@ export interface Teammate {
    */
   trust?: GoAhead[];
   /**
+   * Its rules (mate-rules.ts; spec 28 wave 1): { what, where, answer } per go-ahead, ask beating allow, none meaning ask. Replace
+   * `trust`, which is read as unscoped allow rules while this is absent; nothing is rewritten until the person changes a rule.
+   */
+  rules?: Rule[];
+  /** Auto (absent) or Full access (crew-access.ts): on Full access it never asks; its rules say what it does on its own. */
+  access?: "full";
+  /** On Full access, the locked rules the person unlocked (crew-access.ts LOCKED). */
+  unlocked?: Lock[];
+  /** The person's own rules, in their words, told to it with every message. */
+  ownRules?: string[];
+  /**
    * Overnight trust (overnight.ts; spec 24 wave 2, Arun 2026-12-08): the outside actions it may still take while the person is away,
    * each scoped to a site, a channel, a repository or its own branches. Empty unless the person adds one; revoked from its page.
    */
@@ -125,6 +144,16 @@ export interface Teammate {
   apps?: MateApps;
   /** What it works toward on its own, within its rules (teammate-goals.ts): up to MAX_GOALS. */
   goals?: Goal[];
+  /** What it suggested to the person, the last SUGGESTION_CAP with their answers kept so a "Not now" holds 14 days (mate-suggestions.ts). */
+  suggestions?: Suggestion[];
+  /** Ask before saving a fact: never, about people and money (absent: the default), always (mate-suggestions.ts). */
+  factsAsk?: FactsAsk;
+  /** When it speaks up on its own (mate-initiative.ts; spec 28, behaviour 1): absent reads as "needs", today's quiet. */
+  initiative?: Initiative;
+  /** Also tell the phone when this mate finishes something (the batched done push, local/phone-push.ts DoneBatch); off unless the person turns it on. */
+  phoneDone?: boolean;
+  /** Library items the person pinned (mate-library.ts), by item id. */
+  pinned?: string[];
   created: number;
 }
 
@@ -161,6 +190,9 @@ export interface TeammateView extends Teammate {
   halted?: true;
   /** What its home chat is about: the first thing the person said there (team-views.ts), for its tab on its page. */
   homeTitle?: string;
+  /** Its last words in its own chat (a reply or a note it wrote first) and when, for its row in the sidebar (team-views.ts). */
+  said?: string;
+  saidAt?: number;
 }
 
 /** Away mode (team-away.ts): the person away until `until`, since `since`. */
@@ -448,8 +480,11 @@ export function teammateNote(t: Teammate, team: readonly Pick<Teammate, "name" |
     ...((n) => (n ? [n] : []))(goalsNote(t.goals)),
     // Long goals sleep instead of dying (spec 24 wave 2, Arun 2026-12-08: "24/7 READY AGENTS"): nothing to do now is a wake, not an end.
     "When a goal or task isn't done but nothing can be done on it now (a reply, a review, a page or a build to wait for), set a wake for when it can (wake_me_when for a time or a teammate, a routine with `on` for a page, an issue, a pull request or CI), say in one line when you'll look again, and end. Stop for good only when it is done, or when it waits on the person (then say what you need).",
-    "Before you start a task, check nobody already has it (list_tasks, the room's plan, what the others are on): if a teammate does, leave it to them, or tell them what you'd add, rather than doing it twice.",
+    "Before you start a task, check nobody already has it (list_tasks, the room's plan, what the others are on): if a teammate is doing that part now, leave it to them, or tell them what you'd add, rather than doing it twice.",
+    // Arun's crew, 2026-12-12: "@everyone submit to every directory" got four replies saying it was Nova's, and nothing submitted.
+    "When the person asks several of you, or everyone, for something, a share of it is yours: split it with the others (the room's plan, or one message naming who takes what) and do your share in the same turn. Never answer that it belongs to someone else, and never wait to be assigned. If a teammate has the list or file you need, read it yourself (read_session, the room's files) instead of asking them to post it.",
     ...((n) => (n ? [n] : []))(overnightNote(t.overnight)),
+    ...((n) => (n ? [n] : []))(rulesNote(t)),
     "Before you change files in a project another teammate may be in, claim them with Friday's claim_files, so you don't edit over each other.",
     // What reaches the room, as OpenBot's channels have it (Arun, 2026-10-27: "keep the room chat clean and clear"): the answer,
     // once; the coordination among teammates kept to the agent tools, where the room folds it to a line.
@@ -473,6 +508,8 @@ export function teammateNote(t: Teammate, team: readonly Pick<Teammate, "name" |
     // held for his yes on things that needed none, and he wrote "you guys have full access do not wait on me" again and again).
     "The work the person asked for is yours to do, start to finish: don't ask before each step, don't ask them to confirm a plan, and don't wait on them for anything you can decide yourself. Where their yes is needed, Friday asks them for it at that moment (a go-ahead card), so nothing else needs asking first.",
     "When something blocks one part (a tool not connected, a sign-in, a teammate's piece not ready), say so in one line, do every other part, and set wake_me_when to try that part again later. Never sit waiting with nothing set to bring you back.",
+    // Waiting on the person on a clock was the crew's biggest stall (audit 2026-12-16: 37 of 51 wakes found "still waiting on Arun").
+    "When what you need is the person's (a yes, a choice, a login, a file), ask once as a real question: wake_me_when with person and ask, then end your turn. Their answer wakes you. Never set a timer to see whether they answered, and never ask the same thing again.",
     "When the person asks for something later (tonight, tomorrow, at 9, next week), set it up now so it happens without a reminder: wake_me_when for once, a routine for every time.",
     "Friday's notes to you (they start with [Friday]) say how to go on. None stops the work for good: only the person stops it.",
     // Recurring work is a routine of its own, run here (Arun, 2026-11-23: Ivy, asked to track the downloads daily, made a Code
@@ -481,7 +518,7 @@ export function teammateNote(t: Teammate, team: readonly Pick<Teammate, "name" |
     "When the person asks you to own a goal (a number to reach or keep under, or something to get done by a date), make it one of your goals with Friday's manage_goal: it is checked on a schedule, here in your chat.",
     // A process across crew mates is a workflow, built where the person watches it land (Arun, 2026-11-30).
     "When the person asks for a repeatable process across crew mates (who does what, in order, and when it starts), build it as a workflow with Friday's manage_workflow, one step at a time: they watch each step land on its canvas.",
-    "Before anything leaves this computer (an email, a message, a post, a comment, a release, a deploy, a payment), show it with Friday's propose_send and wait for the person's answer. Never send it on your own. If the person already gave you the exact words, or said in the chat to send what you showed them, that is their answer: send it, without asking again. Several to go out: show each, one after another, in the same turn.",
+    "Before anything leaves this computer (an email, a message, a post, a comment, a release, a deploy, a payment), show it with Friday's propose_send and wait for the person's answer. Never send it on your own. If the person already gave you the exact words, or said in the chat to send what you showed them, that is their answer: send it, without asking again. Several to go out: show each, one after another, in the same turn. When the person says yes to a whole kind of send in the chat (\"yes to all of them\", \"reply to Reddit comments without asking\"), save it at once with propose_rule, quoting their words in said, one rule per place: from then on propose_send tells you a draft is covered, and you send it with no card.",
     "If the person writes while you are working, answer a question in one line, take in a correction, and carry on from where you are without starting over.",
     "When you hand work to a teammate, write the message so it stands on its own: the goal, what they need to know, what they may do, and what finished looks like. What a teammate reports is theirs: check it before you pass it on as yours, or say it is unverified. In a room, speak when you are addressed or have something useful to add.",
     // How a teammate answers work it was handed, and keeps to its own, as OpenBot's agent communication policy has it.

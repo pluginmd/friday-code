@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { alertOf, calloutOf, isNumeric, pathOf, rehypeAnswer, statusOf, stepTitle } from "../src/client/answer-format.js";
+import { alertOf, calloutOf, checkLineOf, checksText, isNumeric, pathOf, rehypeAnswer, statusOf, stepTitle } from "../src/client/answer-format.js";
 
 /**
  * How an agent's answer is read for the shapes it already writes. A wrong guess draws code as a file, or a sentence as a
@@ -134,4 +134,38 @@ test("the pass marks figure columns, titles plan steps and turns labels into cal
   const p = alert.children![1]!;
   assert.equal(p.children![0]!.children![0]!.value, "Note:");
   assert.equal(p.children![1]!.value, " The cache is shared", "the marker is gone");
+});
+
+test("a reply's Checks lines read as one list under a Checks label, never one run-on paragraph", () => {
+  const md = "Done.\n\nChecks: `npm run typecheck` → passed\nChecks: `npm test -- a.test.ts` → passed (23/23)\nAfter.";
+  assert.equal(checksText(md), "Done.\n\n**Checks**\n\n- `npm run typecheck` → passed\n- `npm test -- a.test.ts` → passed (23/23)\n\nAfter.");
+  // In a code fence, or not at a line's start, it is left alone.
+  const fenced = "```\nChecks: x\n```";
+  assert.equal(checksText(fenced), fenced);
+  assert.equal(checksText("It ran. Checks: none."), "It ran. Checks: none.");
+});
+
+test("a check the agent ran reads as its short name and result, the whole command kept", () => {
+  assert.deepEqual(checkLineOf("npm run typecheck → passed"), { name: "npm run typecheck", cmd: "npm run typecheck", status: "good", result: "passed" });
+  const unit = "REDIS_URL=redis://127.0.0.1:6392 FRIDAY_NO_TELEMETRY=1 node --import tsx --import ./test/css.mjs --test test/brain-commands.test.ts test/crew-control.test.ts → passed (55/55)";
+  const u = checkLineOf(unit)!;
+  assert.equal(u.name, "Unit tests");
+  assert.equal(u.detail, "brain-commands, crew-control");
+  assert.equal(u.result, "passed · 55/55");
+  assert.ok(u.cmd.startsWith("REDIS_URL="), "the hover keeps the whole command");
+  assert.equal(checkLineOf("REDIS_URL=x E2E_CHANNEL=chrome npm run e2e -- e2e/local-crew-control.spec.ts → passed (2/2)")!.detail, "local-crew-control");
+  assert.equal(checkLineOf("`npm test` -> failed (2 of 5590)")!.status, "bad");
+  assert.equal(checkLineOf("perl -e 'alarm 280; exec @ARGV' npm run typecheck → clean"), null, "clean is no status word here");
+  for (const s of ["Moved the cache → it is shared now", "Read the README", "a → b"]) assert.equal(checkLineOf(s), null, s);
+});
+
+test("a list of checks becomes rows; a list with anything else stays a list", () => {
+  const checks = el("ul", [el("li", [tx("npm run typecheck → passed")]), el("li", [tx("npm test → failed (2)")])]);
+  const mixed = el("ul", [el("li", [tx("npm run typecheck → passed")]), el("li", [tx("Read the README")])]);
+  rehypeAnswer()({ type: "root", children: [checks, mixed] });
+  assert.deepEqual(cls(checks), ["checks"]);
+  assert.deepEqual(checks.children!.map((li) => li.properties?.dataStatus), ["good", "bad"]);
+  assert.deepEqual(checks.children![1]!.children!.map((c) => cls(c)[0]), ["check-mark", "check-body", "check-result"]);
+  assert.equal(checks.children![1]!.children![2]!.children![0]!.value, "failed · 2");
+  assert.deepEqual(cls(mixed), []);
 });

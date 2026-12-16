@@ -212,7 +212,13 @@ export function startLogin(key: string, argv: string[], opts: { env?: NodeJS.Pro
     };
     child.stdout?.on("data", scan);
     child.stderr?.on("data", scan);
-    child.on("error", () => finish());
+    // A CLI that couldn't be started never exits: it is over now, not pending until the twenty minutes are up.
+    child.on("error", () => {
+      if (child.pid === undefined && held.code === null) (held.code = -1), clearTimeout(expiry);
+      finish();
+    });
+    // One that stopped reading (it exited, or closed its stdin) answers finishLogin's code with EPIPE: its exit is the answer.
+    child.stdin?.on("error", () => {});
     child.on("exit", (code) => {
       held.code = code ?? 0;
       finish();

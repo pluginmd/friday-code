@@ -51,12 +51,36 @@ export function treeSeconds(table: string, root: number): number | null {
   return total;
 }
 
-/** The CPU seconds a tool's process tree has used so far. Null when it can't be told (Windows, or `ps` failing): never hung then. */
+/**
+ * Windows has no `ps`: the same table from its process list, each process's CPU (kernel + user, in seconds) printed as `ps`
+ * prints minutes and seconds, so treeSeconds reads both alike. `lines` are "pid ppid seconds", as WIN_PROCESSES prints them.
+ */
+export function winTable(lines: string): string {
+  return lines
+    .split(/\r?\n/)
+    .map((l) => l.trim().split(/\s+/))
+    .filter(([pid, ppid, secs]) => /^\d+$/.test(pid ?? "") && /^\d+$/.test(ppid ?? "") && Number.isFinite(Number(secs)))
+    .map(([pid, ppid, secs]) => `${pid} ${ppid} 0:${Number(secs)}`)
+    .join("\n");
+}
+/** Every process's id, parent and CPU seconds, one line each (Win32_Process keeps CPU in units of 100 ns); a dot for the decimal whatever the locale. */
+const WIN_PROCESSES = "Get-CimInstance Win32_Process | ForEach-Object { '{0} {1} {2}' -f $_.ProcessId, $_.ParentProcessId, ([math]::Round(($_.KernelModeTime + $_.UserModeTime) / 1e7, 2)).ToString([Globalization.CultureInfo]::InvariantCulture) }";
+
+/**
+ * The CPU seconds a tool's process tree has used so far. Null when it can't be told (`ps` or PowerShell failing): never hung
+ * then. Windows was null always, so a wedged tool there stayed "running" for hours (audit 2026-12-13, P1-4).
+ */
 export function treeCpu(pid: number | undefined): Promise<number | null> {
-  if (!pid || process.platform === "win32") return Promise.resolve(null);
-  return new Promise((resolve) => {
-    execFile("ps", ["-A", "-o", "pid=,ppid=,time="], { timeout: 10_000, maxBuffer: 8 << 20 }, (err, out) => resolve(err ? null : treeSeconds(String(out), pid)));
-  });
+  if (!pid) return Promise.resolve(null);
+  const windows = process.platform === "win32";
+  return new Promise<number | null>((resolve) => {
+    const read = (err: Error | null, out: string) => resolve(err ? null : treeSeconds(windows ? winTable(out) : out, pid));
+    if (windows) {
+      execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", WIN_PROCESSES], { timeout: 20_000, maxBuffer: 8 << 20, windowsHide: true }, read);
+    } else {
+      execFile("ps", ["-A", "-o", "pid=,ppid=,time="], { timeout: 10_000, maxBuffer: 8 << 20 }, read);
+    }
+  }).catch(() => null); // A sandbox can refuse spawn synchronously, before execFile can call read.
 }
 
 /**

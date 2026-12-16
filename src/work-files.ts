@@ -368,6 +368,30 @@ export function namedIn(bodies: Iterable<string>, abs: string): boolean {
   return false;
 }
 
+/**
+ * The full path the session's log gives a picture or video named only by its file name: an agent that lists its screenshots as
+ * "(in `…/tool-results/`): `shot-1.png`" leaves the chat a bare name that is in none of the session's folders, and the picture said
+ * "Not on this computer" though its step had named it whole (Arun, 2026-12-16: "images arent loading properly"). The newest mention
+ * wins. `bodies`: each event's body as JSON, oldest first. Never for a name with a folder in it: that one is the folder's.
+ */
+export function namedPicture(bodies: readonly string[], name: string): string | null {
+  if (!name || /[\\/]/.test(name) || !/\.(png|jpe?g|gif|webp|svg|avif|mp4|mov|webm|m4v)$/i.test(name)) return null;
+  const asJson = JSON.stringify(name).slice(1, -1);
+  // A whole path as JSON spells it: from "/" (or "C:\\"), no spaces or quotes, a separator, then the name and nothing more of it.
+  const said = asJson.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const re = new RegExp(`((?:[A-Za-z]:\\\\\\\\|/)[^"\\s<>()\\[\\]\`*|]*?(?:/|\\\\\\\\))${said}(?![\\w.-])`, "g");
+  for (let i = bodies.length - 1; i >= 0; i--) {
+    const m = [...bodies[i]!.matchAll(re)].at(-1);
+    if (!m) continue;
+    try {
+      return JSON.parse(`"${m[1]}${asJson}"`) as string;
+    } catch {
+      continue;
+    }
+  }
+  return null;
+}
+
 /** A path parameter as sent: not trimmed (a name can start or end with a space), cut by characters, never mid-character. */
 export const pathParam = (v: string | null, max: number): string => Array.from(v ?? "").slice(0, max).join("");
 

@@ -70,7 +70,7 @@ export function ServiceMark({ entry, size = 20, tile = size + 14 }: { entry: Cat
 type Phase = { kind: "idle" } | { kind: "waiting"; url: string; since: number } | { kind: "busy" } | { kind: "error"; text: string };
 
 /** One service's sheet: sign in, an app of your own, a key, or an address; and how it went. */
-function ServiceSheet({ identity, entry, servers, builtIn, onClose, onChanged }: { identity: Identity; entry: CatalogEntry; servers: ConnectionView[]; /** Friday has its own app with this provider: one click, an app of one's own folded away. */ builtIn: boolean; onClose: () => void; onChanged: () => Promise<ConnectionView[]> }) {
+export function ServiceSheet({ identity, entry, servers, builtIn, onClose, onChanged }: { identity: Identity; entry: CatalogEntry; servers: ConnectionView[]; /** Friday has its own app with this provider: one click, an app of one's own folded away. */ builtIn: boolean; onClose: () => void; onChanged: () => Promise<ConnectionView[]> }) {
   const here = serverFor(entry, servers);
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
   const [clientId, setClientId] = useState("");

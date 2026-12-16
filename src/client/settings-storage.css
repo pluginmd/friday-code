@@ -1,10 +1,4 @@
-/* Settings › Storage (SettingsStorage.tsx): the total on a card drawn as the kit's usage meter (affect-pro SPEC usage-meter): the
-   figure 24/500/32, an 8px bar of what it is made of, a note, and a 44px foot with what just happened and the clean-up; then a
-   row per kind. */
-.sto-card { display: flex; flex-direction: column; padding: 0 !important; overflow: clip; }
 .sto-sum { display: flex; flex-direction: column; gap: 12px; padding: 16px; }
-.sto-foot { display: flex; align-items: center; justify-content: flex-end; gap: 12px; min-height: 44px; padding: 6px 8px 6px 16px; border-top: 1px solid var(--border); }
-.sto-foot > .sto-done { flex: 1; min-width: 0; font-size: 12px; line-height: 16px; }
 .sto-sum-top { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .sto-total { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .sto-total > b { color: var(--ink); font-size: 24px; font-weight: 500; letter-spacing: -.24px; line-height: 32px; font-variant-numeric: tabular-nums; }
@@ -25,7 +19,6 @@
 .sto-sk > div { display: flex; flex: 1; flex-direction: column; gap: 7px; min-width: 0; }
 @media (max-width: 560px) {
   .sto-sum-top { flex-direction: column; align-items: stretch; }
-  .sto-foot { flex-wrap: wrap; }
   .sto-total > span { white-space: normal; }
   .sto-size { text-align: left; }
 }

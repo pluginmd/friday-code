@@ -1,3 +1,4 @@
+import { KeybindingsPanel } from "../keybindings/KeybindingsSettings.js";
 import { SafeRows } from "../eng/SafeRows.js";
 import { useEffect, useState, type ReactNode } from "react";
 import { SettingsGroup } from "@/components/dass";
@@ -31,7 +32,7 @@ import {
   VersionRow,
 } from "../SettingsPrefs.js";
 import { LanguageControl, SendWhenStopControl, SpeechModelRow, SpeechRow, StartTalkingControl } from "../VoiceSettings.js";
-import { CodingToolsSection, GitHubRow, PermissionsRows, ThisComputerSection } from "../SettingsComputer.js";
+import { CodingToolsSection, GitHubRow, GitLabRow, PermissionsRows, ThisComputerSection } from "../SettingsComputer.js";
 import { FreehandRow } from "./freehand-row.js";
 import { BesideRows } from "./beside-row.js";
 import { CoauthorRow } from "./coauthor-row.js";
@@ -42,6 +43,8 @@ import { ChromeSettings } from "../ChromeSettings.js";
 import { ComputersSettings } from "../ComputersSettings.js";
 import { PoolSection, TailnetSection } from "../MachinePool.js";
 import { StorageSection } from "../SettingsStorage.js";
+import { WorkspacesSection } from "../SettingsWorkspaces.js";
+import "../workspace-sheet.css";
 import { ChannelsSection } from "../SettingsChannels.js";
 import { PhoneSettings } from "../PhoneSettings.js";
 import { DefaultModelsSection } from "./default-models.js";
@@ -173,13 +176,7 @@ export function BesidePage() {
 }
 
 export function KeyboardPage() {
-  return (
-    <SetSection id="shortcuts" title="Shortcuts">
-      <SetRow label="Shortcuts" setting="shortcuts">
-        <ShortcutsControl />
-      </SetRow>
-    </SetSection>
-  );
+  return <KeybindingsPanel />;
 }
 
 export function ToolsPage({ identity }: { identity: Identity }) {
@@ -296,6 +293,10 @@ export function GitPage({ identity }: { identity: Identity }) {
         <GitHubRow identity={identity} />
         {isLocal() && <CoauthorRow />}
       </SetSection>
+      {/* Merge requests on gitlab.com or a GitLab of your own, in the same panel as pull requests (forge/gitlab.ts). */}
+      <SetSection id="gitlab" title="GitLab">
+        <GitLabRow identity={identity} />
+      </SetSection>
       {/* /friday in pull request comments (pr-commands.ts), and Ticket to PR with the CI fixer: on your own computer, where its gh looks. */}
       {isLocal() && <PrCommandsSettings identity={identity} />}
       {isLocal() && <ShipSettings identity={identity} />}
@@ -333,6 +334,11 @@ export function DevicesPage({ identity }: { identity: Identity }) {
 export function DataPage({ identity, onUsage }: { identity: Identity; onUsage: () => void }) {
   return (
     <>
+      {isLocal() && (
+        <SetHeading id="workspaces" title="Workspaces">
+          <WorkspacesSection identity={identity} />
+        </SetHeading>
+      )}
       {isLocal() && (
         <SetHeading id="storage" title="Storage">
           <StorageSection identity={identity} />

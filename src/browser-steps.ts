@@ -4,6 +4,7 @@
  * "Typing in Search…". Drawn from the session's record of its `browser` calls and what each answered, never kept apart.
  */
 import { isBrowserTool, SIGN_IN_MARK } from "./browser-mark.js";
+import { HAND_OVER_STEP, handOverOf } from "./hand-over-words.js";
 import { MAIN_LANE, type SessionEvent } from "./types.js";
 
 export interface ScreenStep {
@@ -103,7 +104,7 @@ export function stepOf(args: Record<string, unknown>, result: { output: string; 
   const url = str(args.url);
   if (!result) return { state: "now", words: liveWords(action, { label, url }), ...(action === "type" && str(args.text) && !/pass|secret|code/i.test(label) ? { detail: quoted(str(args.text)) } : {}) };
   const out = result.output ?? "";
-  if (out.startsWith(SIGN_IN_MARK)) return { state: "needs", words: "Needs you to sign in", detail: out.slice(SIGN_IN_MARK.length).trim().split(/\s/)[0]!.replace(/\.$/, "") || siteOf(url) };
+  if (out.startsWith(SIGN_IN_MARK)) return { state: "needs", words: HAND_OVER_STEP[handOverOf(out)?.kind ?? "signin"], detail: out.slice(SIGN_IN_MARK.length).trim().split(/\s/)[0]!.replace(/\.$/, "") || siteOf(url) };
   if (result.isError) {
     // Its first clause: "There's no element 9 on the page now", not the advice after it.
     const why = out.split("\n")[0]!.replace(/\s*\(.*$/, "").split(/(?<=[.:])\s/)[0]!.replace(/[.:]$/, "");

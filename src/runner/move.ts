@@ -3,7 +3,9 @@ import { randomUUID } from "node:crypto";
 import { readFile, rm, stat, writeFile } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
 import path from "node:path";
-import { addWorktree, gitCall, toplevel, workingTree } from "./git.js";
+import { addWorktree, gitCall, NO_PROMPT, toplevel, workingTree } from "./git.js";
+import { makeWorkspace } from "./workspaces.js";
+import { branchForTitle } from "../workspace-model.js";
 
 /**
  * A session's work packed on one of your computers and unpacked on another (spec 21, Arun 2026-12-06: "adding a continue work on
@@ -99,12 +101,13 @@ export interface Unpacked {
   branch: string;
 }
 
-export async function unpackWork(cwd: string, p: Pick<Packed, "bundle" | "ref" | "head" | "snapshot" | "branch" | "remote">, name: string): Promise<Unpacked> {
+export async function unpackWork(cwd: string, p: Pick<Packed, "bundle" | "ref" | "head" | "snapshot" | "branch" | "remote">, name: string, as?: { title?: string; machine?: string }): Promise<Unpacked> {
   const root = await toplevel(cwd);
   const remote = (await git(root, ["remote", "get-url", "origin"]).catch(() => "")).trim();
   if (p.remote && remote && !sameRemote(p.remote, remote)) throw new Error(`${root} is a clone of ${remote}, not ${p.remote}.`);
   // What the remote has now, so the bundle's base is there (it leaves out what the remote already had).
-  await git(root, ["fetch", "-q", "origin"], undefined, 90_000).catch(() => {});
+  // Never a sign-in prompt (a terminal's, or Git Credential Manager's window): one held the move for its whole 90 seconds.
+  await git(root, ["fetch", "-q", "origin"], NO_PROMPT, 90_000).catch(() => {});
   const id = randomUUID().slice(0, 6);
   const file = path.join(tmpdir(), `friday-move-${id}.bundle`);
   const kept = `refs/friday/moved/${id}`;
@@ -116,11 +119,46 @@ export async function unpackWork(cwd: string, p: Pick<Packed, "bundle" | "ref" |
     const got = (await git(root, ["rev-parse", kept])).trim();
     if (got !== p.snapshot) throw new Error("The moved work didn't arrive whole.");
     const taken = async (b: string) => !!(await git(root, ["rev-parse", "-q", "--verify", `refs/heads/${b}`]).catch(() => "")).trim();
-    const branch = p.branch && !(await taken(p.branch)) ? p.branch : `${p.branch || "friday/moved"}-moved-${id.slice(0, 4)}`;
-    const made = await addWorktree(root, name, false, { branch, base: p.snapshot });
+    // A thread sent here from another computer (spec 32 phase 5) gets a branch of its own, named for it; a moved session keeps its own.
+    const own = as?.title?.trim() ? branchForTitle(as.title, id) : "";
+    const branch = own && !(await taken(own)) ? own : p.branch && !(await taken(p.branch)) ? p.branch : `${p.branch || "friday/moved"}-moved-${id.slice(0, 4)}`;
+    const made = as ? (await makeWorkspace({ cwd: root, name, ...(as.title ? { title: as.title } : {}), on: { branch, base: p.snapshot }, kind: "machine", machine: as.machine ?? hostname() })).made : await addWorktree(root, name, false, { branch, base: p.snapshot });
     // HEAD back on the real commit, the snapshot's changes left in the folder uncommitted, as they were.
     await git(made.path, ["reset", "-q", p.head]);
     return { path: made.path, branch };
+  } finally {
+    await git(root, ["update-ref", "-d", kept]).catch(() => {});
+    await rm(file, { force: true }).catch(() => {});
+  }
+}
+
+/**
+ * A thread's work brought back from the computer it ran on (spec 32 section 7): the bundle fetched into this computer's repo as its
+ * branch (one beside it when that name is taken here), and a worktree here on it, so the result is reviewed and brought together
+ * where the conversation is. Nothing was pushed anywhere.
+ */
+export async function receiveWork(cwd: string, p: Pick<Packed, "bundle" | "ref" | "snapshot" | "head">, want: string, from: string): Promise<{ branch: string; path: string; commits: number }> {
+  const root = await toplevel(cwd);
+  const id = randomUUID().slice(0, 6);
+  const file = path.join(tmpdir(), `friday-back-${id}.bundle`);
+  const kept = `refs/friday/back/${id}`;
+  await writeFile(file, Buffer.from(p.bundle, "base64"));
+  try {
+    await git(root, ["fetch", "-q", file, `${p.ref}:${kept}`]).catch((e: Error) => {
+      throw new Error(/prerequisite|missing/i.test(e.message) ? "This computer is missing commits the work is built on. Fetch in this folder, then bring it back again." : e.message);
+    });
+    const got = (await git(root, ["rev-parse", kept])).trim();
+    if (got !== p.snapshot) throw new Error("The work didn't arrive whole.");
+    const taken = async (b: string) => !!(await git(root, ["rev-parse", "-q", "--verify", `refs/heads/${b}`]).catch(() => "")).trim();
+    const host = from.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 20) || "elsewhere";
+    const branch = want && !(await taken(want)) ? want : `${want || "friday/back"}-${host}-${id.slice(0, 4)}`;
+    // The commits as they were made there, then what was left uncommitted, as one commit on top: nothing is lost on the way.
+    // With nothing left uncommitted there, the snapshot adds nothing: the branch is the last commit made there.
+    const same = await git(root, ["diff", "--quiet", p.head, got]).then(() => true, () => false);
+    await git(root, ["branch", branch, same ? p.head : got]);
+    const commits = Number((await git(root, ["rev-list", "--count", got, "--not", "--branches", "--exclude", branch, "--remotes"]).catch(() => "0")).trim()) || 0;
+    const made = await makeWorkspace({ cwd: root, name: "back", on: { branch } });
+    return { branch, path: made.ws.path, commits };
   } finally {
     await git(root, ["update-ref", "-d", kept]).catch(() => {});
     await rm(file, { force: true }).catch(() => {});

@@ -7,9 +7,11 @@ import { SetDialog, SetMore, SetRow, Status } from "./settings/kit.js";
 import { Button, Choice } from "./settings-kit.js";
 import { call, versions, type LinkedComputer, type State } from "./Computers.js";
 import { MachinesMap } from "./MachinesMap.js";
-import { NearbyLink } from "./NearbyLink.js";
+import { NearbyLink } from "./NearbyAdd.js";
+import "./computer-setup.css";
 import { useHosts, type HostView } from "./hosts.js";
-import { HostAdd, HostRow, useHostSetup } from "./HostsSettings.js";
+import { sshTarget } from "./computer-setup.js";
+import { JoinProgress, useJoinSetup, HostAdd, HostRow, useHostSetup } from "./HostsSettings.js";
 
 // Settings › Computer › Your computers, apart from Computers.tsx: the new session's Runs on line and the Crew draw RunsOn and
 // useComputers with the first screen, and this page (about 15 KB) only loads with Settings, or when Runs on › Add a computer… opens.
@@ -46,8 +48,8 @@ function AddChoice({ value, onPick }: { value: "help" | "own" | null; onPick: (v
   );
   return (
     <div className="computers-choices" role="radiogroup" aria-label="What it's for">
-      {card("help", `Help ${me}`, `Agents you start here run on its coding tools. Your sessions stay on ${me}.`, `Pauses when ${me} sleeps`)}
-      {card("own", "Run on its own", "A Friday of its own runs there as a service. You open it here over SSH.", `Keeps going when ${me} sleeps`)}
+      {card("help", `Help ${me}`, `Use another computer’s tools for threads you start here.`, `Pauses when ${me} sleeps`)}
+      {card("own", "Run on its own", "Run Friday on a Mac, Linux server or VM over SSH.", `Runs while the host is awake`)}
     </div>
   );
 }
@@ -59,7 +61,10 @@ export function ComputersSettings({ adding = false, onDone }: { /** Opened from 
   const [how, setHow] = useState<AddHow | null>(null);
   const [host, setHost] = useState("");
   const [hosts, setHosts] = useState<string[]>([]);
-  const [setting, setSetting] = useState<{ busy: boolean; said?: string; ok?: boolean }>({ busy: false });
+  const setting = useJoinSetup();
+  const address = sshTarget(host);
+  const [linkState, setLinkState] = useState<"loading" | "expired" | "failed" | null>(null);
+  const request = useRef(0);
   const [shell, setShell] = useState<"unix" | "windows">(() => (/Win/.test(navigator.platform) ? "windows" : "unix"));
   const [paste, setPaste] = useState("");
   const [busy, setBusy] = useState(false);
@@ -71,8 +76,25 @@ export function ComputersSettings({ adding = false, onDone }: { /** Opened from 
   /** Add a computer in Settings asks what it's for first (AddChoice), when hosts can be added here; the dialog only links. */
   const [choosing, setChoosing] = useState(false);
   const [pick, setPick] = useState<"help" | "own" | null>(null);
+  // Desktop's host list only contains running hosts. Fetch aliases when either SSH form opens.
+  const needsAliases = how === "ssh" || pick === "own";
+  useEffect(() => {
+    if (!needsAliases) return;
+    let live = true;
+    void call<{ hosts: string[] }>("/api/computers/hosts").then((r) => {
+      if (live) setHosts(r.hosts);
+    }, () => {}); // Typing an address still works.
+    return () => { live = false; };
+  }, [needsAliases]);
   const [hostSaid, setHostSaid] = useState<{ text: string; bad?: boolean } | null>(null);
-  const read = () => void call<State>("/api/computers").then(setState, () => {});
+  const [readError, setReadError] = useState("");
+  const read = () => void call<State>("/api/computers").then((data) => {
+    setState(data);
+    setReadError("");
+  }, (e: Error) => setReadError(e.message));
+  useEffect(() => {
+    if (setting.job?.done) read();
+  }, [setting.job]);
   useEffect(() => {
     read();
     const t = setInterval(read, 5_000);
@@ -96,7 +118,7 @@ export function ComputersSettings({ adding = false, onDone }: { /** Opened from 
   }, [ids]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!link) return;
-    const t = setTimeout(() => setLink(null), Math.max(0, link.until - Date.now()));
+    const t = setTimeout(() => { setLink(null); setLinkState("expired"); }, Math.max(0, link.until - Date.now()));
     return () => clearTimeout(t);
   }, [link]);
   // Opened to add one (RunsOn): straight to its first way, as Settings' Add a computer button does, once the list is read.
@@ -107,62 +129,76 @@ export function ComputersSettings({ adding = false, onDone }: { /** Opened from 
     started.current = true;
     addNow.current("nearby");
   }, [adding, state]);
-  if (!state) return null;
+  if (!state) return readError ? (
+    <div role="alert" className="set-plain small">{readError} <Button size="sm" variant="outline" onClick={read}>Retry</Button></div>
+  ) : <p className="set-plain muted small" role="status">Loading computers…</p>;
 
   // A code for the way picked: one command to paste there, or the link its Friday app takes. Over SSH makes its own when it runs.
   const add = async (way: AddHow) => {
+    const id = ++request.current;
+    setLinkState(null);
+    if (setting.job?.windows && way === "command") setShell("windows");
     setHow(way);
     setError("");
-    setSetting({ busy: false });
+    setting.clear();
     setLink(null);
     setLinked("");
     // Nearby (NearbyLink) makes its code when Link is pressed, as Over SSH does when it runs: one made for another way stops now.
     if (way === "nearby") return void call("/api/computers/code", { method: "DELETE" }).catch(() => {});
     // Over SSH makes its own code when it runs: one made for another way stops working now.
-    if (way === "ssh") void call("/api/computers/code", { method: "DELETE" }).catch(() => {});
-    if (way === "ssh") return void call<{ hosts: string[] }>("/api/computers/hosts").then((r) => (setHosts(r.hosts), setHost((h) => h || r.hosts[0] || "")), () => {});
+    if (way === "ssh") return void call("/api/computers/code", { method: "DELETE" }).catch(() => {});
     try {
+      setLinkState("loading");
       const r = await call<{ link?: string; until?: number; unix?: string; windows?: string; error?: string }>(way === "command" ? "/api/computers/add" : "/api/computers/code", { method: "POST", ...(way === "command" ? { body: JSON.stringify({ how: "command" }) } : {}) });
-      if (r.error || !r.link) return setError(r.error ?? "Couldn't make a link.");
+      if (id !== request.current) return;
+      if (r.error || !r.link || (way === "command" && !r.unix)) throw new Error(r.error ?? "Couldn’t make a link.");
+      setLinkState(null);
       setLink({ link: r.link, until: r.until ?? Date.now() + 600_000, ...(r.unix ? { unix: r.unix, windows: r.windows ?? r.unix } : {}) });
     } catch (e) {
+      if (id !== request.current) return;
+      setLinkState("failed");
       setError((e as Error).message);
     }
   };
   addNow.current = (way) => void add(way);
-  const overSsh = async () => {
-    setSetting({ busy: true, said: `Setting up ${host}: installing Friday there and starting it. This can take a few minutes.` });
-    try {
-      const r = await call<{ ok: boolean; how?: string; warn?: string; error?: string; linked?: string }>("/api/computers/add", { method: "POST", body: JSON.stringify({ how: "ssh", host }) });
-      // Set up and linked (add-computer.ts waits for it), or why it wasn't: set up but can't reach this one is a failure too.
-      const service = r.how === "launchd" || r.how === "systemd" ? " as a service that comes back after a restart" : "";
-      setSetting(r.ok ? { busy: false, ok: true, said: `${host} is set up${service} and linked${r.linked ? ` as ${r.linked}` : ""}.${r.warn ? ` ${r.warn}` : ""}` } : { busy: false, ok: false, said: r.error ?? "It didn't finish." });
-      read();
-    } catch (e) {
-      setSetting({ busy: false, ok: false, said: (e as Error).message });
-    }
+  const overSsh = () => {
+    if (address && !setting.busy && !setting.job?.ok) void setting.start(address);
   };
   // Cancel, with nothing set up or handed over: the code made for it stops working, and the way in it opened closes again, phone
   // access untouched (audit REST-1). Done, after a command or an SSH set-up, keeps it: the other computer may still be linking.
-  const finished = setting.ok || !!linked || (!!link && how !== "app");
+  const finished = setting.job?.ok || !!linked || (!!link && how !== "app");
   const done = () => {
-    if (!finished && !setting.busy) void call("/api/computers/code", { method: "DELETE" }).catch(() => {});
+    request.current++;
+    setError("");
+    if (how && !finished && !setting.busy) void call("/api/computers/code", { method: "DELETE" }).catch(() => {});
     setHow(null);
     setLink(null);
     setLinked("");
-    setSetting({ busy: false });
+    if (!setting.busy) setting.clear();
     setChoosing(false);
     setPick(null);
-    setup.clear();
+    if (!setup.job || setup.job.done) setup.clear();
     onDone?.();
   };
   const startAdding = () => {
     setHostSaid(null);
+    if (setting.busy || setting.job || setting.err) {
+      setChoosing(hostsNow.canAdd);
+      setPick("help");
+      setHow("ssh");
+      return;
+    }
     if (!hostsNow.canAdd) return void add("nearby");
     setChoosing(true);
-    setPick(null);
+    setPick(setup.job || setup.starting || setup.err ? "own" : "help");
+    if (!setup.job && !setup.starting && !setup.err) setHow("nearby");
   };
   const choose = (v: "help" | "own") => {
+    if (setting.busy || setup.starting || (setup.job && !setup.job.done) || v === pick) return;
+    request.current++;
+    setup.clear();
+    setting.clear();
+    setError("");
     setPick(v);
     if (v === "help") return void add("nearby");
     // Run on its own sets itself up over SSH: a code made for linking stops working now.
@@ -229,14 +265,14 @@ export function ComputersSettings({ adding = false, onDone }: { /** Opened from 
               {finished || setup.job?.done ? "Done" : "Cancel"}
             </button>
           </div>
-          <AddChoice value={pick} onPick={choose} />
-          {pick === "own" && <HostAdd setup={setup} ssh={hostsNow.ssh} hosts={hostsNow.hosts} onDone={done} />}
+          {!setting.busy && !setup.starting && !setup.job && <AddChoice value={pick} onPick={choose} />}
+          {pick === "own" && <HostAdd setup={setup} ssh={hostsNow.ssh.length ? hostsNow.ssh : hosts} hosts={hostsNow.hosts} onDone={done} />}
         </div>
       )}
       {how && (
         <div className="computers-add">
           <div className="computers-add-head">
-            <Choice label="How it links" value={how} options={ADD_HOW} onChange={(w) => void add(w)} className="computers-add-how" full={adding} />
+            <Choice disabled={setting.busy} label="How it links" value={how} options={ADD_HOW} onChange={(w) => void add(w)} className="computers-add-how" full={adding} />
             {/* In the dialog its close button is the way out (Computers.tsx AddComputer); in Settings, this, or the choice's above. */}
             {!adding && !choosing && (
               <button type="button" className="link-btn small" onClick={done}>
@@ -244,19 +280,32 @@ export function ComputersSettings({ adding = false, onDone }: { /** Opened from 
               </button>
             )}
           </div>
-          {linked && !setting.said && <p className="small computers-said ok">{linked} is linked. It's in the list below.</p>}
-          {how === "nearby" && <NearbyLink />}
+          {linked && how !== "ssh" && <p role="status" className="small computers-said ok">{linked} is linked. Open a Git project, then choose Work in → Another computer.</p>}
+          {!linked && (how === "app" || how === "command") && linkState && (
+            <div className="computers-add-body">
+              {linkState === "loading" ? <p role="status" className="muted small">Preparing a one-time link…</p> : (
+                <div className="computers-add-row">
+                  <span role="alert" className="small">{linkState === "expired" ? "This link expired." : error}</span>
+                  <Button size="sm" variant="outline" onClick={() => void add(how)}>{linkState === "expired" ? "Create a new link" : "Try again"}</Button>
+                </div>
+              )}
+            </div>
+          )}
+          {linked && how !== "ssh" && <Button size="sm" onClick={done}>Done</Button>}
+          {how === "nearby" && !linked && <NearbyLink />}
           {how === "ssh" && (
             <div className="computers-add-body">
-              <p className="muted small">For an always-on Mac or Linux machine. Friday signs in with your own SSH, installs itself there and keeps running as a service. It needs Node.js 22 and git.</p>
+              <p className="muted small">Choose a saved host or enter user@host for a Mac or Linux VM. You can use its Tailscale name. Friday installs over SSH and needs Git there.</p>
               <div className="computers-add-row">
-                {hosts.length > 0 && <Picker className="computers-host-pick" value={hosts.includes(host) ? host : ""} label="A host from your SSH config" placeholder="Your SSH hosts" onChange={(h) => setHost(h)} options={hosts.map((h) => ({ value: h, label: h }))} />}
-                <input className="input computers-host" value={host} placeholder="user@machine or an alias" spellCheck={false} aria-label="The machine, as ssh takes it" onChange={(e) => setHost(e.target.value)} onKeyDown={(e) => e.key === "Enter" && host.trim() && !setting.busy && void overSsh()} />
-                <button type="button" className="btn small primary" disabled={!host.trim() || setting.busy} onClick={() => void overSsh()}>
-                  {setting.busy ? "Setting up…" : "Set it up"}
+                {hosts.length > 0 && !setting.busy && <Picker className="computers-host-pick" value={hosts.includes(host) ? host : ""} label="A host from your SSH config" placeholder="Saved hosts & VMs" onChange={(h) => { setting.clear(); setHost(h); }} options={hosts.map((h) => ({ value: h, label: h }))} />}
+                <input className="input computers-host" disabled={setting.busy} value={host} placeholder="user@host or alias" spellCheck={false} aria-label="The machine, as ssh takes it" onChange={(e) => { setting.clear(); setHost(e.target.value); }} onKeyDown={(e) => e.key === "Enter" && host.trim() && !setting.busy && void overSsh()} />
+                <button type="button" className="btn small primary" disabled={!address || setting.busy} onClick={setting.job?.ok ? done : overSsh}>
+                  {setting.busy ? "Setting up…" : setting.job?.ok ? "Done" : setting.job || setting.err ? "Try again" : "Set it up"}
                 </button>
               </div>
-              {setting.said && <p className={`small computers-said${setting.ok === false ? " bad" : setting.ok ? " ok" : ""}`}>{setting.said}</p>}
+              {host.trim() && !address && <p role="alert" className="small computers-said bad">Use user@host or an SSH alias. Save ports and key paths in your SSH config.</p>}
+              <JoinProgress setup={setting} />
+              {setting.job?.windows && <Button size="sm" variant="outline" onClick={() => void add("command")}>Get Windows command</Button>}
             </div>
           )}
           {how === "command" && link?.unix && (
@@ -297,7 +346,7 @@ export function ComputersSettings({ adding = false, onDone }: { /** Opened from 
     return (
       <Group adding>
         {addPanels}
-        {problem && <p className="phone-error small">{problem}</p>}
+        {problem && !linkState && <p className="phone-error small">{problem}</p>}
       </Group>
     );
 
@@ -363,7 +412,7 @@ export function ComputersSettings({ adding = false, onDone }: { /** Opened from 
         </div>
       )}
       <SetRow label={total ? (total === 1 ? "1 other computer" : `${total} other computers`) : "Just this one so far"} setting="other-computers" help={hostsNow.canAdd ? `Lend ${thisOne()} their coding tools, or keep a Friday running on one that stays on while ${thisOne()} sleeps.` : "Run agents on your other computers over Wi-Fi or Tailscale."} sub={hostSaid ? <span className={hostSaid.bad ? "set-row-sub-bad" : undefined}>{hostSaid.text}</span> : undefined}>
-        <Button type="button" variant="outline" size="sm" onClick={startAdding}>
+        <Button type="button" variant="outline" size="sm" disabled={!hostsNow.read} onClick={startAdding}>
           <Icon name="plus" size={14} /> Add a computer
         </Button>
       </SetRow>
@@ -383,7 +432,7 @@ export function ComputersSettings({ adding = false, onDone }: { /** Opened from 
                 <span className="computers-status">
                   <span className={`computers-dot ${hub.connected ? "on" : ""}`} aria-hidden />
                   <span>
-                    {hub.connected ? `Linked${hub.address ? ` at ${hub.address}` : ""}${hub.version ? ` · ${versions(hub.version, state.joined?.version)}` : ""}. Its agents can run here.` : hub.problem ? hub.problem.said : "Reconnecting…"}
+                    {hub.connected ? `Linked${hub.address === "relay" ? " via Friday relay" : hub.address ? ` at ${hub.address}` : ""}${hub.version ? ` · ${versions(hub.version, state.joined?.version)}` : ""}. Its agents can run here.` : hub.problem ? hub.problem.said : "Reconnecting…"}
                     {/* Why it can't link, and when it last tried: "Reconnecting…" used to say neither, for good (2026-11-04 linking test). */}
                     {!hub.connected && hub.tried ? ` Last tried ${relTime(hub.tried) === "now" ? "just now" : `${relTime(hub.tried)} ago`}.` : ""}
                   </span>
@@ -414,7 +463,8 @@ export function ComputersSettings({ adding = false, onDone }: { /** Opened from 
           </div>
         )}
       </div>
-      {problem && <p className="phone-error small set-plain">{problem}</p>}
+      {readError && <p role="alert" className="phone-error small set-plain">{readError} Retrying…</p>}
+      {problem && !how && <p className="phone-error small set-plain">{problem}</p>}
       <SetDialog open={choosing || !!how} onOpenChange={(o) => !o && done()} title="Add a computer">
         {addPanels}
       </SetDialog>

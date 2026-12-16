@@ -274,3 +274,25 @@ test("a mate's turn that added to its memory is said under its reply, and Undo f
     await rm(folder, { recursive: true, force: true });
   }
 });
+
+test("a crew mate's memory history that can't be read is set aside, never written over (audit 2026-12-13, P2-18)", async (t) => {
+  const { historyDir, readLog } = await import("../src/mate-memory.js");
+  const { readdir } = await import("node:fs/promises");
+  const folder = await mkdtemp(path.join(tmpdir(), "friday-mem-hist-"));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  await writeFile(path.join(folder, "MEMORY.md"), "- likes tea\n");
+  await recordChange(folder, "mate");
+  await writeFile(path.join(folder, "MEMORY.md"), "- likes tea\n- ships on Fridays\n");
+  await recordChange(folder, "mate");
+  const kept = await readFile(path.join(historyDir(folder), "log.json"), "utf8");
+  // Cut short, as a crash mid-write left it before.
+  await writeFile(path.join(historyDir(folder), "log.json"), kept.slice(0, kept.length - 7));
+  assert.deepEqual(await readLog(folder), []);
+  const aside = (await readdir(historyDir(folder))).filter((f) => f.startsWith("log.json.unreadable-"));
+  assert.equal(aside.length, 1, "the broken log kept beside it");
+  assert.equal(await readFile(path.join(historyDir(folder), aside[0]!), "utf8"), kept.slice(0, kept.length - 7));
+  // A missing log is simply empty, and nothing is set aside for it.
+  const empty = await mkdtemp(path.join(tmpdir(), "friday-mem-hist-"));
+  t.after(() => rm(empty, { recursive: true, force: true }));
+  assert.deepEqual(await readLog(empty), []);
+});

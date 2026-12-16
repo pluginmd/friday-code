@@ -23,6 +23,9 @@ import type { AskLane } from "./Activity.js";
 import { hasUiChange } from "../preview-check.js";
 import { IdeLink } from "./ide/IdeLink.js";
 import "./review-card.css";
+import { MODE_CHIP, MODE_WORDS, shipAct, shipNotice, shipRead } from "./ship-api.js";
+import { shipButton } from "../ship-plan.js";
+import type { ShipMode } from "../ship.js";
 
 // Only a Code chat's changes card has it, and only after a run that changed what a page draws: out of the first load.
 const PreviewCheck = lazy(() => import("./ide/PreviewCheck.js"));
@@ -397,10 +400,13 @@ export function ReviewCard({
   contended = {},
   latest = true,
   onFix,
+  fixLabel,
   listed = false,
 }: {
   /** Needs you: ask the agent to fix what its check found, the card's first button (Activity fixIt). */
   onFix?: (() => void) | undefined;
+  /** What Fix it says when the check asks for something else: "Write tests", "Put them back". */
+  fixLabel?: string | undefined;
   /** The foot of the reply's one card (Activity turn-card): its files listed from the start, its line and buttons under them. */
   listed?: boolean;
   /** Whether this is the lane's newest finished run: a check in the preview is offered only there. */
@@ -471,6 +477,38 @@ export function ReviewCard({
   const may = me.role === "owner" || driverOf(state, lane)?.id === me.id;
   const eng = state.engines[lane];
   const canPush = !!eng?.online && eng.mode !== "plan";
+  // Ship lives on the session's own card: on this computer, with an invite to act by, once nothing is shipping.
+  const [shipping, setShipping] = useState(false);
+  const [shipMode, setShipMode] = useState<ShipMode>("pr");
+  const shipHere = isLocal() && !inColumn && !!invite && canPush;
+  // What a press would do now (ship-plan.ts): Ship, Update PR while its pull request is open, or Ship when done while agents work.
+  const sb = shipHere ? shipButton(state, shipMode) : null;
+  const canShip = !!sb?.label;
+  useEffect(() => {
+    if (!shipHere) return;
+    let on = true;
+    void shipRead(sid, invite!).then((r) => on && setShipMode(r.mode), () => {});
+    return () => void (on = false);
+  }, [shipHere, sid, invite]);
+  const doShip = async (o: { ready?: boolean }) => {
+    setShipping(true);
+    try {
+      await shipAct(sid, invite!, { action: "start", ...o });
+    } catch (e) {
+      shipNotice((e as Error).message);
+    } finally {
+      setShipping(false);
+    }
+  };
+  const setMode = async (m: ShipMode) => {
+    try {
+      const r = await shipAct(sid, invite!, { action: "mode", mode: m });
+      setShipMode(r.mode ?? m);
+      shipNotice(`This project now ships as: ${MODE_WORDS[m].toLowerCase()}`);
+    } catch (e) {
+      shipNotice((e as Error).message);
+    }
+  };
   const confirmUndo = () =>
     ask({
       title: "Undo this turn's changes?",
@@ -488,7 +526,17 @@ export function ReviewCard({
   // A lane that is gone (a race's copies put away by Keep or End race) has nothing left to commit or bring over: its card is a
   // record, with no actions (2026-12-08 race rework: the removed racers' cards still offered Commit on copies that were deleted).
   const gone = inColumn && lane !== MAIN_LANE && !state.lanes.some((l) => l.id === lane);
-  const racing = gone || (inColumn && !!copyOf && !!state.lanes.find((l) => l.id === lane)?.name.startsWith("Race · "));
+  // Its worktree removed from the workspace sheet (spec 32): no folder is left to commit, undo or bring over from, so its card is a record
+  // too (the walk: after Remove workspace it still offered Apply to scratch and Undo on a folder that was gone).
+  const gonePath = state.workspaceGone?.path;
+  // The lane's own record first: one made again from its branch says so, whatever the thread remembered of its removal.
+  const laneWs = state.engines[lane]?.workspace;
+  const removed = laneWs ? laneWs.state === "gone" : !!gonePath && (!state.engines[lane] || state.engines[lane]!.cwd === gonePath);
+  const racing = gone || removed || (inColumn && !!copyOf && !!state.lanes.find((l) => l.id === lane)?.name.startsWith("Race · "));
+  // A linked thread's work goes into its parent by Bring together (spec 31), where the merge order and the end check are: Apply into the
+  // folder beside it would bring it in a second way, and again after the group had (the walk: Totals offered Apply to scratch after
+  // "Landed as one commit").
+  const linked = !!state.options.parent;
   const apply = async () => {
     setApplying(true);
     setApplyErr("");
@@ -672,9 +720,11 @@ export function ReviewCard({
                 <Icon name="rewind" size={13} /> Undo
               </button>
             )}
-            <button type="button" className="cc-btn pri" disabled={!may || applying} title={may ? `Bring these changes into ${into}` : "Only the driver or an owner can bring changes over"} onClick={() => void apply()}>
-              {applying ? "Applying…" : `Apply to ${into}`}
-            </button>
+            {!linked && (
+              <button type="button" className="cc-btn pri" disabled={!may || applying} title={may ? `Bring these changes into ${into}` : "Only the driver or an owner can bring changes over"} onClick={() => void apply()}>
+                {applying ? "Applying…" : `Apply to ${into}`}
+              </button>
+            )}
             {onReview && (
               <button type="button" className="cc-btn line" title="Read them in the Changes panel" onClick={() => onReview()}>
                 Review
@@ -693,19 +743,30 @@ export function ReviewCard({
             )}
             {onFix && may && (
               <button type="button" className="cc-btn pri cc-fix" onClick={onFix}>
-                <Icon name="wrench" size={13} /> Fix it
+                <Icon name={fixLabel === "Write tests" ? "plus" : "wrench"} size={13} /> {fixLabel ?? "Fix it"}
               </button>
             )}
-            {may ? (
+            {/* While a pull request is open the Changes panel is the one place to ship and merge it (the Changes mock, 2026-12-13). */}
+            {may && !(isLocal() && state.pr && !state.pr.merged && !(state.ship && ["merged", "live", "undone", "closed"].includes(state.ship.phase)) && !sb?.label?.startsWith("Update")) ? (
               <span className={`cc-split${onFix ? " second" : ""}`}>
-                <button type="button" className={`cc-btn ${onFix ? "line" : "pri"}`} title="Commit these changes" onClick={() => setShip("here")}>
-                  <Icon name="commit" size={13} /> Commit
-                </button>
+                {/* Ship (ship-run.ts): every agent's work in one change, committed, its pull request opened and watched. Without a
+                    session to ship from (a column in the IDE), Commit as before. */}
+                {canShip ? (
+                  <button type="button" className={`cc-btn ${onFix ? "line" : "pri"}`} title={sb!.tip} disabled={shipping} onClick={() => void doShip({})}>
+                    <Icon name={sb!.label!.startsWith("Update") ? "gitPullRequest" : "rocket"} size={13} /> {shipping ? (sb!.label!.startsWith("Update") ? "Updating…" : "Shipping…") : sb!.label}
+                  </button>
+                ) : (
+                  <button type="button" className={`cc-btn ${onFix ? "line" : "pri"}`} title="Commit these changes" onClick={() => setShip("here")}>
+                    <Icon name="commit" size={13} /> Commit
+                  </button>
+                )}
                 <MenuButton
                   end
                   label="More ways to commit"
                   className={`cc-btn ${onFix ? "line" : "pri"} cc-split-more`}
                   items={() => [
+                    !!sb?.partial && { label: "Ship what's ready", icon: "rocket", title: "Ships the finished agents' work now; the rest ships next", onSelect: () => void doShip({ ready: true }) },
+                    shipHere && { label: "Ships as", icon: "gitPullRequest", hint: MODE_CHIP[shipMode], onSelect: () => {}, submenu: () => (["pr", "green", "main"] as ShipMode[]).map((m) => ({ label: MODE_WORDS[m], checked: shipMode === m, onSelect: () => void setMode(m) })) },
                     { label: "Commit", icon: "commit", onSelect: () => setShip("here") },
                     canPush && { label: "Commit and push", icon: "arrowUp", onSelect: () => setShip("push") },
                     canPush && { label: "Commit and open a pull request", icon: "gitPullRequest", onSelect: () => setShip("pr") },

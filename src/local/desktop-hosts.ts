@@ -179,6 +179,11 @@ export function registerHosts(o: {
       }
       // A window on a host that went: closed.
       for (const [id, w] of windows) if (!hs.some((h) => h.id === id) && !w.isDestroyed()) w.close();
+      // A window showing "Can't reach" whose host answers again: opened again by itself, as its page says it will (it only did on Reconnect).
+      for (const [id, w] of windows) {
+        const h = hs.find((x) => x.id === id);
+        if (h?.link === "up" && !w.isDestroyed() && w.webContents.getURL().startsWith("data:")) void enter(h).then((to) => void (!w.isDestroyed() && w.loadURL(to).catch(() => {})));
+      }
     });
   }, 5_000).unref();
   return {

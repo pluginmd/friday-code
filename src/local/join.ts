@@ -3,6 +3,7 @@ import { LinkHost } from "../runner/host.js";
 import { certAt, pinServer, postJson, unpinServer } from "../runner/dial.js";
 import type { Runner } from "../runner/runner.js";
 import { LINKED_AGAIN } from "./computers.js";
+import { relayRoute } from "./reach.js";
 import { ownSecret } from "../secrets.js";
 import { hasVault, isSealed, seal, unseal } from "./vault.js";
 
@@ -40,7 +41,17 @@ interface Hub {
   version?: string;
   /** Removed there: kept so a restart says so, rather than trying a listener that may have closed and saying "refused". */
   removed?: true;
+  /**
+   * Its way in through Friday's relay, when its link carried one (phone.ts computerRoute): tried after its own addresses, so a
+   * computer on another network, or a cloud VM with no Tailscale, still links. The pinned TLS runs inside, as on the Wi-Fi.
+   */
+  relay?: { id: string; base: string };
 }
+
+/** The pseudo-address the relay is dialled as, among a computer's addresses (never kept as one of them). */
+export const RELAY = "relay";
+/** A relay's address as a link may carry it: Friday's (wss), or one on this computer for a test. */
+const RELAY_BASE = /^(wss:\/\/[\w.-]+(:\d{1,5})?|ws:\/\/(127\.0\.0\.1|localhost)(:\d{1,5})?)(\/[\w./-]*)?$/;
 
 /**
  * Why the link can't be had, sorted, so the person is told which one and what fixes it (2026-11-04 linking test: a certificate
@@ -101,7 +112,10 @@ export function parseComputerLink(link: string): { hub: Omit<Hub, "token" | "pem
   if (!addresses.length || !Number.isInteger(port) || port < 1 || port > 65535 || code.length < 6) return null;
   // A secure link without the certificate to pin is no use: it could be anyone's.
   if (scheme === "https" && !/^[0-9a-f]{64}$/.test(fingerprint)) return null;
-  return { hub: { name: (q.get("n") ?? "").slice(0, 60) || "your other computer", addresses, port, scheme, ...(scheme === "https" ? { fingerprint } : {}) }, code };
+  // The relay only with a certificate to pin: it must never carry plain HTTP.
+  const rid = q.get("r") ?? "", rb = q.get("rb") ?? "";
+  const relay = scheme === "https" && /^[0-9a-f]{32}$/.test(rid) && RELAY_BASE.test(rb) ? { id: rid, base: rb } : null;
+  return { hub: { name: (q.get("n") ?? "").slice(0, 60) || "your other computer", addresses, port, scheme, ...(scheme === "https" ? { fingerprint } : {}), ...(relay ? { relay } : {}) }, code };
 }
 
 const urlOf = (h: Pick<Hub, "scheme" | "port">, address: string) => `${h.scheme}://${address.includes(":") ? `[${address}]` : address}:${h.port}`;
@@ -143,7 +157,12 @@ export class JoinHub {
   ) {}
 
   /** The address dialled as it really is reached: through Friday's own Tailscale for a tailnet one (route), else itself. */
-  private async reach(h: Pick<Hub, "scheme" | "port">, address: string): Promise<{ url: string; host: string; port: number }> {
+  private async reach(h: Pick<Hub, "scheme" | "port" | "relay">, address: string): Promise<{ url: string; host: string; port: number }> {
+    if (address === RELAY) {
+      if (!h.relay) throw new Error("No relay route.");
+      const r = await relayRoute(h.relay.base, h.relay.id);
+      return { url: `${h.scheme}://${r.host}:${r.port}`, host: r.host, port: r.port };
+    }
     const r = await this.o.route?.(address, h.port).catch(() => null);
     return r ? { url: `${h.scheme}://${r.host}:${r.port}`, host: r.host, port: r.port } : { url: urlOf(h, address), host: address, port: h.port };
   }
@@ -232,7 +251,7 @@ export class JoinHub {
   }
 
   private async pair(hub: Omit<Hub, "token" | "pem">, code: string, lastError: string): Promise<JoinState> {
-    for (const address of hub.addresses) {
+    for (const address of [...hub.addresses, ...(hub.relay ? [RELAY] : [])]) {
       try {
         // Its certificate first, checked against the one in the link, before anything (the code) is sent to it.
         const at = await this.reach(hub, address);
@@ -304,21 +323,26 @@ export class JoinHub {
       // A plain-HTTP link is dialled only where the wire is already private, as it is taken (parseComputerLink): an address it
       // learned before hello() kept to that (the other computer's .local name) is never dialled with the token in the clear
       // (security audit 2026-12-11).
-      const order = [...(h.last ? [h.last] : []), ...h.addresses.filter((a) => a !== h.last)].filter((a) => h.scheme === "https" || PRIVATE_WIRE.test(a));
+      // Its own addresses first, the relay last whatever answered before: a computer back on the same network links directly again.
+      const order = [...(h.last && h.last !== RELAY ? [h.last] : []), ...h.addresses.filter((a) => a !== h.last)].filter((a) => h.scheme === "https" || PRIVATE_WIRE.test(a));
+      if (h.relay && h.scheme === "https") order.push(RELAY);
       this.tried = Date.now();
       /** Why each address didn't link, the most telling kept (JoinProblem). */
       let why: { kind: JoinProblem["kind"]; address: string } | null = order.length ? null : { kind: "unreachable", address: "" };
       const RANK = { unreachable: 0, refused: 1, certificate: 2, removed: 3 } as const;
       for (const address of order) {
         if (!live()) return;
-        const server = (await this.reach(h, address)).url;
+        const server = await this.reach(h, address).then((r) => r.url, () => "");
+        if (!server) continue;
         this.server = server;
         pinServer(server, { token: h.token, ...(h.pem ? { pem: h.pem, fingerprint: h.fingerprint! } : {}) });
         const link = new LinkHost({ server, token: "", runners: this.runners, ...(this.o.log ? { log: this.o.log } : {}) });
         try {
           await link.connect();
         } catch (e) {
-          const kind = whyNot(e);
+          // The relay not getting through says nothing about the computer: it counts as out of reach, never as "refused".
+          const said = whyNot(e);
+          const kind = address === RELAY && (said === "refused" || said === "unreachable") ? "unreachable" : said;
           if (!why || RANK[kind] > RANK[why.kind]) why = { kind, address };
           // Turned away for good (removed on the other computer): said, and not tried again until it is paired again. Its device
           // forgotten there (removed in its Settings): the listener turns the token away before the socket opens, a 401.
@@ -370,7 +394,7 @@ export class JoinHub {
       removed: `${h.name} doesn't take this computer any more: it was removed there. Pair it again from its Settings › Your computers.`,
       certificate: `${h.name} answered at ${why.address}, but not with the certificate it paired with (it made a new one), so nothing is sent to it. Pair again from its Settings › Your computers.`,
       refused: `${h.name} is there at ${why.address}, but Friday isn't letting other computers in on port ${h.port}. Open Friday there, and check nothing else took that port.`,
-      unreachable: `Can't reach ${h.name} at ${h.addresses.join(", ")}. Both computers need to be on the same network, or both on Tailscale, and ${h.name} awake.`,
+      unreachable: h.relay ? `Can't reach ${h.name}, directly or through Friday's relay. Check ${h.name} is awake and online.` : `Can't reach ${h.name} at ${h.addresses.join(", ")}. Both computers need to be on the same network, or both on Tailscale, and ${h.name} awake.`,
     }[why.kind];
     if (this.problem?.kind !== why.kind) this.o.log?.(`can't link to ${h.name}: ${said}`);
     this.problem = { kind: why.kind, said, at: Date.now(), repair: why.kind === "removed" || why.kind === "certificate" };
@@ -392,7 +416,10 @@ export class JoinHub {
     // in the clear; ones merged that way before are dropped here too (security audit 2026-12-11).
     const addresses = [...new Set([...now, ...cur.addresses])].filter((a) => cur.scheme === "https" || PRIVATE_WIRE.test(a)).slice(0, 8);
     const version = typeof r.json.version === "string" ? r.json.version.slice(0, 40) : undefined;
-    if (addresses.join() !== cur.addresses.join() || version !== cur.version) await this.keep({ ...cur, addresses, ...(version ? { version } : {}) });
+    // Its way in through the relay, learned by a pairing made before links carried one (and kept up to date after).
+    const rj = r.json.relay as { id?: unknown; relay?: unknown } | undefined;
+    const relay = cur.scheme === "https" && typeof rj?.id === "string" && /^[0-9a-f]{32}$/.test(rj.id) && typeof rj.relay === "string" && RELAY_BASE.test(rj.relay) ? { id: rj.id, base: rj.relay } : cur.relay;
+    if (addresses.join() !== cur.addresses.join() || version !== cur.version || relay?.id !== cur.relay?.id || relay?.base !== cur.relay?.base) await this.keep({ ...cur, addresses, ...(version ? { version } : {}), ...(relay ? { relay } : {}) });
   }
 
   /** Friday closing: the link goes; agents it started here carry on, as a linked machine's do. */

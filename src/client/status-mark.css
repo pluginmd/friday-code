@@ -30,6 +30,15 @@
 @media (prefers-reduced-motion: reduce) { .stm-working::before { animation: none; } }
 html.reduce-motion .stm-working::before { animation: none; }
 
+/* Checking: its work being checked, by Friday or by its own test run (checking-now.ts). An open --live ring (not finished) with a tick
+   inside that breathes slowly: calmer than the turning comet, so a thread at work and one under its tests never read the same (Arun,
+   2026-12-14: "add a status too like the working status too"). */
+.stm-checking { box-shadow: inset 0 0 0 var(--stm-w) var(--live); }
+.stm-checking > svg { stroke: var(--live); animation: stm-breathe 1.6s ease-in-out infinite; }
+@keyframes stm-breathe { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .stm-checking > svg { animation: none; } }
+html.reduce-motion .stm-checking > svg { animation: none; }
+
 /* Online now. */
 .stm-dot { display: inline-block; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--green); animation: stm-halo 1.8s ease-out infinite; }
 .stm-dot.stm-rec { background: var(--red); animation-name: stm-halo-rec; }
@@ -43,7 +52,7 @@ html.reduce-motion .stm-dot { animation: none; }
    1.1s) gives way to the working mark's comet, its 1s turn and its colour, at the set's two sizes. style.css's "One spinner
    everywhere" already covers .spinner, .ring-spin and the rest; these came later or kept their own. */
 :is(.ap-ring, .skl-dots, .wf-pill-spin, .team-ring.is-work, .plc-spin, .dd-spin, .mgr-st-ring, .btl-spin, .tc-ring.is-work, .prp-spin, .ix-spin, .aq-spin, .hd-spin, .ui-awc__spin),
-.ms-step.is-now .ms-k::after, .art-badge.live::before, .gl-badge.live::before, .plc-st.run .plc-ring::after {
+.ms-line.is-now .ms-k::after, .art-badge.live::before, .gl-badge.live::before, .plc-st.run .plc-ring::after {
   --spin-w: 2px;
   box-sizing: border-box !important; border: 0 !important; border-radius: 50% !important;
   background:
@@ -55,11 +64,11 @@ html.reduce-motion .stm-dot { animation: none; }
 }
 /* Small (10px) where they were 11px or less; 14px where they were 12px or more. */
 :is(.ap-ring, .wf-pill-spin, .mgr-st-ring, .btl-spin, .tc-ring.is-work, .prp-spin, .ix-spin, .aq-spin),
-.ms-step.is-now .ms-k::after, .art-badge.live::before, .gl-badge.live::before { --spin-w: 1.75px; width: 10px !important; height: 10px !important; }
+.ms-line.is-now .ms-k::after, .art-badge.live::before, .gl-badge.live::before { --spin-w: 1.75px; width: 10px !important; height: 10px !important; }
 :is(.skl-dots, .team-ring.is-work, .plc-spin, .dd-spin) { width: 14px !important; height: 14px !important; }
 /* On a filled button the comet takes the label's ink. */
 .dd-send .dd-spin { --spin-c: currentColor; }
 @media (prefers-reduced-motion: reduce) {
   :is(.ap-ring, .skl-dots, .wf-pill-spin, .team-ring.is-work, .plc-spin, .dd-spin, .mgr-st-ring, .btl-spin, .tc-ring.is-work, .prp-spin, .ix-spin, .aq-spin, .hd-spin, .ui-awc__spin),
-  .ms-step.is-now .ms-k::after, .art-badge.live::before, .gl-badge.live::before, .plc-st.run .plc-ring::after { animation-duration: 2.4s !important; }
+  .ms-line.is-now .ms-k::after, .art-badge.live::before, .gl-badge.live::before, .plc-st.run .plc-ring::after { animation-duration: 2.4s !important; }
 }

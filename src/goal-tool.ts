@@ -1,5 +1,5 @@
 import { describeCheckIn } from "./teammate-checkins.js";
-import { cleanGoal, cleanStep, fmtNum, goalCheck, goalDue, goalLine, goalStatus, MAX_GOALS, MAX_READINGS, MAX_STEPS, openSteps, STATUS_WORDS, type Goal, type GoalStep } from "./teammate-goals.js";
+import { cleanGoal, cleanStep, fmtNum, goalCheck, goalDue, goalLine, goalStatus, MAX_GOALS, MAX_READINGS, MAX_STEPS, noteTried, openSteps, STATUS_WORDS, type Goal, type GoalStep } from "./teammate-goals.js";
 
 /**
  * manage_goal (agent-mesh.ts GOAL_TOOL), what it does to a crew mate's goals: worked out apart from who may call it (app.ts checks
@@ -89,13 +89,15 @@ export function goalCall(goals: readonly Goal[], args: Record<string, unknown>, 
       const raw = Array.isArray(args.steps) ? args.steps : [];
       if (!raw.length) return err("Give the steps: each a text, how you'd do it (why), and needs when it needs the person's go.");
       const declined = new Set(g.steps.filter((s) => s.state === "declined").map((s) => s.text.toLowerCase()));
+      // Tried already and failed (noteTried keeps "text (why)"): not suggested again as it was.
+      const tried = (g.tried ?? []).map((x) => x.what.toLowerCase());
       const steps = [...g.steps];
       const touched: GoalStep[] = [];
       const skipped: string[] = [];
       for (const r of raw.slice(0, 3)) {
         const s = cleanStep(r, c.newId("s"), c.now);
         if (!s) continue;
-        if (declined.has(s.text.toLowerCase())) {
+        if (declined.has(s.text.toLowerCase()) || tried.some((x) => x === s.text.toLowerCase() || x.startsWith(`${s.text.toLowerCase()} (`))) {
           skipped.push(s.text);
           continue;
         }
@@ -112,7 +114,7 @@ export function goalCall(goals: readonly Goal[], args: Record<string, unknown>, 
         else steps.push(step);
         touched.push(step);
       }
-      if (!touched.length) return err(skipped.length ? `Done or declined already: ${skipped.map((x) => `"${x}"`).join(", ")}. Don't suggest it again.` : "Give each step a text.");
+      if (!touched.length) return err(skipped.length ? `Done, declined or tried already: ${skipped.map((x) => `"${x}"`).join(", ")}. Don't suggest it again.` : "Give each step a text.");
       return put({ ...g, steps: steps.slice(-MAX_STEPS) }, `Steps for "${g.title}", shown in the chat as a card: ${touched.map(stepLine).join("; ")}.${touched.some((s) => s.state === "waiting") ? " The ones waiting on the person's go have a button there: don't do them, nor ask again in words." : ""}${skipped.length ? ` Left out, as done or declined already: ${skipped.join("; ")}.` : ""}`);
     }
     case "step": {
@@ -120,8 +122,13 @@ export function goalCall(goals: readonly Goal[], args: Record<string, unknown>, 
       const s = g.steps.find((x) => x.id === id) ?? g.steps.find((x) => x.text.toLowerCase() === id.toLowerCase());
       if (!s) return err(`"${g.title}" has no step "${id}". Its steps: ${openSteps(g).map(stepLine).join("; ") || "none open"}.`);
       const state = str(args.state);
-      if (!["doing", "done", "waiting"].includes(state)) return err("Say its state: doing, done or waiting.");
+      if (!["doing", "done", "waiting", "failed"].includes(state)) return err("Say its state: doing, done, waiting or failed.");
       if (s.state === "declined") return err(`The person declined "${s.text}": leave it.`);
+      // Failed: off the open steps, and kept as tried, so the next check takes another way rather than this one again.
+      if (state === "failed") {
+        const why = str(args.note).slice(0, 120);
+        return put({ ...noteTried(g, `${s.text}${why ? ` (${why})` : ""}`, c.now), steps: g.steps.filter((x) => x.id !== s.id) }, `"${s.text}" failed: kept as tried, so the next checks try something else. Suggest another step if you have one.`);
+      }
       if (s.needs && state === "doing" && !s.go) return err(`"${s.text}" needs the person's go, and they haven't given it: it waits on its card in the chat.`);
       if (g.act === false && state === "doing" && !s.go) return err(`On "${g.title}" the person starts each step: it waits for their go.`);
       return put({ ...g, steps: g.steps.map((x) => (x.id === s.id ? { ...x, state: state as GoalStep["state"], at: c.now } : x)) }, `"${s.text}" is ${state}.`);

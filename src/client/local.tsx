@@ -425,7 +425,8 @@ export function useMachine(identity: Identity): { state: MachineState; refresh: 
       // Say what is known now rather than holding the whole answer back for a
       // question nobody has asked yet: whether *this* machine is also an
       // option matters when switching, not when finding out if anything works.
-      const found: MachineState = { mode, tools: answer.tools, home: answer.home, machine: answer.machine, link: linkInfo, ...(answer.remote ? { remote: true } : {}) };
+      // A tool whose look ran out of time keeps what the last look found (keepFound), and is looked at again below.
+      const found: MachineState = { mode, tools: keepFound(remembered(identity.id)?.tools, answer.tools), home: answer.home, machine: answer.machine, link: linkInfo, ...(answer.remote ? { remote: true } : {}) };
       setState(found);
       remember(identity.id, found);
       // A sign-in check slower than the server waits (Claude Code's takes two or three seconds on Windows) comes back unknown,
@@ -433,7 +434,7 @@ export function useMachine(identity: Identity): { state: MachineState; refresh: 
       // Every copy of this sets the same timer off the same look, so they share the one that follows.
       // Soon at first (the quick check gave up at 1.5 s and the real one is usually done a second or two later), then once
       // more for a slow one.
-      const unknown = answer.tools.some((t) => t.path && t.loggedIn == null);
+      const unknown = lookAgain(answer.tools);
       const after = UNKNOWN_LOOKS_MS[followedUp.current];
       if (unknown && after !== undefined) {
         followedUp.current++;
@@ -506,6 +507,20 @@ export function useMachine(identity: Identity): { state: MachineState; refresh: 
 
 /** Looked for on its computer and not known to be there or not: its look failed or ran out of time (runner/tool-probe.ts). */
 export const unchecked = (t: Pick<LocalTool, "path" | "unknown"> | null | undefined): boolean => !!t && !t.path && t.unknown === true;
+
+/**
+ * A look's tools, where a tool whose look ran out of time is what the last look found rather than "couldn't check". A busy or
+ * just-woken computer can miss the look's 3 s for every tool at once (friday.log, 2026-12-16 06:02): taken as it came, every
+ * picker that lists the tools here (the linked-thread dialog, Add agent, Settings) dropped to the first two until a window focus
+ * half a minute later, and the cache kept it for the next launch.
+ */
+export function keepFound(before: readonly LocalTool[] | undefined, now: LocalTool[]): LocalTool[] {
+  if (!before?.length || !now.some(unchecked)) return now;
+  return now.map((t) => (unchecked(t) ? (before.find((b) => b.tool === t.tool && !!b.path && !b.unknown) ?? t) : t));
+}
+
+/** Whether a look left something to look at again shortly: a sign-in not known yet, or a tool that couldn't be checked. */
+export const lookAgain = (tools: readonly LocalTool[]): boolean => tools.some((t) => (t.path && t.loggedIn == null) || unchecked(t));
 
 export function toolLabel(t: LocalTool): string {
   if (!t.path) return unchecked(t) ? "couldn't check" : "not installed";

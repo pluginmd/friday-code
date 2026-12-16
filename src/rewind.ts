@@ -196,6 +196,9 @@ export function isRedo(events: SessionEvent[], ev: SessionEvent): boolean {
  * undoing the second of two runs said "Undone" on both (Arun's e2e pass, 2026-11-04).
  */
 export function undoneRuns(events: SessionEvent[]): Set<string> {
+  // Only a restore can undo a run. Most sessions never need the checkpoint indexes below.
+  if (!events.some((e) => e.body.type === "folder.restored")) return new Set();
+
   // One pass to learn, for the whole log, what the old way looked up again for each run and each restore (spec 13, Arun
   // 2026-11-24: "Go all out and fix these problems"): it ran on every event that arrived, and at 20,000 events a log took 4 ms
   // a draw. The same answers, in the same order: test/rewind.test.ts checks them against the old way on random logs.

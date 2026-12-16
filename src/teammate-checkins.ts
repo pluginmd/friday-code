@@ -17,8 +17,10 @@ export interface CheckIn {
   name?: string;
   /** What it is asked, in the person's words. */
   text: string;
-  /** "every" is every `hours` hours, on the hour. */
-  every: "hourly" | "every" | "daily" | "weekdays" | "weekly";
+  /** "every" is every `hours` hours, on the hour; "monthly" is on day `dom` of each month. */
+  every: "hourly" | "every" | "daily" | "weekdays" | "weekly" | "monthly";
+  /** For monthly: the day of the month, 1 to 28, or 31 for the last day. */
+  dom?: number;
   /** For "every": 2, 3, 4, 6, 8 or 12. */
   hours?: number;
   /** Turned off: kept, never run. */
@@ -50,6 +52,28 @@ export interface CheckIn {
    * window to start over then, and a wake runs now only when someone is waiting on what woke it (wakeUrgent).
    */
   urgent?: true;
+  /** What each run did, newest last, the last MAX_RUNS (spec 28, behaviour 6): its state, when, why it failed, its result. Written by the server. */
+  runs?: RoutineRun[];
+}
+
+/** One run of a routine: what the row's chip and its Run history say. */
+export interface RoutineRun {
+  id: string;
+  start: number;
+  end?: number;
+  state: "running" | "succeeded" | "failed";
+  /** In plain words: what it did when it worked ("Nothing new"), why it didn't ("Needs a sign-in to github.com"). */
+  reason?: string;
+  /** The result it handed in, to open it: the session and the seq of its last words. */
+  proof?: { sid: string; seq: number };
+  /** Run by the person (Test now), not the clock. */
+  test?: true;
+  /** The second try of a run that failed (it is not tried a third time: the mate asks). */
+  retryOf?: string;
+  /** A failed run that has been tried again. */
+  retried?: true;
+  /** Ended by the person's Stop, a question to them, or a hand-over: theirs to settle, never tried again by the clock. */
+  noRetry?: true;
 }
 
 /**
@@ -59,7 +83,7 @@ export interface CheckIn {
  * already hands "ask Ivy" to the mate (channels/slack-agent.ts), so the page only shows it.
  */
 export type WakeOn = (
-  | { kind: "github"; repo: string; event: GithubWakeEvent; label?: string }
+  | { kind: "github"; repo: string; event: GithubWakeEvent; label?: string; /** For "checks": the pull request whose checks it waits on. */ pr?: number }
   | { kind: "page"; url: string; hours: number }
   | { kind: "folder"; path?: string }
   | { kind: "app"; server: string; preset?: "email" | "event"; tool?: string; args?: Record<string, unknown>; match?: string; subject?: string }
@@ -75,9 +99,11 @@ export type WakeOn = (
 /**
  * What on GitHub wakes a mate: the automations' three (a new issue, someone else's pull request, a failing check on the default
  * branch), and, from the repository's events (spec 24 wave 3), a comment on an issue or pull request and a review of a pull request.
+ * "checks": one pull request's checks finishing, passed or failed (crew log audit, 2026-12-16: a mate that opened a pull request had
+ * no way to hear its CI end but to look again on a timer).
  */
-export type GithubWakeEvent = "issue" | "pr" | "ci" | "comment" | "review";
-export const GITHUB_WAKE_EVENTS: GithubWakeEvent[] = ["issue", "pr", "ci", "comment", "review"];
+export type GithubWakeEvent = "issue" | "pr" | "ci" | "comment" | "review" | "checks";
+export const GITHUB_WAKE_EVENTS: GithubWakeEvent[] = ["issue", "pr", "ci", "comment", "review", "checks"];
 /** What in Linear wakes a mate: an issue assigned to the person, a comment on one of theirs, any new issue (in a team, if named). */
 export type LinearWakeEvent = "assigned" | "comment" | "new";
 export type WakeKind = WakeOn["kind"];
@@ -99,7 +125,10 @@ export function cleanWake(v: unknown): WakeOn | null {
     const event = (GITHUB_WAKE_EVENTS as string[]).includes(w.event as string) ? (w.event as GithubWakeEvent) : null;
     if (!/^[\w.-]{1,100}\/[\w.-]{1,100}$/.test(repo) || repo.includes("..") || !event) return null;
     const label = event === "issue" ? str("label", 50) : "";
-    return withFilter({ kind: "github" as const, repo, event, ...(label ? { label } : {}) });
+    // A pull request's checks are its own: a wake for them names it.
+    const pr = typeof w.pr === "string" ? Number(w.pr.replace(/^#/, "")) : w.pr;
+    if (event === "checks" && !(Number.isInteger(pr) && (pr as number) > 0 && (pr as number) < 1e9)) return null;
+    return withFilter({ kind: "github" as const, repo, event, ...(label ? { label } : {}), ...(event === "checks" ? { pr: pr as number } : {}) });
   }
   if (w.kind === "linear") {
     const event = ["assigned", "comment", "new"].includes(w.event as string) ? (w.event as LinearWakeEvent) : null;
@@ -168,7 +197,7 @@ const lastPart = (p: string) => p.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ||
 export function describeWake(on: WakeOn): string {
   const base = ((): string => {
     if (on.kind === "github")
-      return on.event === "issue" ? (on.label ? `New issue labelled ${on.label}` : "New issue") : on.event === "pr" ? "A pull request from someone else" : on.event === "comment" ? "A comment on an issue or PR" : on.event === "review" ? "A review on a pull request" : "A check fails on the default branch";
+      return on.event === "checks" ? `Checks finish on PR #${on.pr ?? "?"}` : on.event === "issue" ? (on.label ? `New issue labelled ${on.label}` : "New issue") : on.event === "pr" ? "A pull request from someone else" : on.event === "comment" ? "A comment on an issue or PR" : on.event === "review" ? "A review on a pull request" : "A check fails on the default branch";
     if (on.kind === "page") return `${pageName(on.url)} changes`;
     if (on.kind === "folder") return `A file lands in ${on.path ? lastPart(on.path) : "Inbox"}`;
     if (on.kind === "linear") return `${on.event === "assigned" ? "A Linear issue is assigned to you" : on.event === "comment" ? "A comment on your Linear issue" : "A new Linear issue"}${on.team ? ` in ${on.team}` : ""}`;
@@ -199,8 +228,21 @@ export function paceWords(on: WakeOn): string {
 /** The mark a wake's reason carries in its text, for the chat's label: github, page, folder, or app:email / app:event / app. */
 export const wakeMarkOf = (on: WakeOn) => (on.kind === "app" ? `app${on.preset ? `:${on.preset}` : ""}` : on.kind);
 
-/** How many routines a crew mate keeps. */
-export const MAX_CHECKINS = 12;
+/** How many routines a crew mate keeps (spec 28: 50). */
+export const MAX_CHECKINS = 50;
+/** How many runs each routine remembers. */
+export const MAX_RUNS = 20;
+/** At least this long between two scheduled runs of a routine. */
+export const MIN_GAP_MS = 5 * 60_000;
+/** A wake runs its routine at most this many times in a day: past it, it waits (each run is a turn the mate's budget pays for). */
+export const MAX_WAKES_PER_DAY = 8;
+/** A failed run is tried again after this wait, up to MAX_RETRIES times, and then the mate asks the person. */
+export const RETRY_WAIT_MS = 10 * 60_000;
+/**
+ * Times a failed run is tried again before the mate asks (crew log audit, 2026-12-16: one retry with the same words failed the same
+ * way): each retry is told why the last one failed, and to take another way.
+ */
+export const MAX_RETRIES = 2;
 /** How many hours apart an "every few hours" routine may run. */
 export const EVERY_HOURS = [2, 3, 4, 6, 8, 12] as const;
 
@@ -213,7 +255,7 @@ export function cleanCheckIn(v: unknown, id: string): CheckIn | null {
   const c = v as Record<string, unknown>;
   const text = typeof c.text === "string" ? c.text.trim().slice(0, 2000) : "";
   // A wake has no schedule: "daily" stands in, never read (checkInDue).
-  const every = ["hourly", "every", "daily", "weekdays", "weekly"].includes(c.every as string) ? (c.every as CheckIn["every"]) : c.on ? "daily" : null;
+  const every = ["hourly", "every", "daily", "weekdays", "weekly", "monthly"].includes(c.every as string) ? (c.every as CheckIn["every"]) : c.on ? "daily" : null;
   if (!text || !every) return null;
   const at = typeof c.at === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(c.at) ? c.at : "09:00";
   const days = [...new Set((Array.isArray(c.days) ? c.days : []).filter((d): d is number => Number.isInteger(d) && d >= 0 && d <= 6))].sort();
@@ -228,12 +270,15 @@ export function cleanCheckIn(v: unknown, id: string): CheckIn | null {
   const on = c.on === undefined || c.on === null ? null : cleanWake(c.on);
   if (c.on !== undefined && c.on !== null && !on) return null;
   const hours = (EVERY_HOURS as readonly number[]).includes(c.hours as number) ? (c.hours as number) : 4;
+  const dom = Number.isInteger(c.dom) && (((c.dom as number) >= 1 && (c.dom as number) <= 28) || c.dom === 31) ? (c.dom as number) : 1;
+  const runs = cleanRuns(c.runs);
   return {
     id: typeof c.id === "string" && /^[\w-]{4,24}$/.test(c.id) ? c.id : id,
     ...(name ? { name } : {}),
     text,
     every,
     ...(every === "every" ? { hours } : {}),
+    ...(every === "monthly" ? { dom } : {}),
     at,
     days: every === "weekly" && !days.length ? [1] : days,
     tz,
@@ -245,12 +290,152 @@ export function cleanCheckIn(v: unknown, id: string): CheckIn | null {
     ...(on ? { on } : {}),
     ...(on && typeof c.fired === "number" && c.fired > 0 ? { fired: c.fired } : {}),
     ...(on && typeof c.error === "string" && c.error ? { error: c.error.slice(0, 200) } : {}),
+    ...(runs.length ? { runs } : {}),
   };
+}
+
+/** Runs as they were kept, checked: the last MAX_RUNS. */
+export function cleanRuns(v: unknown): RoutineRun[] {
+  if (!Array.isArray(v)) return [];
+  const out: RoutineRun[] = [];
+  for (const r of v as Partial<RoutineRun>[]) {
+    if (!r || typeof r.id !== "string" || typeof r.start !== "number" || !["running", "succeeded", "failed"].includes(r.state as string)) continue;
+    out.push({
+      id: r.id.slice(0, 40),
+      start: r.start,
+      ...(typeof r.end === "number" ? { end: r.end } : {}),
+      state: r.state as RoutineRun["state"],
+      ...(typeof r.reason === "string" && r.reason ? { reason: r.reason.slice(0, 200) } : {}),
+      ...(r.proof && typeof r.proof.sid === "string" && typeof r.proof.seq === "number" ? { proof: { sid: r.proof.sid, seq: r.proof.seq } } : {}),
+      ...(r.test ? { test: true as const } : {}),
+      ...(typeof r.retryOf === "string" ? { retryOf: r.retryOf.slice(0, 40) } : {}),
+      ...(r.retried ? { retried: true as const } : {}),
+      ...(r.noRetry ? { noRetry: true as const } : {}),
+    });
+  }
+  return out.slice(-MAX_RUNS);
+}
+
+/** A run begun: on the end of the list, the oldest past MAX_RUNS gone. */
+export const startRun = (runs: readonly RoutineRun[] | undefined, run: RoutineRun): RoutineRun[] => [...(runs ?? []), run].slice(-MAX_RUNS);
+
+/** A run ended: its state, when, and why. Another run with that id isn't touched. */
+export const endRun = (runs: readonly RoutineRun[] | undefined, id: string, end: Pick<RoutineRun, "state" | "reason" | "proof" | "noRetry"> & { at: number }): RoutineRun[] =>
+  (runs ?? []).map((r) => (r.id === id ? { ...r, state: end.state, end: end.at, ...(end.reason ? { reason: end.reason } : {}), ...(end.proof ? { proof: end.proof } : {}), ...(end.noRetry ? { noRetry: true as const } : {}) } : r));
+
+const firstSentence = (t: string, n = 140) => {
+  const one = t.replace(/\s+/g, " ").trim().split(/(?<=[.!?])\s/)[0] ?? "";
+  return one.length > n ? `${one.slice(0, n - 1).trimEnd()}…` : one;
+};
+
+/** An error as a run's reason in plain words: a signed-out tool, a limit, a server error; otherwise its first sentence, without a JSON body. */
+export function plainError(e: string | undefined): string {
+  const t = (e ?? "").replace(/\s+/g, " ").trim();
+  if (!t) return "It stopped with an error.";
+  if (/not signed in|signed out|log ?in again|run .*login|unauthori[sz]ed|\b401\b|authentication/i.test(t)) return "Its tool is signed out: sign in again to continue.";
+  if (/usage limit|rate limit|\b429\b|limit reached|hit your limit/i.test(t)) return "Its tool hit a usage limit.";
+  const api = /API Error:?\s*(\d{3})/i.exec(t);
+  if (api) return `The model's server had an error (${api[1]}).`;
+  return firstSentence(t.replace(/\s*[{[].*$/, "")) || "It stopped with an error.";
+}
+
+/**
+ * How a run ended, in plain words, for its chip: an error, a turn that stopped to ask, or a hand-over it hit is a failure with its
+ * reason; a turn that finished is a success, with what it said first (or "Nothing new" when it said so).
+ */
+export function runVerdict(r: { outcome: "done" | "waiting" | "error" | "running" | "stopped"; error?: string; said: string; handOver?: string }): Pick<RoutineRun, "state" | "reason" | "noRetry"> {
+  // Only an error is tried again by the clock: a Stop, a question and a hand-over are the person's to settle.
+  if (r.handOver) return { state: "failed", reason: r.handOver, noRetry: true };
+  // Stopped on an app or extension that isn't connected: a failure, and not tried again by the clock, since it only hits the same wall.
+  const blocked = r.outcome === "error" || r.outcome === "done" ? blockerOf(r.outcome === "error" ? r.error : r.said) : null;
+  if (blocked && !saysNoUpdate(r.said)) return { state: "failed", reason: blockerSentence((r.outcome === "error" ? r.error : r.said) ?? "", blocked), noRetry: true };
+  if (r.outcome === "error") return { state: "failed", reason: plainError(r.error) };
+  if (r.outcome === "stopped") return { state: "failed", reason: "Stopped before it finished.", noRetry: true };
+  if (r.outcome === "waiting") return { state: "failed", reason: "It stopped to ask you something.", noRetry: true };
+  if (saysNoUpdate(r.said)) return { state: "succeeded", reason: "Nothing new" };
+  return { state: "succeeded", ...(r.said.trim() ? { reason: firstSentence(r.said) } : {}) };
+}
+
+/** Whether a scheduled run would come less than MIN_GAP_MS after the last one began. */
+export const tooSoon = (c: Pick<CheckIn, "runs">, now: number): boolean => {
+  const last = [...(c.runs ?? [])].reverse().find((r) => !r.test);
+  return !!last && now - last.start < MIN_GAP_MS;
+};
+
+/** How many times a routine ran in the day before `now` (not counting runs the person asked for). */
+export const runsToday = (c: Pick<CheckIn, "runs">, now: number): number => (c.runs ?? []).filter((r) => !r.test && now - r.start < 86_400_000).length;
+
+/** A wake that has run MAX_WAKES_PER_DAY times in a day waits for the next. */
+export const wakeCapped = (c: Pick<CheckIn, "runs" | "on">, now: number): boolean => !!c.on && runsToday(c, now) >= MAX_WAKES_PER_DAY;
+
+/** When a wake over its daily cap may run again: a day after the run that, once gone, brings it under MAX_WAKES_PER_DAY. */
+export const wakeCapLifts = (c: Pick<CheckIn, "runs">, now: number): number => {
+  const starts = (c.runs ?? []).filter((r) => !r.test && now - r.start < 86_400_000).map((r) => r.start).sort((a, b) => a - b);
+  const k = starts.length - MAX_WAKES_PER_DAY;
+  return k >= 0 ? starts[k]! + 86_400_000 + 60_000 : now;
+};
+
+/** How many retries a run is down a chain of them (retryOf): 0 for a first run, 1 for its retry, 2 for that one's. */
+export function retryDepth(runs: readonly RoutineRun[] | undefined, run: Pick<RoutineRun, "retryOf">): number {
+  let depth = 0;
+  for (let of = run.retryOf; of && depth <= MAX_RUNS; depth++) of = runs?.find((r) => r.id === of)?.retryOf;
+  return depth;
+}
+
+/**
+ * The failed run to try again: the latest ended failed, not a test, not tried again, fewer than MAX_RETRIES retries down its chain,
+ * waited RETRY_WAIT_MS and not more than three hours.
+ */
+export function retryDue(c: Pick<CheckIn, "runs" | "on" | "off">, now: number, wait = RETRY_WAIT_MS): RoutineRun | null {
+  if (c.on || c.off) return null;
+  const last = c.runs?.at(-1);
+  if (!last || last.state !== "failed" || last.test || last.retried || last.noRetry || last.end === undefined) return null;
+  if (retryDepth(c.runs, last) >= MAX_RETRIES) return null;
+  return now - last.end >= wait && now - last.end < 3 * 3_600_000 ? last : null;
+}
+
+/** What a retry is asked: the routine's own ask, and why the last try failed, so it takes another way rather than the same one again. */
+export const retryText = (ask: string, failed: Pick<RoutineRun, "reason">) =>
+  `${ask}\n\n(The last try failed: ${(failed.reason ?? "it stopped with an error").replace(/\s+/g, " ").trim().slice(0, 200)} Take a different approach this time; don't repeat what failed.)`;
+
+/**
+ * What stopped a run that only the person can fix: an app, connector or extension that isn't connected ("Gmail", "Chrome"), read
+ * from its reason or its last words. Null when nothing like that is said.
+ */
+// Pronouns, and what comes back by itself (a computer, a runner, a thread): not something the person connects.
+const NOT_A_NAME = new Set(["the", "it", "this", "that", "which", "there", "app", "tool", "connector", "extension", "server", "account", "still", "currently", "also", "is", "on", "up", "computer", "machine", "runner", "friday", "model", "thread", "folder", "agent", "lane", "session", "phone", "push", "offer", "mate", "you", "i"]);
+export function blockerOf(text: string | undefined): string | null {
+  const t = (text ?? "").replace(/[`*_"“”]/g, "").slice(0, 2000);
+  const pats = [
+    /\b([A-Za-z][\w.-]*)\s+(?:(?:connector|connection|extension|integration|app|account|mcp(?: server)?|server|tools?)\s+)?(?:isn'?t|is not|wasn'?t|was not|aren'?t|are not|not)\s+(?:yet\s+)?(?:connected|paired|linked|set up)\b/i,
+    /\bno\s+([A-Za-z][\w.-]*)\s+(?:connector|connection|extension|integration)\b/i,
+    /\bconnect\s+(?:the\s+)?([A-Za-z][\w.-]*)\s+(?:connector|extension|app|integration)?\s*(?:first|to continue|in settings|before)\b/i,
+  ];
+  for (const re of pats) {
+    const name = re.exec(t)?.[1];
+    if (name && !NOT_A_NAME.has(name.toLowerCase())) return name[0]!.toUpperCase() + name.slice(1);
+  }
+  return null;
+}
+
+/** The sentence a blocker is said in, for a run's reason. */
+const blockerSentence = (text: string, name: string) => text.replace(/\s+/g, " ").split(/(?<=[.!?])\s/).find((s) => s.toLowerCase().includes(name.toLowerCase()))?.trim().slice(0, 200) || `${name} isn't connected.`;
+
+/**
+ * A routine whose last `n` runs all ended on the same blocker (blockerOf): what it waits on, or null. Running it again only hits the
+ * same wall (crew log audit, 2026-12-16: a Gmail routine ran blocked every 8 hours for days), so it waits until that is connected.
+ */
+export function routineBlocked(c: Pick<CheckIn, "runs">, n = 2): string | null {
+  const last = (c.runs ?? []).filter((r) => r.state !== "running").slice(-n);
+  if (last.length < n) return null;
+  const names = last.map((r) => blockerOf(r.reason));
+  const first = names[0];
+  return first && names.every((x) => x?.toLowerCase() === first.toLowerCase()) ? first : null;
 }
 
 /** A routine as the page saved it, with what only the server writes (its slot, when it last woke, its last error) kept from `had`. */
 export const keepRunState = (c: CheckIn, had: CheckIn | undefined): CheckIn =>
-  !had ? c : { ...c, ...(had.last ? { last: had.last } : {}), ...(c.on && had.fired ? { fired: had.fired } : {}), ...(c.on && had.error && JSON.stringify(had.on) === JSON.stringify(c.on) ? { error: had.error } : {}) };
+  !had ? { ...c, runs: undefined } : { ...c, ...(had.runs ? { runs: had.runs } : { runs: undefined }), ...(had.last ? { last: had.last } : {}), ...(c.on && had.fired ? { fired: had.fired } : {}), ...(c.on && had.error && JSON.stringify(had.on) === JSON.stringify(c.on) ? { error: had.error } : {}) };
 
 /**
  * A time zone's clock, made once. Making one was most of what checkInDue cost, and nextRun asks it thousands of times for one
@@ -293,6 +478,11 @@ export function checkInDue(c: CheckIn, now: Date): string | null {
   if (late < 0 || late >= 120) return null;
   if (c.every === "weekdays" && (p.day === 0 || p.day === 6)) return null;
   if (c.every === "weekly" && !c.days.includes(p.day)) return null;
+  if (c.every === "monthly") {
+    const [y, mo, d] = p.date.split("-").map(Number);
+    const last = new Date(Date.UTC(y!, mo!, 0)).getUTCDate();
+    if (d !== Math.min(c.dom === 31 ? last : (c.dom ?? 1), last)) return null;
+  }
   return p.date;
 }
 
@@ -314,13 +504,14 @@ export function missedSlot(c: CheckIn, from: Date, to: Date): { slot: string; at
 }
 
 /** "every weekday at 09:00": a check-in's schedule in words. */
-export function describeCheckIn(c: Pick<CheckIn, "every" | "at" | "days" | "hours"> & { on?: WakeOn }): string {
+export function describeCheckIn(c: Pick<CheckIn, "every" | "at" | "days" | "hours" | "dom"> & { on?: WakeOn }): string {
   if (c.on) return `when ${describeWake(c.on).replace(/^[A-Z](?=[a-z ])/, (x) => x.toLowerCase())}`;
   const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
   if (c.every === "hourly") return "every hour";
   if (c.every === "every") return `every ${c.hours ?? 4} hours`;
   if (c.every === "daily") return `every day at ${c.at}`;
   if (c.every === "weekdays") return `every weekday at ${c.at}`;
+  if (c.every === "monthly") return c.dom === 31 ? `on the last day of each month at ${c.at}` : `on day ${c.dom ?? 1} of each month at ${c.at}`;
   return `every ${c.days.map((d) => DAYS[d]).join(", ")} at ${c.at}`;
 }
 
@@ -401,13 +592,13 @@ export function wakeOf(text: string): { reason: string; mark: string } | null {
 
 /**
  * When a routine runs next, from `now`: the first five-minute mark in the next eight days its schedule is due at, or null (off,
- * or never). For the page; the server keeps to checkInDue.
+ * or never; a month ahead for a monthly one). For the page; the server keeps to checkInDue.
  */
 export function nextRun(c: CheckIn, now = new Date()): Date | null {
   if (c.off) return null;
   const step = 5 * 60_000;
   let t = Math.ceil(now.getTime() / step) * step;
-  const end = t + 8 * 86_400_000;
+  const end = t + (c.every === "monthly" ? 33 : 8) * 86_400_000;
   for (; t < end; t += step) {
     const slot = checkInDue({ ...c, last: undefined }, new Date(t));
     // Its first minute, not a time inside its late window, and not the slot it has run in already.
