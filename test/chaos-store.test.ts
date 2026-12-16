@@ -131,7 +131,9 @@ async function main() {
     for (const w of ["one", "two", "three"]) await say(first.url, s, `Step ${w}`);
     // The save every two seconds has come round (data.json written after the change).
     const dataFile = path.join(home, "data.json");
-    await until("data.json written after the last change", async () => existsSync(dataFile) && (await said(first.url, s)).length === 3 && statSync(dataFile).mtimeMs > Date.now() - 10_000, 20_000);
+    // A save moves data.json aside to .bak before the new one is renamed in, so for a moment there is none: read its time as one try.
+    const savedAt = () => statSync(dataFile, { throwIfNoEntry: false })?.mtimeMs ?? 0;
+    await until("data.json written after the last change", async () => (await said(first.url, s)).length === 3 && savedAt() > Date.now() - 10_000, 20_000);
     await new Promise((r) => setTimeout(r, 3000));
     await killed(first);
     assert.ok(existsSync(path.join(home, "friday.lock")), "a killed Friday leaves its lock behind");
