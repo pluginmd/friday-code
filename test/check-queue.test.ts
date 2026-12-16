@@ -37,7 +37,10 @@ test("a check's time limit is three times its usual time, two minutes at least, 
 
 // Arun, 2026-12-15: "Hold off heavy work when the machine is overloaded". A second heavy check waits while the computer is overloaded,
 // ten minutes at most; the first always starts.
-test("a heavy check waits for an overload to ease, never past its limit, and the first one always starts", async () => {
+test("a heavy check waits for an overload to ease, never past its limit, and the first one always starts", async (t) => {
+  // calm's timers are unref'd (they never keep Friday from quitting): held open here, or the loop emptied mid-wait on Linux CI.
+  const hold = setInterval(() => {}, 1000);
+  t.after(() => clearInterval(hold));
   let looks = 0;
   const t0 = Date.now();
   await calm(() => ++looks < 4, 60_000, 5);

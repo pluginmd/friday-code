@@ -23,7 +23,11 @@ test("a picture from the web in an answer is not fetched until asked for, and sa
     assert.match(out, /a chart from evil\.example\./);
     assert.match(out, /<button type="button" class="link-btn"[^>]*>Show it<\/button>/);
   }
-  assert.match(answer("![x](https://friday.example@evil.example/c.png)"), /from evil\.example\./, "the host it would really be asked of");
+  // Named by the host it would really be asked of, or blocked outright by the markdown's own hardening (the lockfile's streamdown
+  // does that to an address with a user in it): never fetched either way.
+  const userinfo = answer("![x](https://friday.example@evil.example/c.png)");
+  assert.doesNotMatch(userinfo, /<img/, userinfo);
+  assert.match(userinfo, /from evil\.example\.|Image blocked/, "the host it would really be asked of");
 });
 
 test("Friday's own pictures still show at once", () => {

@@ -346,7 +346,8 @@ export class ThreadCombine {
       const s = j.view.steps.find((x) => x.kind === "merge" && x.thread?.sid === t.sid)!;
       s.mark = "run";
       await this.show(j);
-      await git(j.dir, ["merge", "--no-ff", "--no-commit", t.ref], { ok: [1] });
+      // As whoever commits it: git merge wants a name even with --no-commit, and a computer with none set (a fresh CI runner) refused.
+      await git(j.dir, [...id, "merge", "--no-ff", "--no-commit", t.ref], { ok: [1] });
       const conflicted = (await git(j.dir, ["diff", "--name-only", "--diff-filter=U"])).split("\n").filter(Boolean);
       for (const file of conflicted) {
         if (j.stopped) return;
@@ -613,7 +614,7 @@ export async function rehearse(target: string, threads: readonly { title: string
       let lastGood = "";
       for (const [i, t] of threads.entries()) {
         const ref = await workCommit(t.cwd);
-        await git(dir, ["merge", "--no-ff", "--no-commit", ref], { ok: [1] });
+        await git(dir, [...id2, "merge", "--no-ff", "--no-commit", ref], { ok: [1] });
         const conflicted = (await git(dir, ["diff", "--name-only", "--diff-filter=U"])).split("\n").filter(Boolean);
         if (conflicted.length) {
           await git(dir, ["merge", "--abort"], { ok: [1, 128] }).catch(() => {});

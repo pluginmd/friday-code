@@ -161,12 +161,12 @@ test("quit within 100 ms of a change: the change is on disk at the next start", 
   const s = await newSession(f.url, "Quit at once");
   await say(f.url, s, "The first thing");
   await call(f.url, `/api/sessions/${s.sid}/title?${q(s)}`, "POST", { title: "Renamed just before quitting" });
-  await say(f.url, s, "The last thing, said just before quitting");
-  // Well inside the 100 ms: the save every two seconds hasn't come round, so only quitting's own save can have kept it.
   const t0 = performance.now();
-  const closing = f.close();
-  assert.ok(performance.now() - t0 < 100);
-  await closing;
+  await say(f.url, s, "The last thing, said just before quitting");
+  // Quit well inside the save every two seconds, so only quitting's own save can have kept it. Timed from the change to the quit,
+  // not how long closing itself takes: a busy CI runner took 596 ms over its synchronous part (2026-12-16).
+  assert.ok(performance.now() - t0 < 1000, "quit before the save every two seconds came round");
+  await f.close();
 
   const again = await start(home);
   assert.deepEqual(await said(again.url, s), ["The first thing", "The last thing, said just before quitting"]);

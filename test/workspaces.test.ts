@@ -2,13 +2,27 @@
 // once this computer allowed its exact text, its node_modules a clone of its own, and its teardown run before it goes.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, symlinkSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
 const scratch = realpathSync(await mkdtemp(path.join(tmpdir(), "friday-ws-")));
+// A copy-on-write clone needs a filesystem that makes one (APFS; btrfs or XFS on Linux): on the CI runner's ext4 and on Windows
+// cloneDeps says no and the copy keeps its link, which is what it should do there, so the clone's own tests have nothing to clone.
+const COW = (() => {
+  if (process.platform === "darwin") return true;
+  if (process.platform === "win32") return false;
+  try {
+    writeFileSync(path.join(scratch, ".cow-a"), "x");
+    execFileSync("cp", ["--reflink=always", path.join(scratch, ".cow-a"), path.join(scratch, ".cow-b")], { stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+})();
+const noCow = COW ? false : "this filesystem makes no copy-on-write clones";
 process.env.FRIDAY_WORKTREES = path.join(scratch, "worktrees");
 process.env.FRIDAY_STATE_DIR = path.join(scratch, "state");
 process.env.FRIDAY_WORKSPACES = path.join(scratch, "state", "workspaces.json");
@@ -146,7 +160,7 @@ test("install commands are known; one in a copy turns its node_modules link into
   assert.equal(readFileSync(path.join(root, "node_modules", "left-pad", "index.js"), "utf8"), "mine", "the person's folder is untouched");
 });
 
-test("a cloned node_modules leaves out a stray node_modules/node_modules link, so a second React can't load", async () => {
+test("a cloned node_modules leaves out a stray node_modules/node_modules link, so a second React can't load", { skip: noCow }, async () => {
   const root = path.join(scratch, "clone-root");
   const other = path.join(scratch, "other-install");
   const dir = path.join(scratch, "clone-copy");
@@ -233,7 +247,7 @@ test("a racer's copy is made in the worktrees folder, named for the race", async
   assert.match(ws.branch, /^friday\/race-a-codex-[0-9a-f]{4}$/);
 });
 
-test("with the same lockfile, node_modules becomes a copy-on-write clone of its own: a write there never reaches the person's", async (t) => {
+test("with the same lockfile, node_modules becomes a copy-on-write clone of its own: a write there never reaches the person's", { skip: noCow }, async (t) => {
   const root = await repo({ ".gitignore": "node_modules/\n", "package.json": "{}", "package-lock.json": "{\"a\":1}" });
   await mkdir(path.join(root, "node_modules", "dep"), { recursive: true });
   await writeFile(path.join(root, "node_modules", "dep", "index.js"), "original");

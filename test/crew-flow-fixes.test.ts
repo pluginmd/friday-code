@@ -112,9 +112,10 @@ test("a routine due while Friday was closed is caught up at the next start and s
   const r = await rig(t);
   const made = await r.asMate("Ivy", "manage_routine", { action: "create", asked: true, name: "Morning", does: "Look at the board", every: "daily", at: "09:00", tz: "America/New_York" });
   assert.ok(!made.isError, made.output);
-  // Friday last looked at 07:00 New York and was closed until 13:00: nothing in memory, only what it kept.
-  await r.kv.redis.set("friday:crew:looked", String(Date.UTC(2031, 0, 6, 12, 0)));
-  await r.hooks.checkIns(new Date(Date.UTC(2031, 0, 6, 18, 0)));
+  // Friday last looked at 07:00 and was closed until 13:00: nothing in memory, only what it kept. On this computer's clock, which a
+  // routine runs on (a CI runner on UTC missed the 09:00 that New York times put before it, 2026-12-16).
+  await r.kv.redis.set("friday:crew:looked", String(new Date(2031, 0, 6, 7, 0).getTime()));
+  await r.hooks.checkIns(new Date(2031, 0, 6, 13, 0));
   const asks = (await r.app.store.events(r.sid)).filter((e) => e.body.type === "instruction" && e.body.text.startsWith("[Check-in]"));
   assert.equal(asks.length, 1, "the 09:00 run is caught up");
   assert.match((asks[0]!.body as { text: string }).text, /missed|while|closed|asleep/i);
