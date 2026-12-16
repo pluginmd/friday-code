@@ -167,3 +167,15 @@ test("a mistake made again comes back from retirement, counted", async () => {
   assert.equal(now.retired, undefined);
   assert.equal(now.seen, 2);
 });
+
+test("a person's next word after a run that failed can be a correction too (agent gaps, 2026-12-12)", () => {
+  const failed = [
+    ev(1, instr("Speed up the import.")),
+    ev(2, { type: "run.started" } as SessionEvent["body"], { actor: FRIDAY }),
+    ev(3, { type: "agent.message", text: "Trying a worker pool for the parser.", toolCalls: [] } as unknown as SessionEvent["body"], { actor: FRIDAY }),
+    ev(4, { type: "run.ended", outcome: "error", error: "Killed: out of memory" } as SessionEvent["body"], { actor: FRIDAY }),
+    ev(5, instr("Don't use worker pools here, the parser isn't thread safe. Stream it instead.")),
+    ev(6, { type: "run.started" } as SessionEvent["body"], { actor: FRIDAY }),
+  ];
+  assert.match(correctionOf(failed, MAIN_LANE, 4), /Ann wrote: "Don't use worker pools here/);
+});

@@ -23,6 +23,7 @@ import type { ComponentProps, HTMLAttributes, ReactElement } from "react";
 import { createContext, memo, useContext, useEffect, useState } from "react";
 import { Streamdown, type Components } from "streamdown";
 import { hasMath, mathText, mediaText, useKatex } from "../../AnswerParts.js";
+import { checksText } from "../../answer-format.js";
 import { LiveImage } from "../../LiveBlock.js";
 import { Guard } from "../../guard.js";
 
@@ -318,7 +319,7 @@ const PLAIN = { img: LiveImage } as Components;
 export const MessageResponse = memo(
   ({ className, math, children, ...props }: MessageResponseProps) => {
     const said = math && typeof children === "string" ? mathText(children) : children;
-    const text = typeof said === "string" ? mediaText(said) : said;
+    const text = typeof said === "string" ? checksText(mediaText(said)) : said;
     // An answer with maths waits for KaTeX (loaded on demand, AnswerParts), so its equations never show as their source.
     const needs = !!math && typeof text === "string" && hasMath(text);
     const ready = useKatex(needs);
@@ -332,6 +333,10 @@ export const MessageResponse = memo(
             className
           )}
           components={PLAIN}
+          // Every row shown, the page scrolling around it: Streamdown caps a table at 300px by default, and the chat's table box
+          // hides what runs past (overflow-y hidden, kept so a wide table scrolls only sideways), so rows 6 on were lost (Arun,
+          // 2026-12-12: "the tables are being cutoff and not being fully shwon").
+          tableMaxHeight="none"
           {...props}
         >
           {text}

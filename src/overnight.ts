@@ -41,6 +41,8 @@ const SHARED_BRANCH = /^(?:(?:origin|upstream)\/)?(?:main|master|trunk|develop|r
 const host = (s: string) =>
   s
     .trim()
+    // userinfo (`good.com:x@evil.com`) hides the real host: no host at all
+    .replace(/^(https?:\/\/)?[^/?#\s]*@.*$/i, "")
     .toLowerCase()
     .replace(/^https?:\/\//, "")
     .replace(/^www\./, "")
@@ -53,6 +55,53 @@ const repo = (s: string) =>
     .replace(/^https?:\/\/github\.com\//, "")
     .replace(/\.git$/, "")
     .replace(/\/+$/, "");
+
+/**
+ * Every web address in a text and the host each one really goes to (new URL().hostname). `bad` is set when one has userinfo
+ * (`https://good.com:x@evil.com`, which reads as good.com to the eye) or doesn't parse: no site rule covers it.
+ */
+export function urlHosts(text: string): { hosts: string[]; bad: boolean } {
+  const hosts: string[] = [];
+  let bad = false;
+  for (const m of text.matchAll(/https?:\/\/[^\s'"<>`]+/gi)) {
+    try {
+      const u = new URL(m[0].replace(/[),.;\]}]+$/, ""));
+      if (u.username || u.password) bad = true;
+      const h = u.hostname.toLowerCase().replace(/^www\./, "").replace(/\.$/, "");
+      if (h) hosts.push(h);
+      else bad = true;
+    } catch {
+      bad = true;
+    }
+  }
+  return { hosts: [...new Set(hosts)], bad };
+}
+
+/** The refs of every `git push` in a command, and whether any is forced, mirrored, deleting or tagging. null: no push in it. */
+export function pushRefs(cmd: string): { refs: string[]; force: boolean; bare: boolean } | null {
+  let any = false;
+  let force = false;
+  let bare = false;
+  const refs: string[] = [];
+  for (const piece of pieces(cmd)) {
+    const w = wordsOf(piece.trim());
+    const at = w.findIndex((x, i) => x === "git" && w.slice(i + 1).includes("push"));
+    if (at < 0) continue;
+    any = true;
+    const args = w.slice(w.indexOf("push", at) + 1);
+    if (args.some((x) => /^(-f|--force.*|--mirror|--tags|--all|-d|--delete|--prune)$/.test(x) || /^-[a-z]*f/.test(x) || x.startsWith("+") || x.startsWith(":"))) force = true;
+    const pos = args.filter((x) => !x.startsWith("-"));
+    if (pos.length < 2) bare = true;
+    for (const r of pos.slice(1)) refs.push((r.includes(":") ? r.split(":")[1]! : r).replace(/^\+/, "").replace(/^refs\/heads\//, ""));
+  }
+  return any ? { refs, force, bare } : null;
+}
+
+/** Whether a push in the command is one nothing short of a person's own go-ahead may allow: forced, or to a shared branch. */
+export function riskyPush(cmd: string): boolean {
+  const p = pushRefs(cmd);
+  return !!p && (p.force || p.refs.some((b) => !b || SHARED_BRANCH.test(b) || /^v?\d+\.\d+/.test(b)));
+}
 
 /** A scope as the page sends it, made plain; "" when it isn't one for that kind. */
 export function cleanScope(kind: OvernightKind, raw: unknown): string {
@@ -103,6 +152,8 @@ export interface AskRead {
   kind: OvernightKind;
   /** The place, as a scope reads it: a host, a channel, owner/name ("" when the command didn't say), a branch. */
   place: string;
+  /** Every place when a go-ahead touches several (a push of two branches): a rule must cover each. */
+  places?: string[];
   /** "clicked “Submit” on futuretools.io", "posted in #updates", "replied on issue #12 in o/r", "pushed friday/fix". */
   did: string;
 }
@@ -165,11 +216,13 @@ export function readAsk(a: OvernightAsk): AskRead | null {
     // Force, mirror, tags, deleting a branch: never under overnight trust.
     if (args.some((x) => /^(-f|--force.*|--mirror|--tags|--all|-d|--delete|--prune)$/.test(x) || /^-[a-z]*f/.test(x) || x.startsWith("+") || x.startsWith(":"))) return null;
     const pos = args.filter((x) => !x.startsWith("-"));
-    const ref = pos[1] ?? "";
     // A plain `git push` names no branch: what it pushes isn't known here, so it isn't allowed.
-    if (!ref) return null;
-    const branch = (ref.includes(":") ? ref.split(":")[1]! : ref).replace(/^refs\/heads\//, "");
-    if (!branch || SHARED_BRANCH.test(branch) || /^v?\d+\.\d+/.test(branch)) return null;
+    if (pos.length < 2) return null;
+    // Every ref counts: `git push origin friday/a main` is a push to main.
+    const branches = pos.slice(1).map((ref) => (ref.includes(":") ? ref.split(":")[1]! : ref).replace(/^refs\/heads\//, ""));
+    if (branches.some((b) => !b || SHARED_BRANCH.test(b) || /^v?\d+\.\d+/.test(b))) return null;
+    const branch = branches[0]!;
+    if (branches.length > 1) return { kind: "push", place: branch, places: [...new Set(branches)], did: `pushed ${[...new Set(branches)].join(", ")}` };
     return { kind: "push", place: branch, did: `pushed ${branch}` };
   }
   return null;
@@ -190,7 +243,7 @@ export function covers(r: OvernightRule, x: AskRead): boolean {
     case "reply":
       return x.place === r.scope;
     case "push":
-      return globMatch(r.scope, x.place);
+      return (x.places ?? [x.place]).every((b) => globMatch(r.scope, b));
   }
 }
 
@@ -203,6 +256,12 @@ export function overnightMatch(rules: readonly OvernightRule[] | undefined, a: O
   if (!read) return null;
   const rule = rules.find((r) => covers(r, read));
   return rule ? { rule, read } : null;
+}
+
+/** The same for a go-ahead with several items: every one must be covered, the first one's match is returned. */
+export function overnightMatchAll(rules: readonly OvernightRule[] | undefined, guard: string, items: readonly string[], target?: string): { rule: OvernightRule; read: AskRead } | null {
+  const hits = (items.length ? items : [""]).map((item) => overnightMatch(rules, { guard, item, ...(target ? { target } : {}) }));
+  return hits.every(Boolean) ? hits[0]! : null;
 }
 
 /** The rule to offer after the person said yes to this by day ("Allow this overnight from now on"); null when there is none to offer. */
@@ -240,6 +299,17 @@ export function askTarget(tool: string, input: Record<string, unknown>): string 
   if (/slack/.test(server) || /discord/.test(server)) {
     const ch = s("channel_name") || s("channel") || s("channel_id") || s("channelId");
     return ch ? `${/discord/.test(server) ? "discord" : "slack"}:${channel(ch)}` : "";
+  }
+  // An email's recipient, for a rule that names a person or a domain (mate-rules.ts): "mail:dana@yourteam.co" (the first one).
+  if (/mail|outlook/.test(server)) {
+    // Every recipient: to, cc and bcc, a string or a list, each address (a rule must cover them all).
+    const found: string[] = [];
+    for (const k of ["to", "recipient", "recipients", "cc", "bcc"]) {
+      const v = input[k];
+      for (const part of Array.isArray(v) ? v : [v]) for (const m of (typeof part === "string" ? part : part && typeof part === "object" ? JSON.stringify(part) : "").matchAll(/[^\s@<>",;:\\]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+/gi)) found.push(m[0].toLowerCase());
+    }
+    const all = [...new Set(found)].slice(0, 50);
+    return all.length ? `mail:${all.join(",")}` : "";
   }
   if (/github/.test(server)) {
     const owner = s("owner"),

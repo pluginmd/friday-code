@@ -20,7 +20,7 @@ html.dark .prp { --prp-ring: 0 0 0 var(--hair) rgb(255 255 255 / .1), 0 1px 2px 
 .prx-back { margin-left: -6px; color: var(--ink-2); }
 .prx-gh { display: inline-flex; align-items: center; gap: 3px; height: 26px; padding: 0 6px; border-radius: var(--r-sm); color: var(--text-muted); font-size: 13px; text-decoration: none; }
 .prx-gh:hover { background: var(--hover); color: var(--ink); }
-.prx-icon:focus-visible, .prx-gh:focus-visible, .prx-more:focus-visible, .prx-item:focus-visible, .prx-pr:focus-visible, .prx-desc-head button:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.prx-icon:focus-visible, .prx-gh:focus-visible, .prx-more:focus-visible, .prx-item:focus-visible, .prx-pr:focus-visible, .prx-desc-head button:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--focus-ring); }
 .prx-title { margin: 0; color: var(--ink); font-size: 16px; font-weight: 600; line-height: 21px; letter-spacing: -0.01em; text-wrap: pretty; overflow-wrap: anywhere; }
 .prx-branch { flex-wrap: wrap; row-gap: 6px; }
 .prx-ref { max-width: 100%; min-width: 0; overflow: hidden; padding: 2px 7px; border-radius: var(--r-sm); background: color-mix(in srgb, var(--ink) 6%, transparent); color: var(--ink-2); font: 12px/16px var(--mono, ui-monospace, monospace); text-overflow: ellipsis; white-space: nowrap; }
@@ -58,6 +58,8 @@ a.prx-tag:hover { background: var(--hover); color: var(--ink); }
 
 /* Where it stands: Checks · Review · Merge, a colored bar over each name and its one word. */
 .prx-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0; padding: 14px 16px; list-style: none; border-bottom: 1px solid var(--border); }
+/* After the merge, a fourth: main's checks on the merge commit (landed-watch.ts). */
+.prx-steps:has(> :nth-child(4)) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .prx-step { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .prx-bar { height: 3px; border-radius: 2px; background: var(--border); }
 .prx-step.ok .prx-bar { background: var(--green); }
@@ -161,6 +163,6 @@ a.prx-item:hover { background: var(--hover); }
 .prp-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex: none; height: 28px; margin-top: 18px; padding: 0 10px; border: 0; border-radius: var(--r-sm); background: var(--card); box-shadow: var(--prp-ring); color: var(--ink); font: 500 13px/20px var(--font); cursor: pointer; }
 .prp-btn.primary { background: var(--accent); color: var(--on-accent); box-shadow: 0 1px 2px rgb(0 0 0 / .16); }
 .prp-btn.primary:hover:not(:disabled) { background: var(--accent-hover); }
-.prp-btn:focus-visible, .prp-link:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.prp-btn:focus-visible, .prp-link:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--focus-ring); }
 .prp-link { margin-top: 10px; padding: 0; border: 0; background: none; color: var(--text-muted); font: inherit; font-size: 13px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .prp-link:hover { color: var(--ink); }

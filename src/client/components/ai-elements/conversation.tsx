@@ -168,6 +168,13 @@ export const Conversation = ({ className, initial = "smooth", resize = "smooth",
       if (["ArrowUp", "PageUp", "Home"].includes(e.key) || (e.key === " " && e.shiftKey)) keyedAt = Date.now();
     };
     const touched = () => (keyedAt = Date.now());
+    // Something on the page moved the view to a point of its own (ChatFind.tsx stepping to a match): the view is the person's
+    // now, as if they had scrolled there, even while what is drawn around that point changes height.
+    const hold = () => {
+      pinned = false;
+      anchoring = false;
+      setIsAtBottom(gapOf() <= NEAR_BOTTOM_PX);
+    };
     follow.current = () => {
       pinned = true;
       setIsAtBottom(true);
@@ -178,6 +185,7 @@ export const Conversation = ({ className, initial = "smooth", resize = "smooth",
     el.addEventListener("pointerdown", press);
     window.addEventListener("keydown", keyed);
     el.addEventListener("touchmove", touched, { passive: true });
+    el.addEventListener("friday:feed-hold", hold);
     window.addEventListener("pointerup", release);
     window.addEventListener("pointercancel", release);
     resized.observe(content);
@@ -190,6 +198,7 @@ export const Conversation = ({ className, initial = "smooth", resize = "smooth",
       el.removeEventListener("pointerdown", press);
       window.removeEventListener("keydown", keyed);
       el.removeEventListener("touchmove", touched);
+      el.removeEventListener("friday:feed-hold", hold);
       window.removeEventListener("pointerup", release);
       window.removeEventListener("pointercancel", release);
       resized.disconnect();
@@ -266,13 +275,16 @@ export const ConversationScrollButton = ({
 }: ConversationScrollButtonProps) => {
   const { isAtBottom, scrollToBottom } = useStick();
 
+  // Always there, faded in and out (2026-12-16 polish pass): added and removed outright, it blinked as the chat scrolled near the end.
   return (
-    !isAtBottom && (
       <Button
         className={cn(
-          "absolute bottom-4 left-[50%] translate-x-[-50%] rounded-[8px]",
+          "conv-latest absolute bottom-4 left-[50%] translate-x-[-50%] rounded-[8px]",
           className
         )}
+        data-shown={!isAtBottom ? "true" : undefined}
+        aria-hidden={isAtBottom || undefined}
+        tabIndex={isAtBottom ? -1 : undefined}
         onClick={scrollToBottom}
         size="icon"
         type="button"
@@ -283,6 +295,5 @@ export const ConversationScrollButton = ({
       >
         <ArrowDownIcon className="size-4" aria-hidden />
       </Button>
-    )
   );
 };

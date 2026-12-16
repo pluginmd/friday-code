@@ -1,6 +1,11 @@
+import { stat } from "node:fs/promises";
+import { homedir } from "node:os";
+import path from "node:path";
+import { publicFetch } from "./agent/fetch-url.js";
 import { laneName } from "./session/core.js";
 import type { SessionState } from "./session/projection.js";
 import { MAIN_LANE, type ActorRef, type EventBody, type SessionEvent } from "./types.js";
+import { checkProof, cleanEvidence, clearNudged, markNudged, nudge, recordedSend, seenInResults, wasNudged, WORK_KINDS, type Evidence, type Standing, type WorkKind } from "./proof-kinds.js";
 
 /**
  * post_proof and the picture that comes with it, on the server (team-proof.ts reads proof from the log, for the app and the
@@ -11,7 +16,7 @@ import { MAIN_LANE, type ActorRef, type EventBody, type SessionEvent } from "./t
 export const PROOF_TOOL = {
   name: "post_proof",
   description:
-    "Hand in proof of your work, the last step before finish_task (or before you end a turn that did what was asked): what you did, what you checked and how (the commands you ran and what they showed), and what is still uncertain or untested. The person and whoever reviews it read this first, instead of your log. Where the work has a page (a UI you changed and a dev server running on localhost), give its address as page: Friday keeps a picture of it with the proof. Friday adds the files you changed and the checks it ran itself. Plain sentences, no markdown.",
+    "Hand in proof of your work, the last step before finish_task (or before you end a turn that did what was asked): what you did, what you checked and how (the commands you ran and what they showed), and what is still uncertain or untested. The person and whoever reviews it read this first, instead of your log. Where the work has a page (a UI you changed and a dev server running on localhost), give its address as page: Friday keeps a picture of it with the proof. Friday adds the files you changed and the checks it ran itself. For work that isn't code (an email or message sent, a post, a booking, a file or report made), give its kind and the evidence: the sent message's id, the link, the confirmation number, the file; without it the result shows as Not checked, never as done. Plain sentences, no markdown.",
   inputSchema: {
     type: "object",
     properties: {
@@ -20,12 +25,44 @@ export const PROOF_TOOL = {
       checked: { type: "string", description: "What you checked and how: commands run and what they showed, pages looked at." },
       unsure: { type: "string", description: "What is still uncertain, untested or left for someone else; \"Nothing\" when nothing is." },
       page: { type: "string", description: "The page the change touched, on this machine: http://localhost:5173/settings, or a port." },
+      kind: { type: "string", enum: [...WORK_KINDS], description: "What kind of work it was: code (the default), message (an email or chat message sent), post (something published), booking (a reservation or appointment), file (a file made), report (a report or summary written)." },
+      evidence: {
+        type: "object",
+        description: "What shows it was done, for any kind but code. message: id (the sent message's id from the connected app) and to (who got it). post: url. booking: reference (the confirmation number) and when. file: file (its path). report: file or url. A claim with no evidence is shown as Not checked.",
+        properties: { id: { type: "string" }, to: { type: "string" }, url: { type: "string" }, reference: { type: "string" }, when: { type: "string" }, file: { type: "string" } },
+        additionalProperties: false,
+      },
     },
     required: ["done", "checked", "unsure"],
     additionalProperties: false,
   },
   annotations: { destructiveHint: false, openWorldHint: false },
 };
+
+/**
+ * Whether a posted link opens: a definite no (404, 410, a server error, or an address on a private network, which is no post) is false;
+ * anything it can't tell (no network) is null. Never a private, loopback, link-local or metadata address, whatever name it goes by,
+ * and a redirect is not followed (spec 28 audit N-009): a 3xx is a page that answers.
+ */
+export async function reach(url: string, fetcher: typeof fetch = publicFetch): Promise<boolean | null> {
+  try {
+    const r = await fetcher(url, { method: "HEAD", redirect: "manual", signal: AbortSignal.timeout(4000) });
+    await r.body?.cancel().catch(() => {});
+    return r.status === 404 || r.status === 410 || r.status >= 500 ? false : true;
+  } catch (e) {
+    return /private network/.test(String((e as Error)?.message ?? e)) ? false : null;
+  }
+}
+
+/** Whether a file is where it says, for an absolute path on this computer; null for any other (a runner elsewhere, a relative path). */
+export async function fileThere(raw: string): Promise<boolean | null> {
+  const p = raw.startsWith("~/") ? path.join(homedir(), raw.slice(2)) : raw;
+  if (!path.isAbsolute(p)) return null;
+  return await stat(p).then(
+    () => true,
+    () => false,
+  );
+}
 
 /** The largest picture kept with a proof. */
 export const PROOF_SHOT_MAX = 8 << 20;
@@ -57,7 +94,7 @@ export interface ProofCapture {
  * post_proof from a teammate: its review kept with the task it has (or its run), and, for a page, the picture asked of the runner
  * on its computer (runner/proof-shot.ts sends it back as __proof_shot). `page` is checked by `local` (agent-mesh localPage).
  */
-export async function postProof(store: ProofStore, sid: string, lane: string, args: Record<string, unknown>, local: (raw: unknown) => { ok: true; url: string } | { ok: false; error: string }): Promise<{ output: string; isError?: boolean; capture?: ProofCapture }> {
+export async function postProof(store: ProofStore, sid: string, lane: string, args: Record<string, unknown>, local: (raw: unknown) => { ok: true; url: string } | { ok: false; error: string }, o: { exists?: ((path: string) => Promise<boolean | null>) | undefined } = {}): Promise<{ output: string; isError?: boolean; capture?: ProofCapture }> {
   const done = str(args.done).trim();
   const checked = str(args.checked).trim();
   const unsure = str(args.unsure).trim();
@@ -75,7 +112,28 @@ export async function postProof(store: ProofStore, sid: string, lane: string, ar
     page = u.url;
   }
   const name = laneName(state, lane);
-  await store.append(sid, { id: "agent", name, kind: "agent" }, { type: "proof.posted", ...(id ? { id } : {}), done: done.slice(0, 1200), checked: checked.slice(0, 1200), unsure: (unsure || "Nothing said.").slice(0, 1200), ...(page ? { page } : {}) }, { lane });
+  // Honest done for work that isn't code (proof-kinds.ts): a sent message's id, a posted link, a booking number, a file. A claim with
+  // none gets one nudge to attach it, then it is kept and shown as Not checked.
+  const kind: WorkKind = WORK_KINDS.includes(args.kind as WorkKind) ? (args.kind as WorkKind) : "code";
+  let evidence: Evidence | undefined;
+  let standing: Standing | undefined;
+  let line: string | undefined;
+  if (kind !== "code") {
+    evidence = cleanEvidence(args.evidence);
+    const events = await store.events(sid);
+    const began = events.findLast((e) => laneOfEvent(e) === lane && e.body.type === "run.started");
+    const from = began?.seq ?? 0;
+    const got = await checkProof(kind, evidence, { recorded: recordedSend(events, lane, from), seen: seenInResults(events, lane, from), loads: reach, ...(o.exists ? { exists: o.exists } : {}) });
+    const key = `${sid}:${lane}:${id ?? ""}:${kind}`;
+    if (!got.ok && !wasNudged(key)) {
+      markNudged(key);
+      return { output: nudge(kind), isError: true };
+    }
+    clearNudged(key);
+    standing = got.standing;
+    line = got.line;
+  }
+  await store.append(sid, { id: "agent", name, kind: "agent" }, { type: "proof.posted", ...(id ? { id } : {}), done: done.slice(0, 1200), checked: checked.slice(0, 1200), unsure: (unsure || "Nothing said.").slice(0, 1200), ...(page ? { page } : {}), ...(kind !== "code" ? { kind, evidence: evidence!, standing: standing!, line: line! } : {}) }, { lane });
   const output = `Proof kept${id ? ` for "${id}"` : ""}; the person and the reviewer read it first.${id && state.board?.tasks.find((t) => t.id === id)?.status === "claimed" ? ` Now finish_task "${id}".` : ""}`;
   if (!page) return { output };
   return { output: `${output} Its picture of ${page} is taken where Friday's desktop app runs; elsewhere the proof keeps the page's address.`, capture: { url: page, width: 1280, height: 800, fullPage: false } };

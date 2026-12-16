@@ -67,6 +67,10 @@ export class BuiltinTailnet {
   get lastError(): string {
     return this.error;
   }
+  /** Whether there is one to start: this build has its own Tailscale (start refuses at once without). */
+  get available(): boolean {
+    return !!(this.o.bin === undefined ? builtinBin() : this.o.bin);
+  }
 
   start(): Promise<void> {
     if (this.running) return Promise.resolve();
@@ -213,6 +217,8 @@ export async function builtinUdpRoute(address: string, port: number): Promise<nu
 }
 
 const OFF_KEY = "friday:tailnet:builtin";
+/** How long keepBuiltin believes "Tailscale is installed" before asking again. */
+const INSTALLED_MS = 5 * 60_000;
 
 /**
  * Whether Friday's own Tailscale may run here: on by default ("also have it auto be activated too"), off once the person turns it off
@@ -230,12 +236,26 @@ export const setBuiltinWanted = (kv: { set(k: string, v: string): Promise<unknow
  * Started by itself when Friday opens, where no Tailscale is installed and the person hasn't turned it off; then, every 20 seconds
  * while it runs and is signed in, the tailnet let in to the device listener (whose port is known once a phone or computer is paired).
  */
-export function keepBuiltin(b: BuiltinTailnet, o: { kv: { get(k: string): Promise<string | null> }; installed: () => Promise<boolean>; devicePort: () => Promise<number | null>; /** Nearby's port, whose datagrams it lets in too. */ udpPort?: () => number | null; log?: (l: string) => void; everyMs?: number }): (() => void) & { first: Promise<void> } {
+export function keepBuiltin(b: BuiltinTailnet, o: { kv: { get(k: string): Promise<string | null> }; installed: () => Promise<boolean>; devicePort: () => Promise<number | null>; /** Nearby's port, whose datagrams it lets in too. */ udpPort?: () => number | null; log?: (l: string) => void; everyMs?: number; /** How long a "Tailscale is installed" is believed before it is asked again (INSTALLED_MS). */ installedMs?: number }): (() => void) & { first: Promise<void> } {
   let gone = false;
+  let looked = false;
+  // Asking ran `tailscale version` (up to four of them, one a script that opens Tailscale's app) every 20 seconds for as long as
+  // Friday was open, to learn what hardly ever changes: an installed one is believed for a few minutes. Not installed is asked
+  // every time, so one installed meanwhile is used at the next look, as before.
+  let installedUntil = 0;
+  const installed = async () => {
+    if (Date.now() < installedUntil) return true;
+    const yes = await o.installed();
+    if (yes) installedUntil = Date.now() + (o.installedMs ?? INSTALLED_MS);
+    return yes;
+  };
   const tick = async () => {
     if (gone || !(await builtinWanted(o.kv))) return;
     if (!b.running) {
-      if (await o.installed()) return;
+      // A build without its own Tailscale has nothing to start: said once, at the first look, then not tried every 20 seconds.
+      if (looked && !b.available) return;
+      looked = true;
+      if (await installed()) return;
       await b.start().catch((e: Error) => o.log?.(`couldn't start: ${e.message}`));
     }
     if (!b.running) return;
@@ -251,7 +271,7 @@ export function keepBuiltin(b: BuiltinTailnet, o: { kv: { get(k: string): Promis
   // reached through this one, so it pairs once this has started rather than before.
   const first = tick()
     .catch(() => {})
-    .then(() => void o.installed().then((yes) => yes && o.log?.("Tailscale is installed here, so Friday uses it, not its own")).catch(() => {}));
+    .then(() => void installed().then((yes) => yes && o.log?.("Tailscale is installed here, so Friday uses it, not its own")).catch(() => {}));
   const t = setInterval(() => void tick(), o.everyMs ?? 20_000);
   t.unref?.();
   return Object.assign(

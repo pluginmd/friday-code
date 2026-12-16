@@ -5,8 +5,8 @@
  * was posted. Also the news a teammate an agent made brings (teammate.proposed: Keep or Remove) and holds being lifted.
  *
  */
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { AlertTriangleIcon, CheckIcon, CirclePauseIcon, FileIcon, GitPullRequestIcon, LightbulbIcon, MessageCircleQuestionIcon, MoonIcon, UserPlusIcon, XIcon } from "lucide-react";
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
+import { AlertTriangleIcon, CheckIcon, CirclePauseIcon, FileIcon, GitPullRequestIcon, HandIcon, LightbulbIcon, MessageCircleQuestionIcon, MoonIcon, UserPlusIcon, XIcon } from "lucide-react";
 import type { SessionEvent } from "../types.js";
 import { api } from "./api.js";
 import { focusAgent } from "./agentFocus.js";
@@ -18,6 +18,10 @@ import { timeOf } from "./team-status.js";
 import { ProofToggle } from "./ProofCard.js";
 import { base, Face, mateOn, refreshTeam, useTeamNow, type Team } from "./Teammates.js";
 import { revealSeq } from "./feed-window.js";
+
+
+// The morning brief mate by mate (MateBriefs.tsx), loaded when a brief like that is drawn: the first load has a budget (test/client-bundle.test.ts).
+const MateBriefs = lazy(() => import("./MateBriefs.js").then((m) => ({ default: m.MateBriefs })));
 
 /** When the person last had the Team room open, by session, on this computer: "since you left" starts there. */
 const LEFT = "friday.team.left";
@@ -40,7 +44,7 @@ const noteLeft = (sid: string) => {
 const GONE_MS = 10 * 60_000;
 
 /** Scrolls the room to a message and lets it flash once; one in another room opens that room there. */
-function jump(t: Team | null, sid: string, seq: number | undefined, lane: string, here: string) {
+export function jump(t: Team | null, sid: string, seq: number | undefined, lane: string, here: string) {
   if (sid !== here) {
     const r = t?.rooms?.find((x) => x.sid === sid);
     if (r) dispatchEvent(new CustomEvent("friday:open-session", { detail: { sid: r.sid, invite: r.invite } }));
@@ -192,12 +196,19 @@ export function BriefBody({ brief, sid, compact }: { brief: Brief; sid: string; 
 }
 
 /** The morning brief, where the server posted it in the Team room (team.brief). */
-export function BriefCard({ ev, stamp, sid }: { ev: SessionEvent; stamp: ReactNode; sid: string }) {
+export function BriefCard({ ev, stamp, sid, identity }: { ev: SessionEvent; stamp: ReactNode; sid: string; identity?: Identity }) {
   if (ev.body.type !== "team.brief") return null;
   const b = ev.body as unknown as Brief;
   const n = { done: b.done.length, needs: b.waiting.length, failed: b.failed.length, assumed: b.assumptions.length, overnight: b.overnight?.length ?? 0 };
   // A team workflow's run (team-workflows.ts): headed with its name and how it ended, what it came to under it.
   const flow = b.workflow;
+  // Mate by mate, as the one-row cards of mock 12 (MateBriefs), with no header of the old card over them.
+  if (!flow && b.mates?.length)
+    return (
+      <Suspense fallback={null}>
+        <MateBriefs mates={b.mates} brief={b} sid={sid} {...(identity ? { identity } : {})} />
+      </Suspense>
+    );
   return (
     <section className="tm-brief" aria-label={flow ? `${flow.name}: how the run went` : "Morning brief"} data-workflow={flow ? flow.status : undefined}>
       <header className="tm-brief-head">

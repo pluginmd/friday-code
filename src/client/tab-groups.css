@@ -41,12 +41,12 @@
   transition: background-color .12s ease, color .12s ease;
 }
 .tg-tab:hover { color: var(--ink); background: color-mix(in srgb, var(--hover) 60%, transparent); }
-.tg-tab.on { min-width: 96px; background: var(--bg); color: var(--ink); font-weight: 500; }
+.tg-tab.on { background: var(--bg); color: var(--ink); }
 /* The tab in front runs into the page under it: the bar's line is covered under it. */
 .tg-tab.on::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 1px; background: var(--bg); }
 /* The group with the keyboard: a line on top of its tab in front. */
 .tg-bar.focus .tg-tab.on::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px; background: var(--acc); }
-.tg-tab:focus-visible { outline: none; box-shadow: inset var(--focus-ring); }
+.tg-tab:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--focus-ring); }
 .tg-tab .tg-ic { flex: none; color: var(--text-muted); }
 .tg-tab.on .tg-ic { color: var(--ink-2, var(--ink)); }
 /* Files, changes and pages in blue, as the mock has them; the terminal and the side panel's views in the ink. */
@@ -64,6 +64,9 @@
   background: none; color: var(--faint); cursor: pointer; visibility: hidden;
 }
 .tg-tab.on .tg-x, .tg-tab:hover .tg-x, .tg-tab:focus-visible .tg-x { visibility: visible; }
+/* Pressed many times a day: a few pixels more to hit than to see. */
+.tg-x { position: relative; }
+.tg-x::after { content: ""; position: absolute; inset: -3px; }
 .tg-x:hover { background: var(--hover); color: var(--ink); }
 /* A tab behind keeps no room for its ×: it comes up over the name's end under the pointer, so a shrunk tab keeps more of its name. */
 .tg-tab:not(.on) .tg-x { position: absolute; top: 50%; right: 6px; margin-top: -9px; background: var(--tg-bar-bg); box-shadow: -10px 0 8px -2px var(--tg-bar-bg); }
@@ -95,10 +98,10 @@
   border-right: 1px solid var(--line); background: none; box-shadow: none; color: var(--text-muted); font: 400 13px/1 var(--font);
 }
 .tg-bar .thr-tab:hover { background: color-mix(in srgb, var(--hover) 60%, transparent); color: var(--ink); }
-.tg-bar .thr-tab.on { background: var(--bg); color: var(--ink); font-weight: 500; box-shadow: none; }
+.tg-bar .thr-tab.on { background: var(--bg); color: var(--ink); box-shadow: none; }
 .tg-bar .thr-tab.on::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 1px; background: var(--bg); }
 .tg-bar.focus .thr-tab.on::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px; background: var(--acc); }
-.tg-bar .thr-tab:focus-visible { box-shadow: inset var(--focus-ring); }
+.tg-bar .thr-tab:focus-visible { box-shadow: inset 0 0 0 2px var(--focus-ring); }
 .tg-bar .thr-name { line-height: 16px; padding: 2px 0; }
 .tg-bar .thr-tab.on .thr-x { margin: 0 -4px 0 auto; }
 .tg-bar .thr-all { align-self: center; margin: 0 2px 0 6px; }
@@ -163,6 +166,8 @@
 .tg-div.row::after { top: 0; bottom: 0; left: -1px; width: 3px; }
 .tg-div.col::after { left: 0; right: 0; top: -1px; height: 3px; }
 .tg-div:hover::after, .tg-div[data-drag]::after, .tg-div:focus-visible::after { background: var(--accent); }
+/* Only for a pointer that stays: crossing from one pane to the other flashed a blue line. */
+.tg-div:hover:not([data-drag])::after { transition-delay: .15s; }
 /* While a seam is dragged, a page in a browser tab (a frame of its own) never takes the pointer from it. */
 body.resizing .tg-root .tg-pane { pointer-events: none; }
 
@@ -236,6 +241,12 @@ html.desktop-mac[data-band="session"] .tg-root[data-up] .tg-div { -webkit-app-re
 @property --tg-trail { syntax: "<length>"; inherits: false; initial-value: 0px; }
 .tg-root :is(.tg-area, .tg-split, .tg-cell, .tg-group, .tg-bar, .tg-trail) { --tg-lead: inherit; --tg-trail: inherit; }
 html.desktop-mac[data-band="session"] .tg-root[data-up] .tg-bar[data-lead] { padding-left: var(--tg-lead, 0px); }
+/* That room is the window's row, not the bar: it shows what the band shows (the sidebar's colour, or a backdrop through glass), and
+   the bar's own colour starts where its tabs do. Filled, its left edge ran down between the minimise and zoom lights with the
+   sidebar folded (Arun, 2026-12-16: "there is a vertical line going through the window buttons on the left side"). So the group
+   under the bar paints the page only below it, and the bar leaves its lead clear. */
+html.desktop-mac[data-band="session"] .tg-root[data-up] .tg-group { background: linear-gradient(var(--bg), var(--bg)) no-repeat 0 var(--tg-bar-h) / 100% 100%; }
+html.desktop-mac[data-band="session"] .tg-root[data-up] .tg-bar[data-lead] { background: linear-gradient(var(--tg-bar-bg), var(--tg-bar-bg)) no-repeat var(--tg-lead, 0px) 0 / 100% 100%; }
 /* The band's buttons stand over the bar's end: the room kept there is a no-drag spacer (.tg-trail), and the band draws above the
    bars, so a press on them is theirs, not a window drag (Arun, 2026-12-05: "i cannot click on these buttons !!"). */
 .tg-trail { display: none; }
@@ -311,3 +322,9 @@ html.desktop-mac[data-band="session"][data-tabs] #band-slot :is(button, a, [role
    PR side panel header button is so small"). */
 .tg-bar[data-short] .tg-tab[data-view]:not(.on) { padding: 0 13px; }
 .tg-bar[data-short] .tg-tab[data-tab="pr:pr"]:not(.on)::after { content: "PR"; margin-left: 6px; font: 500 12px/1 var(--font); color: inherit; }
+
+/* The first tab in a bar has its left edge too, like every tab's right one, wherever the bar starts: by the sidebar, or after the
+   window's buttons with the sidebar folded (Arun, 2026-12-12: "the first thread header tab card needs a left side border"). */
+.tg-tabs > .tg-tab:first-child, .tg-tabs > .thr-tabs:first-child .thr-tab:first-child { border-left: 1px solid var(--line); }
+/* The first group's row starts one pixel left, so that edge sits on the column's own left border (x of main's line), one line, not two. */
+.tg-bar[data-lead] > .tg-tabs { margin-left: -1px; }

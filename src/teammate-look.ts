@@ -40,8 +40,17 @@ export const shapeSeed = (seed: string) => seed.replace(PIN, "");
 export const pinnedColour = (seed: string): number | null => ((m) => (m ? Number(m[1]) % ALL_COLOURS.length : null))(PIN.exec(seed));
 export const withColour = (seed: string, n: number) => `${shapeSeed(seed)}~c${n}`;
 
+/**
+ * A look saved while the crew wore pixel characters ("px:<id>", 2026-12-12; Arun went back to these faces the same day): drawn as
+ * one of these faces, each character its own colour, so no two mates who wore different ones look alike.
+ */
+const PX_IDS = ["tubey", "pip", "bun", "gloop", "drop", "puff", "mochi", "boo", "scout", "jelly", "acorn", "kit", "star", "cupcake", "bubble", "dumpling"];
+export const faceSeed = (seed: string): string =>
+  ((m) => (m ? `v2:${m[1]}${m[2] ?? `~c${Math.max(0, PX_IDS.indexOf(m[1]!)) % ALL_COLOURS.length}`}` : seed))(/^px:([a-z]+)(~c\d{1,2})?$/.exec(seed));
+
 /** A teammate's colour: its mascot, its @name in the box, its name over its words. */
-export const teamColour = (seed: string) => ((p) => (p !== null ? ALL_COLOURS[p]! : isV2(seed) ? ALL_COLOURS[(hash(seed) >>> 3) % ALL_COLOURS.length]! : TEAM_COLOURS[SLOTS[(hash(seed || "Friday") >>> 3) % SLOTS.length]!]!))(pinnedColour(seed));
+export const teamColour = (look: string) => colourOf(faceSeed(look));
+const colourOf = (seed: string) => ((p) => (p !== null ? ALL_COLOURS[p]! : isV2(seed) ? ALL_COLOURS[(hash(seed) >>> 3) % ALL_COLOURS.length]! : TEAM_COLOURS[SLOTS[(hash(seed || "Friday") >>> 3) % SLOTS.length]!]!))(pinnedColour(seed));
 
 /**
  * A look for a new teammate whose colour none of the team's has, while one is free: `seed` itself when its colour is free, else

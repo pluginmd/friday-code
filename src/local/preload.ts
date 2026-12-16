@@ -165,6 +165,8 @@ contextBridge.exposeInMainWorld("fridayDesktop", {
   },
   /** How many things wait on you, on the dock icon; 0 clears it. */
   setBadge: (n: number): void => ipcRenderer.send("friday:badge", n),
+  /** How many threads work and wait on you, for the menu bar's mark (desktop-tray.ts) while this window is open. */
+  trayState: (working: number, needs: number): void => ipcRenderer.send("friday:tray-state", working, needs),
   /**
    * Friday for Chrome's folder dragged out of the window as the file itself, to drop on a browser's extensions page (Settings ›
    * Chrome): called from the tile's dragstart.

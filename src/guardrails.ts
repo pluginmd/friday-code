@@ -119,7 +119,7 @@ function keyFile(p: string, home: string): boolean {
  * what one reads goes to its provider (reported 2026-12-11: an agent listing configuration printed the relay secret). Read on
  * the whole line, so a script handed to a shell or to another language is covered as a plain `cat` is.
  */
-const OWN_KEYS = /(?:\.friday|\.friday-host\/data|Application Support\/Friday)\/(?:secret|local-key|outside-token|models\.json|github\.json|sandbox\.env|phone-key\.pem|run\/mcp-[^/\s"']+\.json|(?:data|connections|channels)\.json(?:\.[\w.-]+)?)(?![\w-])/i;
+const OWN_KEYS = /(?:\.friday|\.friday-host\/data|Application Support\/Friday)\/(?:secret|local-key|outside-token|models\.json|github\.json|gitlab\.json|sandbox\.env|phone-key\.pem|run\/mcp-[^/\s"']+\.json|(?:data|connections|channels)\.json(?:\.[\w.-]+)?)(?![\w-])/i;
 /** The folder taken whole: everything in it at once (`cat ~/.friday/*.json`), or searched or copied as one. Its working copies are projects, and theirs. */
 const OWN_FOLDER = /\.friday\/\*|\b(?:grep|egrep|rg|ag|ack|tar|zip|cp|rsync|scp|strings)\b[^|;&]*[\s"'=]~?[^\s"']*\.friday\/?(?=[\s"']|$)/i;
 const NO_OWN_KEYS = "It won't read Friday's own keys.";
@@ -139,7 +139,7 @@ export function ownKeysRefusal(name: string, input: Record<string, unknown>, at:
   return v.kind === "never" && v.why === NO_OWN_KEYS ? NO_OWN_KEYS : null;
 }
 
-const KEY_NAMES = ["secret", "local-key", "outside-token", "models.json", "github.json", "sandbox.env", "phone-key.pem", "data.json", "connections.json", "channels.json", "run/mcp-", "run/", "tailnet/"];
+const KEY_NAMES = ["secret", "local-key", "outside-token", "models.json", "github.json", "gitlab.json", "sandbox.env", "phone-key.pem", "data.json", "connections.json", "channels.json", "run/mcp-", "run/", "tailnet/"];
 /**
  * A path, already made whole (norm), as Friday's keys see it: one of the key files, the data folder or a folder of keys taken
  * whole, or neither. `open` is for a path cut at a wildcard, where what it starts is what counts (`~/.friday/sec*`). The whole-line
@@ -153,7 +153,7 @@ function ownKeyPath(p: string, home: string, open = false): "file" | "folder" | 
     if (q === root || q === `${root}/run` || q === `${root}/tailnet`) return "folder";
     if (!q.startsWith(`${root}/`)) continue;
     const rest = q.slice(root.length + 1);
-    if (/^(secret|local-key|outside-token|models\.json|github\.json|sandbox\.env|phone-key\.pem|(data|connections|channels)\.json(\.[\w.-]+)?|run\/mcp-[^/]+\.json|tailnet\/.+)$/.test(rest)) return "file";
+    if (/^(secret|local-key|outside-token|models\.json|github\.json|gitlab\.json|sandbox\.env|phone-key\.pem|(data|connections|channels)\.json(\.[\w.-]+)?|run\/mcp-[^/]+\.json|tailnet\/.+)$/.test(rest)) return "file";
     if (open && KEY_NAMES.some((n) => n.startsWith(rest))) return "file";
   }
   return null;

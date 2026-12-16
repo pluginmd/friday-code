@@ -121,32 +121,6 @@ function Embed({ s, act, sid, invite, events, lane }: { s: ArtifactSummary; act:
         <i className="art-caret" />
       </div>
     );
-  } else if (act === "edit" && mine.length && a && s.kind === "doc") {
-    body = (
-      <div className="emb-diff">
-        {mine.slice(-3).map((c) => (
-          <div key={c.id}>
-            {c.before && (
-              <p className="d-del">
-                <span>−</span>
-                <del>{c.before.slice(0, 160)}</del>
-              </p>
-            )}
-            {c.after && (
-              <p className="d-ins">
-                <span>+</span>
-                <ins>{c.after.slice(0, 160)}</ins>
-              </p>
-            )}
-          </div>
-        ))}
-      </div>
-    );
-    foot = (
-      <div className="emb-foot">
-        <span className="emb-sub">Version {a.version}</span>
-      </div>
-    );
   } else if (s.kind === "table") {
     // One clean row like a doc, the table, chart or board itself a click away (Arun, 2026-12-08: "do the same for the table and
     // chart cards"); only a question waiting on the person keeps its row of answers.

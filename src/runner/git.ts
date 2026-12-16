@@ -4,13 +4,16 @@ import { createHash, randomUUID } from "node:crypto";
 import { access, copyFile, lstat, mkdir, mkdtemp, readdir, readFile, readlink, realpath, rename, rm, rmdir, stat, symlink, unlink, utimes, writeFile } from "node:fs/promises";
 import { existsSync, lstatSync as fsLstatSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { devNull, homedir, tmpdir } from "node:os";
+import { branchForTitle } from "../workspace-model.js";
 import type { GithubLook } from "../automations.js";
 import path from "node:path";
 import nodePath from "node:path";
 import type { DiffFile } from "../types.js";
 import { mergeFeedback, parsePrUrl, type PrComment } from "../pr-feedback.js";
-import { failedChecks, tailLog, type CheckFailure } from "../pr-checks.js";
+import { failedChecks, notStarted, tailLog, type CheckFailure } from "../pr-checks.js";
 import { authEnv } from "./github.js";
+import { forgeForUrl, forgeOfRemotes } from "../forge/index.js";
+import { forgeRepoOf } from "../forge/repo.js";
 import { releaseStack, setupStack, stackFor } from "./stack.js";
 import { folderOwnDb } from "./environment.js";
 import { contains } from "../folder-key.js";
@@ -148,8 +151,12 @@ export async function toplevel(cwd: string): Promise<string> {
 const adding = new Map<string, Promise<unknown>>();
 const commonDirs = new Map<string, string>();
 function worktreeAdd(root: string, args: string[], timeout = 0): Promise<string> {
-  return worktreeChange(root, ["add", ...args], timeout);
+  // Always with a time limit: the checkout runs the repository's post-checkout hook and LFS download, and one of those stuck on
+  // the network held this repository's line (inWorktreeLine) for good, every later copy, removal and prune of it waiting behind.
+  return worktreeChange(root, ["add", ...args], timeout || worktreeAddMs());
 }
+/** How long a `worktree add` may take; a big checkout with LFS is a minute or two. FRIDAY_WORKTREE_ADD_MS is for tests. */
+const worktreeAddMs = () => Number(process.env.FRIDAY_WORKTREE_ADD_MS) || 300_000;
 /**
  * `git worktree <args>` in the same per-repository line as every add: a teammate's copy (app.ts copyFor) is made there too, and
  * so is the `worktree prune` before it, which could otherwise take a worktree another add has half made.
@@ -199,9 +206,12 @@ export async function repoInfo(cwd: string): Promise<RepoInfo | null> {
   }
   // Three independent questions: asked together, since each is a process
   // spawn and on Windows that is most of what a session start waits for.
-  const [head, branch, status, common] = await Promise.all([
-    git(cwd, ["rev-parse", "HEAD"]).then((s) => s.trim(), () => EMPTY_TREE),
-    git(cwd, ["rev-parse", "--abbrev-ref", "HEAD"]).then((s) => s.trim(), () => ""),
+  const [[head, branch], status, common] = await Promise.all([
+    // --abbrev-ref applies to the second HEAD only. An unborn branch has neither answer.
+    git(cwd, ["rev-parse", "HEAD", "--abbrev-ref", "HEAD"]).then((out) => {
+      const [sha, name] = out.trim().split(/\r?\n/);
+      return [sha!, name ?? ""] as const;
+    }, () => [EMPTY_TREE, ""] as const),
     // Tracked changes only: an untracked build output is not somebody's work in
     // progress, and treating it as one would refuse half the repos that exist.
     git(cwd, ["status", "--porcelain", "--untracked-files=no"]).then((s) => s.trim(), () => ""),
@@ -281,7 +291,9 @@ export async function trackBranch(cwd: string, name: string): Promise<void> {
 // tasks run, and Finder's .DS_Store (Arun, 2026-11-03: a teammate's changes listed `.claude/scheduled_tasks.lock`).
 // And Aider's repo map cache, which it writes at the repository's root (with --no-gitignore it no longer ignores it itself): a binary
 // sqlite folder that showed in the Diff panel and went into commits and copies (sweep, 2026-11-28).
-const OURS = /^(friday-runner\.mjs|runner\.log|\.friday\/(?!rules\.md$)|\.claude\/scheduled_tasks\.lock$|\.aider\.tags\.cache\.v\d+\/)|(^|\/)\.DS_Store$/;
+// And the folder a copy's node_modules is cloned into before it is swapped in (workspaces.ts cloneDeps): a diff taken during the
+// clone listed its 31,000 files as the thread's changes ("Files changed there: .node_modules.friday-95397/.bin/asar …", 2026-12-15).
+const OURS = /^(friday-runner\.mjs|runner\.log|\.friday\/(?!rules\.md$)|\.claude\/scheduled_tasks\.lock$|\.aider\.tags\.cache\.v\d+\/|\.node_modules\.friday-\d+\/)|(^|\/)\.DS_Store$/;
 /**
  * The pathspecs that leave Friday's own .friday/ out of a commit or a copy's patch: everything in it but rules.md, which is the repo's
  * (a rule saved in a chat travels with the team's commits; Arun, 2026-11-19: "correct the agent once ... it becomes a rule every tool
@@ -612,15 +624,30 @@ export async function startRepo(cwd: string, who: { name: string; email?: string
  * it where it is (Arun, 2026-10-26). `branch` alone is an existing branch (or origin's, which git then tracks); with `base`,
  * `branch` is a new one started from `base`.
  */
-export async function addWorktree(cwd: string, name?: string, carry = false, on?: { branch: string; base?: string }): Promise<{ path: string; branch: string; repo: RepoInfo | null; include?: () => Promise<string[]> }> {
+export interface WorktreeHow {
+  /**
+   * The thread's title: the branch is named for it, `friday/<title>-<4 hex>` (spec 32 section 3.2; workspace-model.ts branchForTitle),
+   * rather than for the tool (`friday/claude-code-1a2b3c4d`). The folder keeps its id: Claude Code keeps conversations by folder.
+   */
+  title?: string;
+  /** Each step as it starts (the workspace's live line, runner/workspaces.ts). */
+  onStep?: (step: "make" | "env" | "deps" | "ports") => void;
+}
+
+export async function addWorktree(cwd: string, name?: string, carry = false, on?: { branch: string; base?: string }, how: WorktreeHow = {}): Promise<{ path: string; branch: string; repo: RepoInfo | null; include?: () => Promise<string[]>; root: string; baseSha: string }> {
   const root = (await git(cwd, ["rev-parse", "--show-toplevel"])).trim();
-  const own = name ? slug(name) || "agent" : "";
+  // A racer's copy (no name) is made where a lane's is, never in the temp folder, which macOS and a reboot sweep (spec 32 G5).
+  const race = !name;
+  const own = name ? slug(name) || "agent" : "race";
+  const named = (id: string) => (how.title?.trim() ? branchForTitle(how.title, id, own) : `friday/${own}-${id}`);
+  how.onStep?.("make");
   // A lane's copy is a spare made ahead of time when there is one (see topUpSpares): `worktree add` is 3-9s of the attach.
   // Not for a branch of its own: a spare is cut at the folder's HEAD, on a branch of Friday's.
-  const spare = own && !on ? await takeSpare(root, own) : null;
+  const spare = !race && !on ? await takeSpare(root, named) : null;
   const id = spare?.id ?? randomUUID().slice(0, 8);
-  const dir = spare?.dir ?? (own ? path.join(worktreeRoot(), `${slug(path.basename(root)) || "repo"}-${id}`) : path.join(tmpdir(), `friday-race-${id}`));
-  const branch = on?.branch ?? (own ? `friday/${own}-${id}` : `friday/race-${id}`);
+  const dir = spare?.dir ?? path.join(worktreeRoot(), `${slug(path.basename(root)) || "repo"}-${id}`);
+  const branch = on?.branch ?? spare?.branch ?? named(id);
+  const baseSha = (await git(root, ["rev-parse", "HEAD"]).catch(() => "")).trim();
   if (on) await worktreeAdd(root, on.base ? ["-q", "-b", on.branch, dir, on.base] : ["-q", dir, on.branch], 120_000);
   else if (!spare) await worktreeAdd(root, ["-q", "-b", branch, dir, "HEAD"]);
   if (carry) {
@@ -631,6 +658,7 @@ export async function addWorktree(cwd: string, name?: string, carry = false, on?
   // Carried from a lane's own copy, whose node_modules is a link: `node_modules/` doesn't match a link, so the carry wrote it
   // here as a file (with Git for Windows' symlinks off) and the link below couldn't be made. It goes, and the link is to
   // the real folder, which outlives the copy it was found through.
+  how.onStep?.("deps");
   const modules = path.join(root, "node_modules");
   const link = path.join(dir, "node_modules");
   if (!(await lstat(link).then((s) => s.isDirectory(), () => true))) await unlink(link).catch(() => rmdir(link)).catch(() => {});
@@ -643,10 +671,15 @@ export async function addWorktree(cwd: string, name?: string, carry = false, on?
   // What git leaves behind that the app needs to run: `.env` and the like. Never in the way of the copy being made. The
   // `.env` files are found by directory reads that skip what git ignores, done here; what a `.worktreeinclude` names takes a walk of every ignored
   // file (all of node_modules, 3-7s), so that is handed back to run once the lane is there, and only its first turn waits.
+  how.onStep?.("env");
   const listed = await access(path.join(root, ".worktreeinclude")).then(() => true, () => false);
   // Its own ports and database (stack.ts), made with the env files it was given, so its app never runs into another copy's.
   const stack = (env: string[]) => setupStack(root, dir, env, { ownDb: folderOwnDb(root) }).catch(() => undefined);
-  if (!listed) await stack(await copyIncluded(root, dir).catch(() => [] as string[]));
+  if (!listed) {
+    const envs = await copyIncluded(root, dir).catch(() => [] as string[]);
+    how.onStep?.("ports");
+    await stack(envs);
+  }
   // The same folder inside the copy, if the agent was started from a subfolder.
   // Asked of git rather than worked out from two paths: on Windows the root and
   // the temp directory come back in different spellings of the same place, and
@@ -662,8 +695,8 @@ export async function addWorktree(cwd: string, name?: string, carry = false, on?
   const home = top?.length === 3 && path.basename(top[2]!) === ".git" ? path.dirname(top[2]!) : top?.[0];
   const repo = top?.length === 3 ? { root: top[0]!, home: home!, head: top[1]!, branch, dirty: false } : await repoInfo(at);
   // The next spare, once this copy is made: never beside the carry, which is what this attach is waiting on.
-  if (own) void topUpSpares(root);
-  return { path: at, branch, repo, ...(listed ? { include: async () => {
+  if (!race) void topUpSpares(root);
+  return { path: at, branch, repo, root, baseSha, ...(listed ? { include: async () => {
           const got = await copyIncluded(root, dir);
           await stack(got);
           return got;
@@ -763,7 +796,7 @@ function topUpSpares(root: string): Promise<void> {
 }
 
 /** A spare for a lane, on the lane's own branch at the folder's HEAD. Null when there is none, or it can't be used. */
-async function takeSpare(root: string, own: string): Promise<{ id: string; dir: string } | null> {
+async function takeSpare(root: string, named: (id: string) => string): Promise<{ id: string; dir: string; branch: string } | null> {
   // One still being made (a second tool brought within seconds of the first) is waited for rather than raced with another
   // `worktree add`; bounded, so a stuck one falls back to a copy of its own. Whoever resumes first takes it, the rest find none.
   if (findingTop.size) await Promise.all(findingTop);
@@ -780,9 +813,10 @@ async function takeSpare(root: string, own: string): Promise<{ id: string; dir: 
     const [head, mark] = await Promise.all([git(root, ["rev-parse", "HEAD"]).then((o) => o.trim()), spareMark(s.dir)]);
     // Nothing is in a spare to lose: it was made clean and nobody has had it since.
     if (head !== s.head) await git(s.dir, ["reset", "-q", "--hard", head]);
-    await git(s.dir, ["checkout", "-q", "-b", `friday/${own}-${s.id}`]);
+    const branch = named(s.id);
+    await git(s.dir, ["checkout", "-q", "-b", branch]);
     await rm(mark, { force: true });
-    return s;
+    return { ...s, branch };
   } catch {
     void dropWorktree(s.dir, true).catch(() => {});
     return null;
@@ -985,6 +1019,11 @@ const lstatSync = (p: string): boolean => {
   }
 };
 
+/** What runs before one of Friday's copies goes (runner/workspaces.ts: the repo's teardown, and its record said gone or parked). */
+let beforeGone: ((dir: string, how: "dropped" | "parked") => Promise<void>) | null = null;
+export const onWorktreeGone = (fn: (dir: string, how: "dropped" | "parked") => Promise<void>): void => void (beforeGone = fn);
+const goneHook = (dir: string, how: "dropped" | "parked") => (beforeGone ? beforeGone(dir, how).catch(() => {}) : Promise.resolve());
+
 export async function dropWorktree(dir: string, force: boolean | "committed" = true): Promise<boolean> {
   const real = ownTop(dir);
   if (!real) return false;
@@ -994,14 +1033,16 @@ export async function dropWorktree(dir: string, force: boolean | "committed" = t
     // commits on no branch at all, keep it.
     if (s && (s.dirty || (s.ahead && (force === false || s.branch === "HEAD" || !s.branch)))) return false;
   }
+  await goneHook(real, "dropped");
   // Its own ports freed and its database copy dropped (stack.ts), before the folder goes.
   await releaseStack(real).catch(() => undefined);
   // Take the link to the shared dependencies out first, as a link and never
   // recursively, so removing the tree cannot reach into the real ones. If it
   // will not come out, the checkout stays: a leftover folder costs nothing, a
   // deleted node_modules costs an install.
+  // A folder of its own there (spec 32's copy-on-write clone, or an install it ran) is the copy's and goes with it.
   const link = path.join(real, "node_modules");
-  if (await lstat(link).then(() => true, () => false)) {
+  if (await lstat(link).then((s) => s.isSymbolicLink(), () => false)) {
     await unlink(link).catch(() => rmdir(link)).catch(() => {});
     if (await lstat(link).then(() => true, () => false)) return false;
   }
@@ -1115,6 +1156,7 @@ export async function parkLane(dir: string, bytes = 0): Promise<"parked" | "not-
       if (st?.isFile() && st.size < INCLUDE_MAX_BYTES) env[rel] = await readFile(path.join(top, rel), "utf8");
     }
     const rec: ParkedLane = { dir: top, branch, head, root, common, at: Date.now(), bytes, made: await madeHere(top), env };
+    await goneHook(top, "parked");
     await mkdir(parkedRoot(), { recursive: true });
     await writeFile(parkedFile(top), JSON.stringify(rec, null, 2), { mode: 0o600 });
     const undo = async () => {
@@ -1161,14 +1203,18 @@ export async function restoreLane(dir: string, copyOf?: string): Promise<string 
       // Cleared without a record: its branch, `friday/<name>-<id>`, by the id at the end of its folder's name.
       const id = /-([0-9a-f]{8})$/.exec(top)?.[1];
       const from = await git(copyOf, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).then((s) => path.resolve(s.trim()), () => "");
-      const refs = id && from ? (await git(from, ["for-each-ref", "--format=%(refname:short)", `refs/heads/friday/*-${id}`]).catch(() => "")).split("\n").filter(Boolean) : [];
+      const refsLike = async (tail: string) => (id && from ? (await git(from, ["for-each-ref", "--format=%(refname:short)", `refs/heads/friday/*-${tail}`]).catch(() => "")).split("\n").filter(Boolean) : []);
+      // Or a workspace's, named for its thread with the id's first four (spec 32, `friday/<title>-1a2b`): a worktree removed from its
+      // sheet never came back, and the next message to its thread sat on "Thinking" in a folder that wasn't there (the review walk).
+      let refs = await refsLike(id ?? "");
+      if (!refs.length && id) refs = await refsLike(id.slice(0, 4));
       if (refs.length === 1) {
         const root = path.basename(from) === ".git" ? path.dirname(from) : from;
         rec = { dir: top, branch: refs[0]!, head: "", root, common: from, at: 0, bytes: 0, made: true, env: {} };
       }
     }
     if (!rec) return null;
-    await git(rec.root, ["worktree", "prune"]).catch(() => "");
+    await inWorktreeLine(rec.root, () => git(rec.root, ["worktree", "prune"])).catch(() => "");
     await mkdir(path.dirname(top), { recursive: true });
     await worktreeAdd(rec.root, ["-q", top, rec.branch], 120_000).catch((e: Error) => {
       throw new Error(`Couldn't bring back its folder on ${rec!.branch}: ${e.message}`);
@@ -2277,7 +2323,7 @@ export function githubSlug(remote: string): string | null {
 }
 
 /** Where this folder would push to, for saying so before anyone presses the button. */
-export async function remoteOf(cwd: string): Promise<{ url: string; github: string | null; branch: string; base?: string }> {
+export async function remoteOf(cwd: string): Promise<{ url: string; github: string | null; branch: string; base?: string; forge?: { kind: "gitlab" | "bitbucket"; host: string; project: string } }> {
   const url = (await git(cwd, ["remote", "get-url", "origin"]).catch(() => "")).trim();
   const branch = (await git(cwd, ["rev-parse", "--abbrev-ref", "HEAD"]).catch(() => "")).trim();
   // Credentials in a remote URL are the one thing here that must never reach a browser. Up to the last "@" before the path:
@@ -2285,7 +2331,12 @@ export async function remoteOf(cwd: string): Promise<{ url: string; github: stri
   const safe = url.replace(/\/\/[^/]*@/, "//");
   // origin's own default branch, where it says one (origin/HEAD): what a pull request goes into.
   const base = url ? await git(cwd, ["symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"]).then((x) => x.trim().replace(/^origin\//, ""), () => "") : "";
-  return { url: safe, github: githubSlug(url), branch: branch === "HEAD" ? "" : branch, ...(base ? { base } : {}) };
+  // A url.<x>.insteadOf (a mirror, a local copy) rewrites what get-url says: the repository on GitHub is the one configured.
+  const configured = url ? (await git(cwd, ["config", "--get", "remote.origin.url"]).catch(() => "")).trim() : "";
+  const github = githubSlug(url) ?? (url ? githubSlug(configured) : null);
+  // A host that isn't GitHub: said beside it, so a merge request can be opened and read from here (forge/).
+  const other = github ? null : url ? await forgeRepoOf(url).then((f) => f ?? forgeRepoOf(configured), () => null) : null;
+  return { url: safe, github, branch: branch === "HEAD" ? "" : branch, ...(base ? { base } : {}), ...(other ? { forge: other } : {}) };
 }
 
 export interface Published {
@@ -2340,17 +2391,34 @@ export async function publish(cwd: string, opts: { pr: boolean; title: string; b
   if (!opts.pr) return { branch, pushed: true };
   const onto = { base };
 
-  const slug = githubSlug(remote);
-  // The body goes through a file: a session's account of itself can run past what a command line holds (32 K characters
-  // on Windows), and that failed silently. And gh's own reason for not opening the pull request is kept, so the person
-  // reads why (not signed in, gh not installed, the base branch missing) instead of just getting GitHub's page.
+  // Which host it is on decides who opens the pull request: gh for GitHub (a GitHub remote, or one no other host claims), the
+  // host's API for GitLab (forge/). GitHub's way is exactly as it was, below in githubCreate.
+  const configured = (await git(root, ["config", "--get", "remote.origin.url"]).catch(() => "")).trim();
+  const { forge, remote: named } = await forgeOfRemotes([remote, configured]);
+  const made = await forge.create({ cwd: root, remote: named, branch, base, title: opts.title, body: opts.body ?? "", ...(opts.draft ? { draft: true } : {}) });
+  const { url: created, why } = made;
+  if (created) return { branch, pushed: true, ...onto, prUrl: created, prCreated: true };
+  const compare = forge.newChangeUrl(named, base, branch);
+  if (!compare) return { branch, pushed: true, ...onto, ...(why ? { prError: why } : {}) };
+  return { branch, pushed: true, ...onto, prUrl: compare, prCreated: false, ...(why ? { prError: why } : {}) };
+}
+
+/**
+ * `gh pr create` for a branch that is pushed, as GitHub's driver opens one (forge/github.ts). The body goes through a file: a session's
+ * account of itself can run past what a command line holds (32 K characters on Windows), and that failed silently. And gh's own reason
+ * for not opening the pull request is kept, so the person reads why (not signed in, gh not installed, the base branch missing) instead
+ * of just getting GitHub's page.
+ */
+export async function githubCreate(i: { cwd: string; branch: string; base: string; title: string; body: string; draft?: boolean }): Promise<{ url: string | null; why: string }> {
+  const { branch, base } = i;
+  const root = i.cwd;
   const bodyFile = path.join(tmpdir(), `friday-pr-${randomUUID()}.md`);
-  await writeFile(bodyFile, opts.body ?? "");
+  await writeFile(bodyFile, i.body);
   const auth = await authEnv();
-  const { url: created, why } = await new Promise<{ url: string | null; why: string }>((resolve) => {
+  return new Promise<{ url: string | null; why: string }>((resolve) => {
     execFile(
       "gh",
-      ["pr", "create", "--head", branch, "--base", base, "--title", opts.title.slice(0, 250), "--body-file", bodyFile, ...(opts.draft ? ["--draft"] : [])],
+      ["pr", "create", "--head", branch, "--base", base, "--title", i.title.slice(0, 250), "--body-file", bodyFile, ...(i.draft ? ["--draft"] : [])],
       { cwd: root, timeout: 60_000, env: { ...process.env, ...auth, GH_PROMPT_DISABLED: "1" }, windowsHide: true },
       (err, stdout, stderr) => {
         const out = `${stdout}\n${stderr}`;
@@ -2361,9 +2429,6 @@ export async function publish(cwd: string, opts: { pr: boolean; title: string; b
       },
     );
   }).finally(() => rm(bodyFile, { force: true }).catch(() => {}));
-  if (created) return { branch, pushed: true, ...onto, prUrl: created, prCreated: true };
-  if (!slug) return { branch, pushed: true, ...onto, ...(why ? { prError: why } : {}) };
-  return { branch, pushed: true, ...onto, prUrl: `https://github.com/${slug}/compare/${encodeURIComponent(base)}...${encodeURIComponent(branch)}?expand=1`, prCreated: false, ...(why ? { prError: why } : {}) };
 }
 
 export async function gh(cwd: string, args: string[]): Promise<string> {
@@ -2377,8 +2442,13 @@ export async function gh(cwd: string, args: string[]): Promise<string> {
   });
 }
 
-/** What reviewers have said on a pull request, through the gh this machine is already logged in with. */
+/** What reviewers have said on a pull request, on whichever host it is (forge/). */
 export async function prFeedback(cwd: string, prUrl: string): Promise<{ comments: PrComment[] } | { error: string }> {
+  return (await forgeForUrl(prUrl)).feedback({ cwd }, prUrl);
+}
+
+/** What reviewers have said on a pull request, through the gh this machine is already logged in with. GitHub's: forge/github.ts. */
+export async function githubFeedback(cwd: string, prUrl: string): Promise<{ comments: PrComment[] } | { error: string }> {
   const ref = parsePrUrl(prUrl);
   if (!ref) return { error: "That isn't a GitHub pull request link." };
   try {
@@ -2396,6 +2466,11 @@ export async function prFeedback(cwd: string, prUrl: string): Promise<{ comments
  * whether it can be merged. Read-only. The answer is `gh`'s own JSON, which the server turns into the board's words.
  */
 export async function prStatusJson(cwd: string, prUrl: string): Promise<Record<string, unknown> | { error: string }> {
+  return (await forgeForUrl(prUrl)).statusJson({ cwd }, prUrl);
+}
+
+/** GitHub's `prStatusJson`: forge/github.ts. */
+export async function githubStatusJson(cwd: string, prUrl: string): Promise<Record<string, unknown> | { error: string }> {
   if (!parsePrUrl(prUrl)) return { error: "That isn't a GitHub pull request link." };
   try {
     return JSON.parse(await gh(cwd, ["pr", "view", prUrl, "--json", "state,isDraft,reviewDecision,statusCheckRollup,mergeable,mergeStateStatus,mergedAt,headRefOid"]));
@@ -2410,6 +2485,11 @@ const PR_DETAIL_FIELDS = "number,title,body,url,state,isDraft,author,baseRefName
 
 /** One pull request in full, through the person's own `gh`: read-only, like prStatusJson. */
 export async function prDetailJson(cwd: string, prUrl: string): Promise<Record<string, unknown> | { error: string }> {
+  return (await forgeForUrl(prUrl)).detailJson({ cwd }, prUrl);
+}
+
+/** GitHub's `prDetailJson`: forge/github.ts. */
+export async function githubDetailJson(cwd: string, prUrl: string): Promise<Record<string, unknown> | { error: string }> {
   if (!parsePrUrl(prUrl)) return { error: "That isn't a GitHub pull request link." };
   try {
     const j = JSON.parse(await gh(cwd, ["pr", "view", prUrl, "--json", PR_DETAIL_FIELDS])) as Record<string, unknown>;
@@ -2429,6 +2509,11 @@ export async function prDetailJson(cwd: string, prUrl: string): Promise<Record<s
  * its link. `pending` says how many are still running, so "nothing failed" can be told from "nothing finished".
  */
 export async function prFailures(cwd: string, prUrl: string): Promise<{ failures: CheckFailure[]; pending: number } | { error: string }> {
+  return (await forgeForUrl(prUrl)).failures({ cwd }, prUrl);
+}
+
+/** GitHub's `prFailures`: forge/github.ts. */
+export async function githubFailures(cwd: string, prUrl: string): Promise<{ failures: CheckFailure[]; pending: number } | { error: string }> {
   if (!parsePrUrl(prUrl)) return { error: "That isn't a GitHub pull request link." };
   try {
     // gh exits 8 when any check failed, which is the usual case here: the JSON is still on stdout.
@@ -2440,6 +2525,18 @@ export async function prFailures(cwd: string, prUrl: string): Promise<{ failures
       if (!f.runId || !f.jobId) continue;
       const log = await gh(cwd, ["run", "view", f.runId, "--job", f.jobId, "--log-failed"]).catch(() => "");
       if (log.trim()) f.log = tailLog(log);
+      // No log: a job GitHub never started (failed payments, a spending limit) says so only in its annotations.
+      else {
+        const pr = parsePrUrl(prUrl)!;
+        const raw = await gh(cwd, ["api", `repos/${pr.owner}/${pr.repo}/check-runs/${f.jobId}/annotations`]).catch(() => "");
+        let said: string | null = null;
+        try {
+          said = notStarted(JSON.parse(raw || "[]"));
+        } catch {
+          /* annotations unreadable: the failure is handed over as it was */
+        }
+        if (said) f.notRun = said;
+      }
     }
     return { failures, pending };
   } catch (e) {

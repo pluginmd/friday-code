@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useKeyAction } from "./keybindings/runtime.js";
 import { createPortal } from "react-dom";
 import { Icon } from "./icons.js";
 
 /**
  * ⌘F in a session's chat (Arun, 2026-11-03, after Orca's find bar): what the chat shows, found as you type, the matches lit
- * where they are and stepped through with Enter and Shift+Enter, kept up to date as replies stream in. Only what is on screen
- * is searched, so a match is always somewhere you can see once it's scrolled to: a folded step's insides aren't, and with the
- * chat filtered to one agent, only that agent's messages are. Escape closes it and puts focus back where it was.
+ * where they are and stepped through with Enter and Shift+Enter, kept up to date as replies stream in. What the chat shows is
+ * searched, and a past turn's steps too, in a closed tool card or not drawn in full yet (run-line.tsx FoundSteps): stepped to, they open
+ * (Arun, 2026-12-12: "It is hard to search for things in the past turns"). With the chat filtered to one agent, only that
+ * agent's messages are. Escape closes it and puts focus back where it was.
  *
  * The matches are painted with the CSS Custom Highlight API, so the chat's own elements are never touched or re-rendered.
  * The terminal and the editor keep their own ⌘F.
@@ -30,9 +32,13 @@ export function findIn(root: HTMLElement, needle: string): Range[] {
     acceptNode: (t) => {
       const p = t.parentElement;
       if (!p || !t.nodeValue?.trim()) return NodeFilter.FILTER_REJECT;
-      if (p.closest("script, style, textarea, [hidden], [aria-hidden='true'], .chat-find")) return NodeFilter.FILTER_REJECT;
+      if (p.closest("script, style, textarea, [aria-hidden='true'], .chat-find")) return NodeFilter.FILTER_REJECT;
+      // Hidden until found (a closed turn's steps): searched, and opened when stepped to (reveal). Any other hidden text is not.
+      const hid = p.closest("[hidden]");
+      const findable = hid?.getAttribute("hidden") === "until-found";
+      if (hid && !findable) return NodeFilter.FILTER_REJECT;
       // Not drawn (inside a fold, display: none): nothing a match could be scrolled to.
-      if (!p.getClientRects().length) return NodeFilter.FILTER_REJECT;
+      if (!findable && !p.getClientRects().length) return NodeFilter.FILTER_REJECT;
       return NodeFilter.FILTER_ACCEPT;
     },
   });
@@ -48,6 +54,28 @@ export function findIn(root: HTMLElement, needle: string): Range[] {
   return out;
 }
 
+/** Tells the chat's scroll box (conversation.tsx) that the view was moved on purpose: it stops following the newest line. */
+const hold = (el: Element | null | undefined) => el?.closest("[data-scroll-root]")?.dispatchEvent(new Event("friday:feed-hold"));
+
+/** Scrolls a match into view; one in a closed turn's steps opens them first (the browser's own beforematch, as its find does). */
+export function reveal(r: Range, behavior: ScrollBehavior = "auto"): void {
+  const p = r.startContainer.parentElement;
+  hold(p);
+  // In a closed tool card (the kit's, inert while closed): each card around it opens, the outermost first, as a press on its head would.
+  const shut: HTMLElement[] = [];
+  for (let b = p?.closest<HTMLElement>(".ui-tclc__body[inert]"); b; b = b.parentElement?.closest<HTMLElement>(".ui-tclc__body[inert]") ?? null) shut.unshift(b);
+  for (const b of shut) b.parentElement?.querySelector<HTMLElement>(":scope > button[aria-expanded='false']")?.click();
+  if (shut.length) return void requestAnimationFrame(() => p?.scrollIntoView({ block: "center", behavior }));
+  const hid = p?.closest<HTMLElement>('[hidden="until-found"]');
+  if (hid) {
+    hid.dispatchEvent(new Event("beforematch", { bubbles: true }));
+    // Opened on the next draw: the turn's line is what there is to scroll to now.
+    const line = hid.parentElement?.parentElement ?? null;
+    return void requestAnimationFrame(() => (line?.isConnected ? line : p)?.scrollIntoView({ block: "center", behavior }));
+  }
+  p?.scrollIntoView({ block: "center", behavior });
+}
+
 /**
  * Mounted in each chat column (Activity.tsx, beside the message box): ⌘F opens the one whose column has focus, or the main one
  * when focus is nowhere in particular.
@@ -56,19 +84,20 @@ export function ChatFind({ primary }: { primary: boolean }) {
   const anchor = useRef<HTMLSpanElement>(null);
   const [open, setOpen] = useState(false);
   const column = () => anchor.current?.closest(".composer-dock")?.parentElement ?? null;
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const mod = /Mac|iPhone|iPad/.test(navigator.platform) ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
-      if (!mod || e.shiftKey || e.altKey || e.key.toLowerCase() !== "f") return;
+  // Caught on the way down: the message box's own keys stop it on the way back up. A column that isn't the one the key is for says
+  // so (false), and the next column's gets it.
+  useKeyAction(
+    "chat.find",
+    (e) => {
       const col = column();
       const focus = document.activeElement;
       // The terminal and the editor find in themselves.
-      if (focus?.closest(".xterm, .cm-editor, .monaco-editor")) return;
+      if (focus?.closest(".xterm, .cm-editor, .monaco-editor")) return false;
       const mine = !!col && !!focus && col.contains(focus);
       // Focus in no chat at all (the sidebar, the page): the main chat's.
       const nowhere = !focus || focus === document.body || (!focus.closest("[data-scroll-root]") && !focus.closest(".composer-dock"));
-      if (!mine && !(primary && nowhere)) return;
-      if (!col?.querySelector("[data-scroll-root]")) return;
+      if (!mine && !(primary && nowhere)) return false;
+      if (!col?.querySelector("[data-scroll-root]")) return false;
       e.preventDefault();
       if (open) document.querySelector<HTMLInputElement>(".chat-find input")?.select();
       else {
@@ -76,11 +105,9 @@ export function ChatFind({ primary }: { primary: boolean }) {
         dispatchEvent(new CustomEvent("friday:feed-from", { detail: 0 }));
         setOpen(true);
       }
-    };
-    // Caught on the way down: the message box's own keys stop it on the way back up.
-    addEventListener("keydown", onKey, true);
-    return () => removeEventListener("keydown", onKey, true);
-  }, [primary, open]);
+    },
+    { phase: "capture" },
+  );
   return <span ref={anchor} hidden>{open && <FindBar column={column} onClose={() => setOpen(false)} />}</span>;
 }
 
@@ -91,6 +118,10 @@ function FindBar({ column, onClose }: { column: () => HTMLElement | null; onClos
   // Bumped by every search, so the lit matches follow the chat even when their number stays the same.
   const [found, setFound] = useState(0);
   const ranges = useRef<Range[]>([]);
+  // The match last scrolled to, kept in view a moment while the turns around it are drawn in full (feed.tsx RunSketch) and the
+  // chat moves under it.
+  const atRef = useRef(0);
+  const holdUntil = useRef(0);
   const searched = useRef("");
   const input = useRef<HTMLInputElement>(null);
   const back = useRef<Element | null>(document.activeElement);
@@ -126,10 +157,20 @@ function FindBar({ column, onClose }: { column: () => HTMLElement | null; onClos
     setCount(ranges.current.length);
     setFound((n) => n + 1);
     // A new search starts at its first match, in view; the same one again, after the chat changed, stays where it was.
+    // Fresh until it first finds something: the chat can still be drawing what it searches (opened back to its start by ⌘F).
     const fresh = searched.current !== q;
-    searched.current = q;
-    if (fresh) ranges.current[0]?.startContainer.parentElement?.scrollIntoView({ block: "center" });
-    setAt((a) => (fresh ? 0 : Math.min(a, Math.max(0, ranges.current.length - 1))));
+    if (ranges.current.length || !q.trim()) searched.current = q;
+    // In view: one in a closed turn's steps, its turn (opened only when stepped to with Enter).
+    const next = fresh ? 0 : Math.min(atRef.current, Math.max(0, ranges.current.length - 1));
+    atRef.current = next;
+    if (fresh) holdUntil.current = Date.now() + 1500;
+    if (fresh || Date.now() < holdUntil.current)
+      ((p) => {
+        if (!p) return;
+        hold(p);
+        (p.closest('[hidden="until-found"]')?.parentElement?.parentElement ?? p).scrollIntoView({ block: "center" });
+      })(ranges.current[next]?.startContainer.parentElement);
+    setAt(next);
   }, [q]);
 
   // Again as the chat changes (a reply streaming in, a step folding): what it shows now is what's found.
@@ -159,8 +200,10 @@ function FindBar({ column, onClose }: { column: () => HTMLElement | null; onClos
     const all = ranges.current;
     if (!all.length) return;
     const next = (at + step + all.length) % all.length;
+    atRef.current = next;
+    holdUntil.current = Date.now() + 1500;
     setAt(next);
-    all[next]!.startContainer.parentElement?.scrollIntoView({ block: "center", behavior: "smooth" });
+    reveal(all[next]!, "smooth");
   };
   const close = () => {
     onClose();

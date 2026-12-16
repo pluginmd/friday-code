@@ -142,6 +142,8 @@ export class CrewHomeKeeper {
   private downSaid: number | null = null;
   private downSince: number | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
+  /** A crew is being taken in here now (its home isn't "here" until it is whole). */
+  private taking = false;
 
   constructor(private readonly d: CrewHomeDeps) {}
 
@@ -158,10 +160,11 @@ export class CrewHomeKeeper {
       } catch {
         // A broken record: the crew is here, as it always was before moves.
       }
-      // Cut off in the middle of a move by a restart: the crew wasn't started there yet unless it says so (resolved on the next
-      // look by asking the host, recover).
+      // Cut off in the middle of a move by a restart: the crew wasn't started there yet unless it says so (resolved by asking the
+      // host, recover: now, and on every tick while the host is out of reach).
       this.cached = h;
       this.loading = null;
+      if (h.where === "moving" || h.where === "back") void Promise.resolve().then(() => this.recover()).catch(() => {});
       return h;
     })());
   }
@@ -177,6 +180,45 @@ export class CrewHomeKeeper {
     if ("error" in next) throw new Error(next.error);
     await this.set(next);
     return next;
+  }
+
+  /** What the host says of the crew it holds, or null when it can't be asked. */
+  private async askState(hostId: string): Promise<{ where?: string; id?: string; busy?: boolean } | null> {
+    try {
+      return await this.callJson<{ where?: string; id?: string; busy?: boolean }>(hostId, "/api/crew/move/state", { ms: 15_000 });
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * A move or a bring-back cut off (Friday quit or restarted in the middle) is settled by asking the host which side has the
+   * crew. Never guesses: a host that can't be asked, or is still taking the crew in, leaves it as it is to be asked again.
+   */
+  async recover(): Promise<void> {
+    if (this.running && !this.running.done) return;
+    const h = await this.home();
+    if (h.where !== "moving" && h.where !== "back") return;
+    const there = await this.askState(h.host.id);
+    if (!there || there.busy) return;
+    const has = there.where === "here" && there.id === h.id;
+    try {
+      if (h.where === "moving") {
+        if (has) {
+          await this.step({ type: "moved", at: Date.now() });
+          this.d.log?.(`[crew home] recovered: the crew is running on ${h.host.label}`);
+        } else {
+          await this.step({ type: "move-failed" });
+          await this.d.pause(h.wasPaused).catch(() => {});
+          this.d.log?.(`[crew home] recovered: ${h.host.label} never took the crew, it stays here`);
+        }
+      } else if (has) {
+        await this.step({ type: "back-failed" });
+        this.d.log?.(`[crew home] recovered: the crew is still on ${h.host.label}`);
+      }
+    } catch {
+      // The home moved on while the host was being asked.
+    }
   }
 
   /** Whether the crew runs on this computer now: what every crew clock and queue asks (app.ts). */
@@ -361,8 +403,15 @@ export class CrewHomeKeeper {
           took = await this.callJson<{ ok: boolean; mates: number }>(hostId, "/api/crew/move/in", { raw });
         } catch (e) {
           // The answer lost (a timeout on a big crew): the host says whether it took this move.
-          const there = await this.callJson<{ id?: string; where?: string }>(hostId, "/api/crew/move/state").catch(() => null);
-          if (there?.id !== job.id || there.where !== "here") throw e;
+          const there = await this.askState(hostId);
+          // Can't tell, or still taking it in: never run it here again while the host might also run it. It stays "moving" and is
+          // settled by asking again (recover).
+          if (!there || there.busy) {
+            started = true;
+            this.fail(job, `Couldn't tell whether ${got.ref.label} took the crew (${(e as Error).message}). It stays held here, and Friday will check again and put it right.`);
+            return;
+          }
+          if (there.id !== job.id || there.where !== "here") throw e;
           took = { ok: true };
         }
         started = !!took?.ok;
@@ -385,13 +434,13 @@ export class CrewHomeKeeper {
   back(): MoveJob | { error: string } {
     if (this.running && !this.running.done) return this.running;
     const h = this.cached;
-    if (!h || h.where !== "host") return { error: "The crew isn't on another computer." };
+    if (!h || (h.where !== "host" && h.where !== "back")) return { error: "The crew isn't on another computer." };
     const job = this.newJob("back", h.host);
     this.running = job;
     void (async () => {
       const v = (await this.d.hosts?.list().catch(() => [] as HostView[]))?.find((x) => x.id === h.host.id);
       if (!v || v.link !== "up") return this.fail(job, `${h.host.label} isn't reachable right now, so its crew can't be stopped there. Bringing it back now would run it twice: try again once it's online.`);
-      await this.step({ type: "back", at: Date.now() });
+      if (h.where === "host") await this.step({ type: "back", at: Date.now() });
       let snap: CrewSnapshot;
       try {
         const r = await this.d.hosts!.call(h.host.id, "/api/crew/move/out", { body: JSON.stringify({ id: h.id, to: this.d.machine() }), type: "application/json", ms: 10 * 60_000 });
@@ -407,7 +456,9 @@ export class CrewHomeKeeper {
       try {
         await this.takeIn(snap, { local: true });
       } catch (e) {
-        // Stopped there, not started here: said plainly, with the crew's data safe on both computers.
+        // Stopped there, not started here: said plainly, with the crew's data safe on both computers. Home goes back to "host" so
+        // it can be tried again (the host hands it over again from where it stopped).
+        await this.step({ type: "back-failed" }).catch(() => {});
         return this.fail(job, `It stopped on ${h.host.label} but couldn't start here: ${(e as Error).message}. Its data is still there; try again.`);
       }
       this.mark(job, "send", "done");
@@ -428,6 +479,15 @@ export class CrewHomeKeeper {
       const ok = nextHome(cur, { type: "came", from: s.from.name, id: s.id, at: Date.now() });
       if ("error" in ok) throw new Error(ok.error);
     } else if (cur.where !== "back") throw new Error("The crew isn't on its way back.");
+    this.taking = !o.local;
+    try {
+      return await this.takeInNow(s, o, cur);
+    } finally {
+      this.taking = false;
+    }
+  }
+
+  private async takeInNow(s: CrewSnapshot & { plan?: { map: Record<string, string | null> }; paused?: boolean }, o: { local?: boolean }, cur: CrewHome): Promise<{ mates: number }> {
     await this.d.pause(true);
     await this.d.stopAll().catch(() => {});
     const before = new Set(await this.d.teammates.sessions());
@@ -482,15 +542,17 @@ export class CrewHomeKeeper {
   /** The host's side of bringing it back: stopped here, then handed over; its home then says where it went. */
   async giveBack(b: { id?: unknown; to?: unknown }): Promise<Buffer> {
     const h = await this.home();
-    if (h.where !== "here") throw new Error("This computer isn't running that crew.");
-    if (typeof b.id === "string" && h.came && h.came.id !== b.id) throw new Error("This computer is running a crew from another move.");
+    // Already handed over once and the take-in on the other side failed: it is stopped here, data intact, handed over again.
+    if (h.where !== "here" && h.where !== "gone") throw new Error("This computer isn't running that crew.");
+    if (typeof b.id === "string" && h.where === "here" && h.came && h.came.id !== b.id) throw new Error("This computer is running a crew from another move.");
     const paused = await this.d.teammates.paused();
     await this.d.pause(true);
     await this.d.stopAll().catch(() => {});
     // The folders mapped on the way here, mapped back (a skipped one stays off the lists).
-    const back = Object.fromEntries(Object.entries(h.came?.map ?? {}).flatMap(([from, to]) => (to ? [[to, from]] : [])));
-    const snap = await this.snapshot(h.came?.id ?? moveId(), { paused, plan: { map: back } } as Partial<CrewSnapshot>);
-    await this.step({ type: "left", to: typeof b.to === "string" ? b.to.slice(0, 80) : "your other computer", at: Date.now() });
+    const came = h.where === "here" ? h.came : undefined;
+    const back = Object.fromEntries(Object.entries(came?.map ?? {}).flatMap(([from, to]) => (to ? [[to, from]] : [])));
+    const snap = await this.snapshot(came?.id ?? (typeof b.id === "string" ? b.id : moveId()), { paused, plan: { map: back } } as Partial<CrewSnapshot>);
+    if (h.where === "here") await this.step({ type: "left", to: typeof b.to === "string" ? b.to.slice(0, 80) : "your other computer", at: Date.now() });
     return packSnapshot(snap);
   }
 
@@ -498,6 +560,7 @@ export class CrewHomeKeeper {
 
   async tick(now = Date.now()): Promise<void> {
     const h = await this.home();
+    if (h.where === "moving" || h.where === "back") await this.recover();
     if (h.where !== "host") {
       this.downSince = null;
       return;
@@ -560,7 +623,7 @@ export class CrewHomeKeeper {
     if (p === "/api/crew/move/state" && m === "GET") {
       if (!fromProgram) return send(res, 403, { error: "Not from a page." }), true;
       const h = await this.home();
-      return send(res, 200, { where: h.where, ...(h.where === "here" && h.came ? { id: h.came.id, from: h.came.from } : {}) }), true;
+      return send(res, 200, { where: h.where, ...(this.taking ? { busy: true } : {}), ...(h.where === "here" && h.came ? { id: h.came.id, from: h.came.from } : {}) }), true;
     }
     if (p === "/api/crew/move/in" && m === "POST") {
       if (!fromProgram) return send(res, 403, { error: "Not from a page." }), true;

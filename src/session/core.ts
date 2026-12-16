@@ -4,7 +4,6 @@ import { randomBytes } from "node:crypto";
 import { engineName, ENGINE_TOOLS, SESSION_LANES, hostOnlyYes, isEngineEffort, effortLevelsOf, liveMachine, MAIN_LANE, type EngineEffort, type EngineTool, type ActorRef, type AgentSnapshot, type Attachment, type CardPress, type ControlMode, type EventBody, type Lane, type LaneControl, type LaneTrigger, type LinkRole, type PolicyPatch, type Role, type Handoff, type RepoCall, type SessionOptionsPatch, type Thinking, EFFORT_LEVELS } from "../types.js";
 import { canDriveLane, driverOf, freshLaneName, laneHeld, laneOf, meshOf, mergeOptions, pendingFor, roleOf, runOf, signoffStatus, sessionPr, uniqueLaneName, type SessionState, effortResets } from "./projection.js";
 import type { AppendGuard, AppendResult, SessionStore } from "./store.js";
-type PipelineDef = never;
 import { prBodyFor, prPartsFor } from "../pr-body.js";
 import { mentionsIn } from "../mentions.js";
 import { checkpointBefore, runEndAfter, sharedWorkDuring } from "../rewind.js";
@@ -13,6 +12,8 @@ import { notesPrompt, threadPrompt } from "../threads.js";
 import { CLASS_LABEL, cleanClasses, headlineClass, mayApprove } from "../command-class.js";
 import { feedbackText, fromWriter, unseen, type PrComment } from "../pr-feedback.js";
 import { checksText, type CheckFailure } from "../pr-checks.js";
+import { codeThread, leadOf, SECOND_WRITER } from "../orchestration.js";
+import { branchAfterRename, titleFromMessage } from "../workspace-model.js";
 
 export type Command =
   | { type: "instruct"; text: string; lane?: string; /** A reply in a side thread on this earlier message (its seq). */ thread?: unknown; /** From an app on the person's behalf (app.ts postMessage): its turn is capped (Security R3). */ via?: unknown; interrupt?: boolean; attachments?: Attachment[]; handoff?: { fromLane?: string; reason?: string; carried?: unknown }; approval?: { id?: unknown; approve?: unknown; task?: unknown }; replaces?: unknown; /** A press on a card an agent drew in the chat (cleanPress). */ card?: unknown; /** Asked as a task board (the phone's "Split into tasks"): the agent splits it into tasks with post_tasks first. */ board?: unknown }
@@ -59,6 +60,8 @@ export type Command =
   /** A person's say over a task on the board, from the team's list: hand it to someone else, try it again, send it back, drop it. */
   | { type: "board.task"; id: string; action: "reassign" | "retry" | "sendback" | "cancel" | "start" | "decline" | "add" | "edit" | "move" | "hold" | "resume" | "done"; to?: string; note?: string; /** add, edit: its words. move: its place in the line. */ title?: string; detail?: string; at?: number }
   | { type: "lead.set"; lane: string | null; /** Friday's own pick, said as such (types.ts lead.set). */ auto?: boolean }
+  /** The thread's driver handed to another of its lanes (spec 31 rule 1): a swap, so the old one stops and only reads. */
+  | { type: "driver.swap"; to: string; from?: string; why?: "person" | "switch" }
   /** A hub (hubs.ts): plan the work for several agents at once, approve the plan as changed, or call it off. */
   | { type: "hub.plan"; text: string }
   | { type: "hub.approve"; id: string; tasks?: { id: string; tool?: EngineTool }[] }
@@ -68,6 +71,14 @@ export type Command =
   /** An open decision put aside as not one (decisions.ts). */
   | { type: "decision.dismiss"; lane: string; seq: number }
   | { type: "thread.send"; id: string; lane?: string }
+  /** A person's say over threads an agent runs (thread-split.ts): start a split as proposed or edited, have it done here, bring ticked threads together, then commit, open a pull request, run the checks again, stop or undo; or undo a rename. */
+  | { type: "split.act"; action: "start" | "here" | "stopall" | "bring" | "commit" | "pr" | "recheck" | "stop" | "undo" | "unrename" | "settle"; id?: string; /** Settle: the person's pick for the clash waiting (thread-combine.ts settle), its file and its place in the card's conflicts. */ keep?: "ours" | "theirs" | "both"; file?: string; at?: number; threads?: unknown; sids?: string[]; sid?: string; message?: string; /** Start: the group's budget in dollars, chosen on its first split. */ budget?: number; /** Start: its threads in the parent's own worktree. */ shared?: boolean; /** Bring: by Friday or the parent's agent, committed once the checks pass (never from a person's command: core.handle drops it). */ auto?: boolean }
+  /**
+   * A person's say over a group of linked threads (spec 31 phase 3, group-run.ts): its budget, an answer to what it escalated, the
+   * project's "start splits on their own while Away", a new linked thread in place of a second agent here, or an old thread's extra
+   * agent moved out to a linked thread of its own.
+   */
+  | { type: "group.act"; action: "budget" | "answer" | "auto" | "ship" | "link" | "move" | "adopt" | "unlink" | "commit"; usd?: number; id?: string; choice?: string; on?: boolean; tool?: string; lane?: string; task?: string; /** adopt, unlink, commit: the linked thread. */ sid?: string; /** link: in the parent's own worktree, not a copy (Arun's go, 2026-12-14). */ shared?: boolean; /** link: its model and account (ids), checked again when it starts (thread-run.ts). */ model?: string; account?: string }
   /** Several notes to one agent as one instruction (Arun, 2026-10-25: notes gather, then go together): each is marked sent. */
   | { type: "threads.send"; ids: string[]; lane?: string }
   /** Goal mode: when this agent's work is done, in words, with a command whose success proves it when there is one. */
@@ -104,7 +115,7 @@ export type Command =
       /** Which model Friday Code runs; "" is the workspace default. */
       model?: string;
     }
-  | { type: "lane.add"; name: string; agentId?: string | null; control?: LaneControl; controlMode?: ControlMode; trigger?: LaneTrigger; /** A member adding a lane for their own agent: it is theirs to drive, and nobody else's but an owner's. */ own?: boolean; /** A lane for somebody's own coding tool (Claude Code, Codex, Cursor): it runs on their machine, so a plan's agent limit does not apply. */ engine?: boolean }
+  | { type: "lane.add"; name: string; /** A driver swap's new lane (driver-swap.ts laneToTakeOver): the old one leaves, so the thread still has one agent. */ swap?: boolean; agentId?: string | null; control?: LaneControl; controlMode?: ControlMode; trigger?: LaneTrigger; /** A member adding a lane for their own agent: it is theirs to drive, and nobody else's but an owner's. */ own?: boolean; /** A lane for somebody's own coding tool (Claude Code, Codex, Cursor): it runs on their machine, so a plan's agent limit does not apply. */ engine?: boolean }
   | { type: "lane.remove"; laneId: string }
   /** Pin how hard this lane's coding tool thinks from its next message; null is Auto (no flag, the tool's or the router's own). */
   | { type: "lane.effort"; lane?: string; effort: EngineEffort | "auto" | null }
@@ -113,9 +124,6 @@ export type Command =
   /** The host lets others' messages run this lane in Full on their computer, or takes that back (Security R2). */
   | { type: "lane.othersFull"; lane?: string; on: boolean }
   | { type: "lane.rename"; laneId: string; name: string }
-  /** Add a saved pipeline's lanes, wired to each other, in one go. */
-  /** A saved pipeline (pipelines.ts) added; named "crew" on the wire, as sessions have logged it since before the rename. */
-  | { type: "crew.apply"; crewId: string }
   | { type: "member.role"; userId: string; role: Role }
   | { type: "member.remove"; userId: string }
   | { type: "link.update"; role: LinkRole; enabled?: boolean; rotate?: boolean }
@@ -140,7 +148,7 @@ export type Command =
   /** The Git panel's moves: stage or unstage files or one hunk, throw changes away, pull the branch. */
   | { type: "folder.git"; action: "stage" | "unstage" | "discard" | "hunk" | "pull" | "rename" | "push" | "force" | "fetch" | "sync" | "abort" | "continue" | "merge"; /** The new name, for a rename. */ name?: string; paths?: string[]; patch?: string; cached?: boolean; reverse?: boolean; untracked?: boolean; lane?: string; /** One of the folders the agent also works in, when the move is there. */ dir?: string };
 
-export type CommandResult = { ok: true; seq: number; /** The lane a lane.add made. */ lane?: string } | { ok: false; error: string; /** git's whole answer and what stopped it (a hook, a push), for the Changes tab's Show output and Fix it. */ detail?: { output: string; stage: string } };
+export type CommandResult = { ok: true; seq: number; /** The lane a lane.add made. */ lane?: string; /** A thread a group.act opened or points to, and its way in. */ sid?: string; invite?: string } | { ok: false; error: string; /** git's whole answer and what stopped it (a hook, a push), for the Changes tab's Show output and Fix it. */ detail?: { output: string; stage: string } };
 
 export interface CommandActor {
   id: string;
@@ -152,8 +160,6 @@ export interface CommandActor {
 /** Looks up an agent the user is allowed to use and freezes its current configuration. */
 /** `workspaceId` scopes the lookup: an agent belongs to a workspace, not to a deployment. */
 export type AgentResolver = (userId: string, agentId: string, workspaceId: string) => Promise<AgentSnapshot | null>;
-/** A pipeline (pipelines.ts) this person is allowed to use, in this session's workspace. */
-export type PipelineResolver = (userId: string, crewId: string, workspaceId: string) => Promise<PipelineDef | null>;
 
 /**
  * The model this workspace may actually run, given the one asked for.
@@ -171,6 +177,13 @@ export type ModelPolicy = (workspaceId: string, model: string, actorId?: string)
 export type FolderAccess = (sid: string, req: RepoCall, lane?: string, /** The person asking. */ by?: string) => Promise<{ output: string }>;
 
 const MAX_TEXT = 8000;
+/**
+ * What an instruction to an agent holds. A longer one is refused, never cut: what a person sends reaches the agent whole or not at
+ * all, and the page keeps it in the box (queue-send-2, Arun 2026-12-14: "nothing the person sent may be lost without being told").
+ */
+export const MAX_MESSAGE = 64_000;
+/** The most each kind of command's words may hold before it is refused (the rest are cut only where they are a name or a title). */
+const TEXT_LIMIT: Record<string, number> = { instruct: MAX_MESSAGE, suggest: MAX_TEXT, say: MAX_TEXT, "thread.open": MAX_TEXT, "thread.edit": MAX_TEXT, "thread.reply": MAX_TEXT, "goal.set": 2000 };
 const MAX_ATTACHMENTS = 10;
 const OWNER_ONLY = new Set<Command["type"]>(["settings.update", "member.role", "member.remove", "link.update", "hub.plan", "hub.approve", "hub.cancel", "role.decline"]);
 
@@ -237,7 +250,6 @@ export class SessionCore {
     private store: SessionStore,
     private wake: (sid: string, lane?: string) => void,
     private resolveAgent: AgentResolver = async () => null,
-    private resolveCrew: PipelineResolver = async () => null,
     private allowModel: ModelPolicy = async (_w, m) => m,
     private folder: FolderAccess | null = null,
     /** Where this Friday lives, so a pull request can link back to its session. */
@@ -322,6 +334,14 @@ export class SessionCore {
   /** The session's hubs (hubs.ts), set by the app: one plan, several agents at once. */
   /** The task board's controls (AgentMesh.control), for board.task. */
   board: { control(sid: string, actor: ActorRef, req: { id: string; action: "reassign" | "retry" | "sendback" | "cancel" | "start" | "decline" | "add" | "edit" | "move" | "hold" | "resume" | "done"; to?: string; note?: string; title?: string; detail?: string; at?: number }): Promise<{ ok: true } | { ok: false; error: string }> } | null = null;
+  /** Threads an agent runs, and bringing them together (app.ts, thread-combine.ts), set by the app on this computer. */
+  split: {
+    act(sid: string, actor: ActorRef, cmd: Extract<Command, { type: "split.act" }>): Promise<{ ok: true; id?: string } | { ok: false; error: string }>;
+    /** The merge bringing this session's linked threads together, as it is now (thread-combine.ts live). */
+    live?(sid: string): Promise<{ state: import("../thread-split.js").CombineState; merged: number; of: number } | null>;
+  } | null = null;
+  /** Groups of linked threads (group-run.ts), set by the app where they run. `sid` in the answer: a thread to open. */
+  group: { act(sid: string, actor: ActorRef, cmd: Extract<Command, { type: "group.act" }>): Promise<{ ok: true; sid?: string; invite?: string } | { ok: false; error: string }> } | null = null;
   hubs: { plan(sid: string, goal: string, by: { id: string; name: string }): Promise<{ ok: true; id: string } | { ok: false; error: string }>; approve(sid: string, id: string, edits: { id: string; tool?: EngineTool }[] | undefined): Promise<{ ok: true; id: string } | { ok: false; error: string }>; cancel(sid: string, id: string): Promise<{ ok: true; id: string } | { ok: false; error: string }> } | null = null;
 
   /** Whether people other than this session's owner may work in it (Team), rather than only watch (Solo). */
@@ -353,8 +373,100 @@ export class SessionCore {
     }
   }
 
+  /** The last message each person sent in a session, so the next waits for it (queue-send, 2026-12-14). */
+  private instructing = new Map<string, Promise<unknown>>();
+
+  /**
+   * One person's messages are taken one at a time, in the order they arrived: sent quickly (twenty queued at once, a phone coming
+   * back online), each read the session before the one ahead had been written, so a person not yet driving had the second refused
+   * ("just took control") and the order rested on which reached Redis first.
+   */
+  /**
+   * A linked thread opened with no task, named from the person's first message in it (Arun, 2026-12-14: it was "Claude Code beside
+   * <parent>" for good). Its branch follows only while it is the one named for the old title and has no commits since the thread
+   * opened; else the branch stays. The thread's tool may still be starting, so its branch is waited for a little.
+   */
+  private async nameFromFirst(sid: string, was: string, lane: string, text: string, actor: ActorRef, folderAt: (req: RepoCall) => Promise<{ output: string }>): Promise<void> {
+    const title = titleFromMessage(text).slice(0, 120);
+    if (!title) return;
+    await this.store.append(sid, actor, { type: "session.updated", options: { nameFromFirst: false }, title });
+    await this.tellParentName(sid, title);
+    let e = (await this.store.state(sid)).engines[lane];
+    for (let i = 0; i < 30 && !e?.branch; i++) {
+      await new Promise((r) => setTimeout(r, 1000));
+      e = (await this.store.state(sid)).engines[lane];
+    }
+    if (!e?.branch || !e.copyOf) return;
+    const next = branchAfterRename(e.branch, was, title);
+    if (!next) return;
+    const opened = (await this.store.events(sid))[0]?.ts ?? Date.now();
+    const log = parseJson<{ commits?: { at: number }[] }>((await folderAt({ op: "log", limit: 5 })).output);
+    // Committed on since it opened (a commit's time is to the second): the branch is its own now, and keeps its name.
+    if (!log?.commits || log.commits.some((c) => c.at >= opened - 1000)) return;
+    const r = parseJson<{ from?: string; branch?: string }>((await folderAt({ op: "renamebranch", ref: next })).output);
+    if (r?.branch && r.from && r.from !== r.branch) await this.store.append(sid, actor, { type: "folder.switched", branch: r.branch, from: r.from }, { lane });
+  }
+
+  /**
+   * A linked thread's new name, told to the thread it is linked to (thread.renamed), so its group, its cards and the end check call it
+   * what the sidebar does (Arun, 2026-12-14: forks' linked threads stayed "Claude Code beside <fork>" there after their first message
+   * named them).
+   */
+  private async tellParentName(sid: string, title: string): Promise<void> {
+    const parent = (await this.store.state(sid).catch(() => null))?.options.parent;
+    if (!parent || !title) return;
+    await this.store.append(parent, SYSTEM, { type: "thread.renamed", sid, title }).catch((e) => console.error("[core] thread renamed", e));
+  }
+
   async handle(sid: string, m: CommandActor, cmd: Command): Promise<CommandResult> {
+    if (!cmd || cmd.type !== "instruct") return this.handleNow(sid, m, cmd);
+    const key = `${sid}|${m.id}`;
+    const prev = this.instructing.get(key) ?? Promise.resolve();
+    const run = prev.then(() => this.once(sid, m, cmd));
+    const tail = run.catch(() => {});
+    this.instructing.set(key, tail);
+    void tail.then(() => this.instructing.get(key) === tail && this.instructing.delete(key));
+    return run;
+  }
+
+  /**
+   * The same message sent again (a retry after a dropped connection) is the one already in the log, not a second: the page's key
+   * (cid) says so, and the answer is the first one's seq. Kept ten minutes; let go when the write is refused, so a retry works.
+   */
+  private async once(sid: string, m: CommandActor, cmd: Command): Promise<CommandResult> {
+    const raw = (cmd as { cid?: unknown }).cid;
+    if (typeof raw !== "string" || !raw || raw.length > 64) return this.handleNow(sid, m, cmd);
+    const key = `${this.store.prefix}instruct:${sid}:${m.id}:${raw}`;
+    const first = await this.store.redis.set(key, "0", "EX", 600, "NX");
+    if (!first) {
+      for (let i = 0; i < 40; i++) {
+        const seen = await this.store.redis.get(key);
+        if (seen && seen !== "0") return ok(Number(seen));
+        if (!seen) return this.once(sid, m, cmd);
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      return fail("That message is still being sent.");
+    }
+    let r: CommandResult;
+    try {
+      r = await this.handleNow(sid, m, cmd);
+    } catch (e) {
+      await this.store.redis.del(key);
+      throw e;
+    }
+    if (r.ok && typeof (r as { seq?: unknown }).seq === "number") await this.store.redis.set(key, String((r as { seq: number }).seq), "EX", 600);
+    else await this.store.redis.del(key);
+    return r;
+  }
+
+  private async handleNow(sid: string, m: CommandActor, cmd: Command): Promise<CommandResult> {
     if (!cmd || typeof cmd.type !== "string") return fail("Malformed command.");
+    // Too long to hold: said, and nothing is written, rather than the end of it cut off without a word.
+    const limit = TEXT_LIMIT[cmd.type];
+    const words = (cmd as { text?: unknown }).text;
+    if (limit && typeof words === "string" && words.trim().length > limit) return fail(`That is ${words.trim().length.toLocaleString("en-US")} characters, and ${cmd.type === "instruct" ? "a message" : "this"} holds ${limit.toLocaleString("en-US")}. Nothing was sent. Shorten it, or attach the rest as a file.`);
+    const answer = (cmd as { answer?: unknown }).answer;
+    if (cmd.type === "approval.answer" && typeof answer === "string" && answer.trim().length > MAX_TEXT) return fail(`That answer is ${answer.trim().length.toLocaleString("en-US")} characters, and an answer holds ${MAX_TEXT.toLocaleString("en-US")}. Nothing was sent. Shorten it.`);
     const state = await this.store.state(sid);
     const role = roleOf(state, m.id);
     // A deleted session has nobody in it: said as what it is, only when the check fails, so a command costs nothing more.
@@ -380,7 +492,10 @@ export class SessionCore {
     const actor: ActorRef = { id: m.id, name: m.name, kind: "human", ...(m.via ? { via: m.via } : {}) };
     // Every append in a command lands on the lane the command targets, so the
     // Lua guard reads that lane's driver and epoch rather than the main one's.
-    const lane = "lane" in cmd && typeof cmd.lane === "string" && cmd.lane ? cmd.lane : MAIN_LANE;
+    // A message with no agent named goes to the thread's agent: in a Code thread switched the old way (a driver on a lane of its own,
+    // the main lane only reading), the driver, not the main lane (leadOf). Only a message: a Stop with none named is the page's
+    // way of naming the main lane (composer, `lane` left out for it).
+    const lane = "lane" in cmd && typeof cmd.lane === "string" && cmd.lane ? cmd.lane : cmd.type === "instruct" ? leadOf(state, MAIN_LANE) : MAIN_LANE;
     // The people a message names with "@" (mentions.ts): carried on the event, so they're told and it waits on them.
     const withMentions = (text: string) => {
       const ids = mentionsIn(text, state, m.id);
@@ -402,7 +517,7 @@ export class SessionCore {
 
     switch (cmd.type) {
       case "instruct": {
-        const text = clean(cmd.text);
+        const text = clean(cmd.text, MAX_MESSAGE);
         const attachments = cleanAttachments(cmd.attachments);
         if (!text && !attachments.length) return fail("Instruction is empty.");
         const hostOnly = hostOnlyCommand(state, lane, m.id, text);
@@ -436,7 +551,8 @@ export class SessionCore {
         // agents in a session that click was most of the work.
         if (!laneDriver && canDriveLane(state, m.id, lane)) {
           const claim = await append({ type: "control.granted", to: m.id, toName: m.name, reason: "claim" }, { expectDriver: "", setDriver: { id: m.id, name: m.name } });
-          if (!claim.ok) return fail(`${nameOf(claim.driver, state, driverName)} just took control. Your message wasn't sent.`);
+          // Taken a moment ago by this same person (their other page, or another server): the wheel is theirs, and the message goes on.
+          if (!claim.ok && claim.driver !== m.id) return fail(`${nameOf(claim.driver, state, driverName)} just took control. Your message wasn't sent.`);
         }
         const interrupt = !!cmd.interrupt;
         const handoff = cmd.handoff ? cleanHandoff(state, cmd.handoff, lane) : undefined;
@@ -461,6 +577,9 @@ export class SessionCore {
         if (!r.ok && answered) await release(answered);
         // A stopped agent is idle, not paused: a message to it is simply its next task, with nothing to resume first.
         if (r.ok) this.wake(sid, lane);
+        // A linked thread opened with no task is named by this, its first message, and so is its branch while it has no commits.
+        if (r.ok && state.options.nameFromFirst && text && !approval && !handoff && replaces === undefined && (await claimOnce(`named:${sid}`)))
+          void this.nameFromFirst(sid, state.title, lane, text, actor, folderAt).catch((e) => console.error("[core] name from first", e));
         return asDriver(r);
       }
 
@@ -833,6 +952,9 @@ export class SessionCore {
         if (!state.engines[lane]?.copyOf) return fail("That agent isn't working in a separate copy.");
         if (!owner && laneDriver?.id !== m.id) return fail(`Only the driver or an owner can bring changes over (driving now: ${driverName}).`);
         if (runOf(state, lane).status === "running") return fail("Wait for the run to finish, then apply.");
+        // Nothing written under an agent mid-edit: whoever works in the folder it goes into has to be done first (agent gaps, 2026-12-12).
+        const busy = [MAIN_LANE, ...state.lanes.map((l) => l.id)].find((l) => l !== lane && !state.engines[l]?.copyOf && runOf(state, l).status === "running");
+        if (busy) return fail(`${laneName(state, busy)} is working in that folder now. Bring this over when it finishes.`);
         const said = (await folderAt({ op: "apply" })).output;
         const r = parseJson<{ files?: string[]; conflicts?: string[]; into?: string; error?: string }>(said);
         if (!r?.files) return fail(r?.error ?? unparsed(said, "Couldn't bring the changes over."));
@@ -886,7 +1008,9 @@ export class SessionCore {
       case "folder.commit": {
         if (!this.folder) return fail("This session has no folder to commit.");
         if (!owner && laneDriver?.id !== m.id) return fail(`Only the driver or an owner can commit (driving now: ${driverName}).`);
-        if (state.run.status === "running" || Object.values(state.laneRuns).some((r) => r.status === "running")) return fail("Wait for the run to finish, then commit.");
+        // An agent working in a copy of its own doesn't touch this folder, so it can keep going while the rest is committed (Ship
+        // what's ready, ship-run.ts).
+        if (state.run.status === "running" || Object.entries(state.laneRuns).some(([l, r]) => r.status === "running" && !state.engines[l]?.copyOf)) return fail("Wait for the run to finish, then commit.");
         const message = String(cmd.message ?? "").trim().slice(0, 5000);
         if (!message) return fail("Write a commit message first.");
         const branch = typeof cmd.branch === "string" && cmd.branch.trim() ? cmd.branch.trim().slice(0, 100) : undefined;
@@ -899,7 +1023,7 @@ export class SessionCore {
         const c = parseJson<{ sha?: string; branch?: string; files?: number; error?: string; output?: string; stage?: string }>(said);
         if (!c?.sha) return failGit(c, unparsed(said, "Couldn't commit."));
 
-        const body: Extract<EventBody, { type: "folder.committed" }> = { type: "folder.committed", sha: c.sha, branch: c.branch ?? "", message, files: c.files ?? 0 };
+        const body: Extract<EventBody, { type: "folder.committed" }> = { type: "folder.committed", sha: c.sha, branch: c.branch ?? "", message, files: c.files ?? 0, ...(only?.length && !cmd.staged ? { paths: only.slice(0, 500) } : {}) };
         // The commit stands even if the push doesn't: it is recorded either
         // way, with the reason, so nobody has to guess what state it is in.
         if (cmd.push || cmd.pr) {
@@ -1222,6 +1346,19 @@ export class SessionCore {
       case "approval.answer": {
         const ask = state.approvals[lane];
         if (!ask || ask.id !== cmd.id) return fail("That request was already answered, or isn't waiting any more.");
+        // Whose answer counts (spec 28): in a room with several people, only whoever asked for the work answers its go-ahead; Friday's
+        // own yes for a rule or a trust (goahead.trusted) is not a person's.
+        if (state.options.team && Object.keys(state.members).length > 1) {
+          const events = await this.store.events(sid);
+          if (!events.some((e) => e.body.type === "goahead.trusted" && e.body.id === ask.id)) {
+            const started = events.findLast((e) => (e.lane ?? MAIN_LANE) === lane && e.body.type === "run.started");
+            const sb = started?.body;
+            const cause = sb?.type === "run.started" ? events.find((e) => e.seq === sb.causedBy) : undefined;
+            // Still in the room: once they have left nobody could ever answer for them, so it is anyone's who may (N-021).
+            const asker = cause ? state.members[cause.actor.id] : undefined;
+            if (cause && cause.actor.kind === "human" && cause.actor.id !== m.id && asker && !asker.removed) return fail(`Only ${cause.actor.name.split(/\s+/)[0]} can answer this.`);
+          }
+        }
         // Nobody driving and you could: you answer without taking the wheel (answering a card is not steering).
         const iDrive = laneDriver?.id === m.id || (!laneDriver && canDriveLane(state, m.id, lane));
         // The host of the machine it would run on answers for it, driving or not, where only their yes counts: a Manual machine,
@@ -1276,6 +1413,36 @@ export class SessionCore {
         return r.ok ? ok(state.lastSeq) : fail(r.error);
       }
 
+      case "split.act": {
+        if (role === "viewer") return deny("steer the threads");
+        if (!this.split) return fail("Threads aren't available here.");
+        if (!["start", "here", "stopall", "bring", "commit", "pr", "recheck", "stop", "undo", "unrename", "settle"].includes(String(cmd.action))) return fail("Unknown action.");
+        const budget = Number(cmd.budget);
+        const r = await this.split.act(sid, actor, { type: "split.act", action: cmd.action, ...(cmd.keep === "ours" || cmd.keep === "theirs" || cmd.keep === "both" ? { keep: cmd.keep } : {}), ...(typeof cmd.file === "string" ? { file: cmd.file.slice(0, 500) } : {}), ...(Number.isInteger(cmd.at) && cmd.at! >= 0 ? { at: cmd.at } : {}), ...(typeof cmd.id === "string" ? { id: cmd.id.slice(0, 40) } : {}), ...(cmd.threads !== undefined ? { threads: cmd.threads } : {}), ...(Array.isArray(cmd.sids) ? { sids: cmd.sids.map(String).slice(0, 12) } : {}), ...(typeof cmd.sid === "string" ? { sid: cmd.sid.slice(0, 40) } : {}), ...(typeof cmd.message === "string" ? { message: cmd.message.slice(0, 4000) } : {}), ...(budget > 0 && budget <= 10_000 ? { budget } : {}), ...(cmd.shared === true ? { shared: true } : {}) });
+        return r.ok ? ok((await this.store.state(sid)).lastSeq) : fail(r.error);
+      }
+      case "group.act": {
+        if (role === "viewer") return deny("steer the linked threads");
+        if (!this.group) return fail("Linked threads aren't available here.");
+        if (!["budget", "answer", "auto", "ship", "link", "move", "adopt", "unlink", "commit"].includes(String(cmd.action))) return fail("Unknown action.");
+        const usd = Number(cmd.usd);
+        const r = await this.group.act(sid, actor, {
+          type: "group.act",
+          action: cmd.action,
+          ...(usd > 0 && usd <= 10_000 ? { usd } : {}),
+          ...(typeof cmd.id === "string" ? { id: cmd.id.slice(0, 40) } : {}),
+          ...(typeof cmd.choice === "string" ? { choice: cmd.choice.slice(0, 20) } : {}),
+          ...(typeof cmd.on === "boolean" ? { on: cmd.on } : {}),
+          ...(typeof cmd.tool === "string" ? { tool: cmd.tool.slice(0, 20) } : {}),
+          ...(typeof cmd.lane === "string" ? { lane: cmd.lane.slice(0, 40) } : {}),
+          ...(typeof cmd.task === "string" ? { task: cmd.task.slice(0, 8000) } : {}),
+          ...(typeof cmd.sid === "string" ? { sid: cmd.sid.slice(0, 40) } : {}),
+          ...(cmd.shared === true ? { shared: true } : {}),
+          ...(typeof cmd.model === "string" && cmd.model ? { model: cmd.model.slice(0, 60) } : {}),
+          ...(typeof cmd.account === "string" && cmd.account ? { account: cmd.account.slice(0, 80) } : {}),
+        });
+        return r.ok ? { ...ok((await this.store.state(sid)).lastSeq), ...(r.sid ? { sid: r.sid } : {}), ...(r.invite ? { invite: r.invite } : {}) } : fail(r.error);
+      }
       case "board.task": {
         // Anyone who works in the session steers the team's work, as they can pause its talk.
         if (role === "viewer") return deny("change the team's tasks");
@@ -1401,6 +1568,7 @@ export class SessionCore {
         if (Object.keys(options).length === 0 && !title) return fail("Nothing to change.");
         const r = await append({ type: "session.updated", options, ...(title ? { title } : {}) });
         if (!r.ok) return fail("Could not update settings.");
+        if (title && title !== state.title) await this.tellParentName(sid, title);
         // A policy that takes the wheel away from a role takes it from whoever of that role holds one, as a role change does.
         if (options.policy) {
           const after: SessionState = { ...state, options: mergeOptions(state.options, options) };
@@ -1426,6 +1594,12 @@ export class SessionCore {
         // Code 2" when one before it left, and what the board and the agents had said of it by name went to another.
         const name = freshLaneName(state, asked).slice(0, 44);
         if (state.lanes.length >= SESSION_LANES) return fail(`A session runs up to ${SESSION_LANES} agents beside the main one, and this one has them all.`);
+        // One agent per thread (Arun, 2026-12-14: "keep it one agent per thread"): in a Code thread, another agent opens as a linked
+        // thread instead (group.act link). A swap's lane replaces the driver, and a race's racers are linked threads' work in phase 4.
+        // A running plan's parts (hubs.ts, spec 25: one heavy task split into parts, each in its own copy, merged back by Friday) are
+        // the thread's own agent working in parts, not a second writer the person adds.
+        const hubPart = state.hub?.status === "running" && state.hub.tasks.some((t) => t.title.slice(0, 40) === asked.slice(0, 40));
+        if (codeThread(state) && (state.options.oneAgent || state.driverLane !== undefined) && cmd.swap !== true && !asked.startsWith("Race · ") && !hubPart) return fail(SECOND_WRITER);
         // The plan limits Friday's own agents, which cost us something, whoever adds them. Someone's own coding tools run on their machine, any number.
         if (!cmd.engine) {
           const cap = await this.laneCap(state.workspaceId);
@@ -1452,7 +1626,6 @@ export class SessionCore {
         const r = await append({ type: "lane.added", lane });
         return r.ok ? { ok: true, seq: r.seq, lane: lane.id } : fail("Could not add the agent.");
       }
-
 
       case "lane.remove": {
         const gone = state.lanes.find((l) => l.id === cmd.laneId);
@@ -1513,6 +1686,25 @@ export class SessionCore {
         if ((state.lead ?? null) === lane) return ok(state.lastSeq);
         const r = await append({ type: "lead.set", lane, ...(cmd.auto === true ? { auto: true as const } : {}) });
         return r.ok ? ok(r.seq) : fail("Couldn't change which agent leads.");
+      }
+
+      case "driver.swap": {
+        // The person picking another tool to carry the thread on (spec 31 rule 1): the new lane drives, the old one only reads.
+        const role = roleOf(state, m.id);
+        if (role !== "owner" && role !== "editor") return fail("Only an owner or an editor can change which agent drives.");
+        const to = String(cmd.to ?? "");
+        if (to !== MAIN_LANE && !state.lanes.some((l) => l.id === to)) return fail("That agent isn't in this session.");
+        if (state.options.team) return fail("A crew's room has no driver.");
+        const from = cmd.from !== undefined ? String(cmd.from) : (state.driverLane ?? MAIN_LANE);
+        if (from === to) return ok(state.lastSeq);
+        const r = await append({ type: "driver.swapped", from, to, fromName: laneName(state, from), toName: laneName(state, to), why: cmd.why === "switch" ? "switch" : "person" });
+        // The old agent leaves (one agent per thread): an added lane goes, the main lane only reads from now on. The driver as it
+        // was too, when the page named another lane as `from` (the tab in view): it stayed online beside the new one, a third agent.
+        if (r.ok && codeThread(state)) {
+          const was = leadOf(state, MAIN_LANE);
+          for (const id of new Set([from, was])) if (id !== to && id !== MAIN_LANE && state.lanes.some((l) => l.id === id)) await append({ type: "lane.removed", laneId: id });
+        }
+        return r.ok ? ok(r.seq) : fail("Couldn't change which agent drives.");
       }
 
       case "lane.rename": {
@@ -1590,7 +1782,7 @@ const failGit = (r: { error?: string; output?: string; stage?: string } | null |
   r?.error && r.output ? { ok: false, error: r.error, detail: { output: r.output.slice(-8000), stage: r.stage ?? "" } } : fail(r?.error ?? fallback);
 const cap = (s: string) => s[0]!.toUpperCase() + s.slice(1);
 const article = (r: string) => (r === "owner" || r === "editor" ? "an" : "a");
-const clean = (t: unknown) => (typeof t === "string" ? t.trim().slice(0, MAX_TEXT) : "");
+const clean = (t: unknown, limit = MAX_TEXT) => (typeof t === "string" ? t.trim().slice(0, limit) : "");
 const owners = (s: SessionState) => Object.values(s.members).filter((x) => !x.removed && x.role === "owner").length;
 
 function nameOf(id: string, state: SessionState, fallback: string) {
@@ -1628,14 +1820,18 @@ export function laneName(state: SessionState, laneId: string): string {
 /** Only a real other lane, a stated reason, and a handful of short carried lines. */
 export function cleanHandoff(state: SessionState, raw: { fromLane?: string; reason?: string; carried?: unknown }, to: string): Handoff | undefined {
   const fromLane = typeof raw.fromLane === "string" ? raw.fromLane : "";
-  const exists = fromLane === MAIN_LANE || state.lanes.some((l) => l.id === fromLane);
+  // The lane a swap took the thread from counts though it has left (an added lane goes at the swap): its work is in the log, and
+  // the tool taking over a second time started blind when its hand-off was dropped here.
+  const gone = state.swappedFrom?.lane === fromLane && !!fromLane ? state.swappedFrom : undefined;
+  const exists = fromLane === MAIN_LANE || state.lanes.some((l) => l.id === fromLane) || !!gone;
   const reason = typeof raw.reason === "string" ? raw.reason.trim().slice(0, 600) : "";
   if (!exists || fromLane === to || !reason) return undefined;
   const carried = (Array.isArray(raw.carried) ? raw.carried : [])
     .filter((c): c is string => typeof c === "string" && !!c.trim())
     .slice(0, 8)
     .map((c) => c.trim().slice(0, 300));
-  return { fromLane, fromName: laneName(state, fromLane), toName: laneName(state, to), reason, carried };
+  const here = fromLane === MAIN_LANE || state.lanes.some((l) => l.id === fromLane);
+  return { fromLane, fromName: here || !gone ? laneName(state, fromLane) : gone.name, toName: laneName(state, to), reason, carried };
 }
 
 /**

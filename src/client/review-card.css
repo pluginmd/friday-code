@@ -96,4 +96,4 @@ html.dark .turn-card { --cc-ring: 0 0 0 var(--hair) rgb(255 255 255 / .1), 0 1px
 .turn-card .change-card.listed .cc-car-btn { height: 26px; }
 .cc-files > li:has(> .cc-car-btn:hover) > .cc-row { background: color-mix(in srgb, var(--ink) 3%, transparent); }
 .cc-files > li:has(> .cc-car-btn:hover) .cc-car { color: var(--ink); }
-.cc-car-btn:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.cc-car-btn:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--focus-ring); }

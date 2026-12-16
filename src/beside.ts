@@ -219,6 +219,8 @@ export { splitSeen } from "./seen-tag.js";
 export type Helper = "code" | "mate";
 
 const CODE_WORDS = /\b(fix|debug|test|tests|build|compile|refactor|implement|code|bug|crash|stack ?trace|deploy|commit|branch|merge|pr|pull request|lint|type ?check|function|component|endpoint|api|migration|regex|script|repo|install|npm|yarn|pnpm|cargo|pip|swift|xcode|css|html|typescript|javascript|python|rust|golang)\b|\.(ts|tsx|js|jsx|py|rs|go|swift|kt|java|rb|css|html|json|ya?ml|md|sql)\b|`[^`]+`/i;
+/** Setting up machines: a VM, SSH, linking a computer or making one a host. */
+const MACHINE_WORDS = /\b(vms?|virtual machines?|ssh|orbstack|colima|limactl|multipass|(link|pair|connect|add) (my|this|the|a|another|that) (computer|machine|mac|box|server|laptop|vm)|(set ?up|make|create|spin up) (a|my|the|another) (linux )?(vm|machine|box|server|host)|headless (friday|host)|friday host)\b/i;
 const MATE_WORDS = /\b(reply|respond|answer (this|her|him|them)|email|e-mail|mail|send|forward|schedule|calendar|meeting|remind|reminder|summari[sz]e|summary|tl;?dr|draft|write (a|an) (note|message|post|email)|translate|look up|research|find out|book|order|add (this|it|that) to|log (this|it)|spreadsheet|sheet|expenses?|invoice|notion|doc|slack|post (this|it)|tweet|thank|thanks)\b/i;
 
 /**
@@ -227,7 +229,8 @@ const MATE_WORDS = /\b(reply|respond|answer (this|her|him|them)|email|e-mail|mai
  * "unsure" when neither says, and the box then uses what you picked for this kind of app before (or the setting's default).
  */
 export function helperFor(text: string, seen: Seen | null): Helper | "unsure" {
-  const code = CODE_WORDS.test(text);
+  // Machines (a VM, SSH, linking a computer, a host) lean coding too: a coding session has manage_machines (local/machines.ts).
+  const code = CODE_WORDS.test(text) || MACHINE_WORDS.test(text);
   const mate = MATE_WORDS.test(text);
   if (code && !mate) return "code";
   if (mate && !code) return "mate";

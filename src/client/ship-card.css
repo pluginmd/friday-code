@@ -1,0 +1,24 @@
+/* The Ship card (ShipCard.tsx): the affectUI card, in the reply's column under the change card it ships, at its indent and width
+   at every window size (measured against .change-card at 1440 and 420), its rows and footer snug. Class prefix shp- (checked unused, 2026-12-11). */
+.session-view .shp { margin: 4px 0 8px 36px; width: calc(100% - 36px); gap: 10px; }
+.shp .ui-crdc__head { align-items: center; }
+.shp .ui-crdc__icon { display: grid; place-items: center; }
+.shp-head { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
+.shp-title { font-weight: 500; }
+.shp-rows { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.shp-rows li { display: flex; align-items: center; gap: 12px; min-width: 0; font-size: 13px; line-height: 20px; }
+/* Each row's 10px mark in a 20px slot, as the header's 14px one sits (ui-crdc__icon): marks on one axis, words under the title's. */
+.shp-rows li > :first-child { margin: 0 5px; flex: none; }
+.shp-w { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.shp-r { flex: none; font-size: 12px; line-height: 16px; font-variant-numeric: tabular-nums; color: var(--ui-crdc-muted, var(--text-muted)); }
+.shp-sha { font-family: var(--font-mono, ui-monospace, monospace); font-size: 11.5px; }
+.shp-link { text-decoration: none; border-radius: 4px; }
+.shp-link:hover { color: var(--ui-crdc-strong, inherit); text-decoration: underline; text-underline-offset: 2px; }
+.shp-link:focus-visible { outline: 2px solid var(--focus, #2563eb); outline-offset: 2px; }
+.shp-say { margin: 8px 0 0; padding-left: 32px; font-size: 13px; line-height: 20px; }
+.shp-details { margin: 10px 0 0; padding-left: 32px; display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; font-size: 12px; line-height: 16px; }
+.shp-details dt { color: var(--ui-crdc-muted, var(--text-muted)); }
+.shp-details dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.shp-details .shp-code { font-family: var(--font-mono, ui-monospace, monospace); font-size: 11.5px; }
+.shp .shp-acts { justify-content: flex-end; gap: 6px; min-height: 0; }
+@media (max-width: 480px) { .shp-details, .shp-say { padding-left: 0; } }

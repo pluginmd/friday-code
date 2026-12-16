@@ -31,6 +31,36 @@ const askedAt = new Map<string, number>();
 /** The tools whose list is in the picker already, and so not asked for. */
 const LISTED: readonly EngineTool[] = ["claude", "codex", "amp"];
 
+/**
+ * The tool's own list as this computer gives it, asked once and kept ten minutes (shared by every picker): null for a tool whose
+ * list is the short one here, or when nothing came back.
+ */
+function askModels(tool: EngineTool, identity: Identity | undefined): Promise<EngineModelInfo[] | null> {
+  if (LISTED.includes(tool) || !identity) return Promise.resolve(null);
+  if (live.has(tool) && Date.now() - (askedAt.get(tool) ?? 0) < 600_000) return Promise.resolve(live.get(tool)!);
+  const going = asking.get(tool);
+  if (going) return going;
+  askedAt.set(tool, Date.now());
+  const p = hostApi<{ models: { id: string; label: string; group?: string }[] }>(identity, "/api/runner/models", { method: "POST", body: JSON.stringify({ tool }) })
+    .then(
+      (r) => {
+        // A long list comes grouped, free models first (Kilo's 322).
+        const theirs = r.models.map((m) => ({ id: m.id, label: m.label, blurb: m.id, ...(m.group ? { group: m.group } : {}) }));
+        if (!theirs.length) return live.get(tool) ?? null;
+        // Auto, where the short list has it, stays first.
+        const list = [...ENGINE_MODEL_INFO[tool].filter((m) => m.id === "auto" && !theirs.some((x) => x.id === "auto")), ...theirs];
+        live.set(tool, list);
+        return list;
+      },
+      () => live.get(tool) ?? null,
+    )
+    .finally(() => asking.delete(tool));
+  asking.set(tool, p);
+  return p;
+}
+/** The asks under way, so pickers opening together share one. */
+const asking = new Map<string, Promise<EngineModelInfo[] | null>>();
+
 /** A CLI's models: its short list at once, and for Cursor and the ACP tools, whatever this computer says once it answers. */
 export function useEngineModelInfo(tool: EngineTool, identity?: Identity): EngineModelInfo[] {
   const [asked, setAsked] = useState<EngineModelInfo[] | null>(live.get(tool) ?? null);
@@ -38,26 +68,31 @@ export function useEngineModelInfo(tool: EngineTool, identity?: Identity): Engin
   const open = useGates(identity);
   useEffect(() => {
     setAsked(live.get(tool) ?? null);
-    if (LISTED.includes(tool) || !identity || (live.has(tool) && Date.now() - (askedAt.get(tool) ?? 0) < 600_000)) return;
-    askedAt.set(tool, Date.now());
     let on = true;
-    hostApi<{ models: { id: string; label: string; group?: string }[] }>(identity, "/api/runner/models", { method: "POST", body: JSON.stringify({ tool }) }).then(
-      (r) => {
-        // A long list comes grouped, free models first (Kilo's 322).
-        const theirs = r.models.map((m) => ({ id: m.id, label: m.label, blurb: m.id, ...(m.group ? { group: m.group } : {}) }));
-        if (!theirs.length) return;
-        // Auto, where the short list has it, stays first.
-        const list = [...ENGINE_MODEL_INFO[tool].filter((m) => m.id === "auto" && !theirs.some((x) => x.id === "auto")), ...theirs];
-        live.set(tool, list);
-        if (on) setAsked(list);
-      },
-      () => {},
-    );
+    void askModels(tool, identity).then((list) => on && list && setAsked(list));
     return () => {
       on = false;
     };
   }, [tool, identity]);
   return ungated(asked ?? ENGINE_MODEL_INFO[tool], open);
+}
+
+/**
+ * Several tools' models at once, for a menu that lists each tool here with its models (the split card's run chip): as
+ * useEngineModelInfo has them, the short list until this computer answers.
+ */
+export function useEngineModelLists(tools: readonly EngineTool[], identity?: Identity): (tool: EngineTool) => EngineModelInfo[] {
+  const [, setN] = useState(0);
+  const open = useGates(identity);
+  const key = tools.join(",");
+  useEffect(() => {
+    let on = true;
+    for (const t of tools) void askModels(t, identity).then((list) => on && list && setN((n) => n + 1));
+    return () => {
+      on = false;
+    };
+  }, [key, identity]); // eslint-disable-line react-hooks/exhaustive-deps
+  return (tool) => ungated(live.get(tool) ?? ENGINE_MODEL_INFO[tool], open);
 }
 
 /** Whether something typed could be a model's name, for one the list does not have. */

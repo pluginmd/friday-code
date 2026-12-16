@@ -134,7 +134,7 @@ export function prDetailFromGh(j: unknown): PrDetail | null {
         const r = repo && str(repo.owner?.login) && str(repo.name) ? `${str(repo.owner?.login)}/${str(repo.name)}` : "";
         return { number: num(i.number), url: str(i.url, 300), ...(r ? { repo: r } : {}) };
       })
-      .filter((i) => i.number > 0 && /^https:\/\/github\.com\//.test(i.url)),
+      .filter((i) => i.number > 0 && /^https:\/\/github\.com\/|^https:\/\/[\w.:-]+\/.+\/-\/issues\/\d+/.test(i.url)),
     commits: commits.slice(-100).map((c) => {
       const a = list(c.authors)[0];
       const who = str(a?.name, 120) || str(a?.login, 80);

@@ -1,3 +1,4 @@
+import { leadOf } from "../orchestration.js";
 import { MAIN_LANE, type SessionEvent } from "../types.js";
 import { runOf, type SessionState } from "../session/projection.js";
 import { limitHit, signedOut } from "../limit-reset.js";
@@ -58,7 +59,8 @@ export function followTarget(o: {
   // The agent being written to has gone (removed, or its tool let go): to one that is working for this person, else Main.
   if (!lanes.has(target) || (state.engines[target] === undefined && fresh.some((e) => e.body.type === "engine.detached" && e.body.reason === "released" && (e.lane ?? MAIN_LANE) === target))) {
     const working = [...lanes].find((l) => l !== target && o.mayWrite(l) && (state.laneRuns[l]?.status === "running" || (l === MAIN_LANE && state.run.status === "running")));
-    const lane = working ?? MAIN_LANE;
+    // Else the thread's agent: its driver in a Code thread switched the old way, where the main lane only reads.
+    const lane = working ?? leadOf(state, MAIN_LANE);
     return lane === target ? null : { lane, why: `Writing to ${o.name(lane)}: ${o.name(target) || "the agent you were writing to"} isn't here any more.` };
   }
 

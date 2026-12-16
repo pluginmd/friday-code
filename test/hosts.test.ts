@@ -70,7 +70,7 @@ test("what setup said, in words: up on a port with how it runs, a warning for no
   const bg = hostResult("FRIDAY_UP 4612 0.4.4\nFRIDAY_DONE background\n", "box");
   assert.ok(bg.ok && /won't come back by itself/.test(bg.warn ?? ""));
   const cases: [string, RegExp][] = [
-    ["FRIDAY_ERROR old-node 18", /Node 18\. Friday needs Node 22/],
+    ["FRIDAY_ERROR old-node 18", /Node 18\. Friday couldn't fetch Node 22/],
     ["FRIDAY_ERROR no-node", /doesn't have Node/],
     ["FRIDAY_ERROR no-git", /doesn't have git/],
     ["npm ERR! 404\nFRIDAY_ERROR install", /couldn't be installed on box: npm ERR! 404/],
@@ -226,4 +226,16 @@ test("a host is opened with a pass made from its own key, read over SSH; one fro
   has = false;
   const before = new Hosts({ home: old, log: () => {}, ssh: async () => ({ code: 1, out: "" }) });
   assert.equal(await before.enterUrl("abcdef012345"), "http://127.0.0.1:4998");
+});
+
+test("closed while its list still loads, Hosts starts nothing: no wake clock outlives the server", async () => {
+  const home = mkdtempSync(path.join(tmpdir(), "fb-hosts-stop-"));
+  const hosts = new Hosts({ home, log: () => {} });
+  const started = hosts.start();
+  hosts.stop();
+  await started;
+  assert.equal((hosts as unknown as { wake: unknown }).wake, null);
+  await hosts.start();
+  assert.notEqual((hosts as unknown as { wake: unknown }).wake, null, "started again after a stop, it watches again");
+  hosts.stop();
 });

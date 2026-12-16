@@ -1,3 +1,4 @@
+import { subTasksOf } from "./sub-tasks.js";
 import { MAIN_LANE, type SessionEvent } from "./types.js";
 
 /**
@@ -11,7 +12,9 @@ import { MAIN_LANE, type SessionEvent } from "./types.js";
  */
 
 /** What the resumed conversation is told, in place of the task sent again. */
-export const CONTINUE_RESTART = "Continue where you left off. Your last turn was cut short when Friday restarted.";
+// Its second sentence after T3 Code's own (RestartContinuation.ts) and Orca's Continue (session engine audit, 2026-12-14): a step
+// that changes something may have run just before the cut, and doing it again doubles it (a second commit, push or migration).
+export const CONTINUE_RESTART = "Continue where you left off. Your last turn was cut short when Friday restarted. Before you redo a step that changes something (a commit, a push, a migration, a message sent), check whether it already ran.";
 
 /** At most this many turns carried on after a restart in RESTART_WINDOW_MS on one lane. */
 export const RESTART_LIMIT = 3;
@@ -43,3 +46,32 @@ export function restartsLately(events: readonly SessionEvent[], lane: string, no
 
 /** Said when a lane has been cut off too often to carry on by itself. */
 export const RESTART_LOOP = "Friday restarted several times in a few minutes while this was running, so it stopped carrying the turn on by itself. Send a message to carry on.";
+
+/**
+ * A thread that ended its turn to wait on its own background jobs (its suite, a watcher: "I'll be woken when it finishes") when
+ * Friday restarted (Arun, 2026-12-16: "make sure i dont have to click on a thread for it to continue its work that it was doing
+ * before"): the restart ends those jobs with the tool, and their end is what would have woken it, so it sat until opened (the
+ * edge fork's suite and Pi monitor's watchers, 2026-12-16 05:22 to 06:05). The jobs it was waiting on, by what they were called,
+ * when Friday should tell it they stopped; empty when it isn't waiting (at work, stopped by the person, waiting on an answer), the
+ * jobs are a day old, or it was told already since they started.
+ */
+export const JOBS_CUT_PREFIX = "[Friday] Friday restarted, and the background jobs you were waiting on stopped with it";
+export const JOBS_CUT_WINDOW_MS = 24 * 3_600_000;
+
+export function jobsCutByRestart(events: readonly SessionEvent[], lane: string, now = Date.now()): string[] {
+  const mine = events.filter(onLane(lane));
+  const end = mine.findLast((e) => e.body.type === "run.ended");
+  const start = mine.findLast((e) => e.body.type === "run.started");
+  if (!end || end.body.type !== "run.ended" || end.body.outcome !== "done" || (start && start.seq > end.seq)) return [];
+  const open = subTasksOf(events as SessionEvent[]).filter((t) => t.lane === lane && t.status === "running" && t.seq < end.seq && now - t.start < JOBS_CUT_WINDOW_MS);
+  if (!open.length) return [];
+  const since = Math.min(...open.map((t) => t.seq));
+  if (mine.some((e) => e.seq > since && e.body.type === "instruction" && e.body.text.startsWith(JOBS_CUT_PREFIX))) return [];
+  return [...new Set(open.map((t) => t.description.trim()).filter(Boolean))].slice(0, 4);
+}
+
+/** What the thread is told: the jobs by name, and to carry on from where they got. */
+export function jobsCutWords(jobs: readonly string[]): string {
+  const named = jobs.length ? ` (${jobs.map((j) => `“${j.slice(0, 80)}”`).join(", ")})` : "";
+  return `${JOBS_CUT_PREFIX}${named}. Check how far they got, start again what still needs to run, and carry on with your task.`;
+}

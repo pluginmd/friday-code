@@ -40,17 +40,18 @@ export function SessionSandbox({ identity, sid, lane, network, mine }: { identit
     const t = setInterval(load, 5000);
     return () => clearInterval(t);
   }, [mine, open, sid, lane]); // eslint-disable-line react-hooks/exhaustive-deps
-  const title = `Runs in a Docker sandbox: only its folders are mounted${network ? "" : ", and it can't reach the internet"}. Full access there can't touch the rest of the computer.`;
+  // Called a container, as the Work in picker and the thread's chip call it (spec 32 section 5.7): one thing, one name.
+  const title = `Runs in a container (Friday's Docker sandbox): only its folders are mounted${network ? "" : ", and it can't reach the internet"}. Full access there can't touch the rest of the computer.`;
   if (!mine || !identity)
     return (
       <span className="menu-pill agent-pill model-pill-static sandbox-pill" title={title}>
         <Icon name="box" size={13} />
-        Sandbox
+        Container
       </span>
     );
   const live = !!row?.running;
   const items = (): MenuItem[] => [
-    { heading: "Sandbox" },
+    { heading: "Container" },
     {
       label: live ? `Running ${row?.startedAt ? `for ${howLong(row.startedAt, now)}` : "now"}` : "Not running now",
       sub: live ? [row?.cpu !== undefined ? `${Math.round(row.cpu)}% CPU` : "", row?.memory ? `${bytes(row.memory)} memory` : "", network ? "internet on" : "no internet"].filter(Boolean).join(" · ") : `Starts with its next turn${row?.size ? ` · ${bytes(row.size)} kept` : ""}`,
@@ -67,14 +68,14 @@ export function SessionSandbox({ identity, sid, lane, network, mine }: { identit
             icon: "stop" as const,
             danger: true,
             onSelect: () =>
-              confirm({ title: "Stop this sandbox?", body: "Its container stops now and its turn ends. The thread and its files stay; the next message starts it again.", action: "Stop it", icon: "stop", onConfirm: () => call("sandbox.stop").then(load) }),
+              confirm({ title: "Stop this container?", body: "Its container stops now and its turn ends. The thread and its files stay; the next message starts it again.", action: "Stop it", icon: "stop", onConfirm: () => call("sandbox.stop").then(load) }),
           },
         ]
       : []),
   ];
   return (
     <>
-      <MenuButton className={`menu-pill agent-pill sandbox-pill${live ? " live" : ""}`} label="This thread's sandbox" text="Sandbox" mark={<Icon name="box" size={13} />} items={items} onOpenChange={setOpen} />
+      <MenuButton className={`menu-pill agent-pill sandbox-pill${live ? " live" : ""}`} label="This thread's container" text="Container" mark={<Icon name="box" size={13} />} items={items} onOpenChange={setOpen} />
       {live && <span className="sr-only">, running</span>}
       {err && open && <span className="sr-only">{err}</span>}
       {confirming}

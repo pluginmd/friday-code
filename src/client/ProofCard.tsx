@@ -8,6 +8,7 @@ import { useState } from "react";
 import { ChevronRightIcon, CircleCheckIcon, CircleDashedIcon, CircleXIcon, FileDiffIcon, ImageIcon, TriangleAlertIcon } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import type { Proof } from "../team-proof.js";
+import { STANDING_WORDS } from "../proof-kinds.js";
 import { fileUrl } from "./api.js";
 import { testWork, useClipMode } from "./proof-clips.js";
 import { isLocal } from "./edition.js";
@@ -34,6 +35,25 @@ function checksOf(p: Proof): "ok" | "bad" | "none" {
 
 /** The proof in one quiet row: its checks, its files, its picture, and its review when it has none. */
 export function ProofFacts({ proof }: { proof: Proof }) {
+  // Work that isn't code says how it stands in the app's own words plus Sent, Posted and Booked (proof-kinds.ts).
+  if (proof.work) {
+    const w = proof.work;
+    const bad = w.standing === "not-checked";
+    return (
+      <span className="pf-facts">
+        <span className="pf-fact" data-tone={bad ? "none" : "ok"}>
+          {bad ? <CircleDashedIcon /> : <CircleCheckIcon />}
+          {STANDING_WORDS[w.standing]}
+        </span>
+        {!bad && w.line && <span className="pf-fact">{w.line.replace(/^(?:Sent|Posted|Booked|Saved)\s*/, "").replace(/^./, (x) => x.toUpperCase())}</span>}
+        {!proof.review && (
+          <span className="pf-fact" data-tone="missing">
+            No self-review
+          </span>
+        )}
+      </span>
+    );
+  }
   const c = checksOf(proof);
   const n = fileCount(proof);
   return (
@@ -101,7 +121,23 @@ export function ProofDetail({ proof }: { proof: Proof }) {
           {proof.name || "It"} handed this in without a self-review: nothing said about what was checked or what is still uncertain.
         </p>
       )}
-      <section className="pf-sec" aria-label="Checks">
+      {proof.work && (
+        <section className="pf-sec" aria-label="Evidence">
+          <h5>{STANDING_WORDS[proof.work.standing]}</h5>
+          <p className={proof.work.standing === "not-checked" ? "pf-none" : undefined}>
+            {proof.work.line || "Nothing shows it was done."}
+            {proof.work.evidence.url && (
+              <>
+                {" "}
+                <a href={proof.work.evidence.url} target="_blank" rel="noreferrer">
+                  Open
+                </a>
+              </>
+            )}
+          </p>
+        </section>
+      )}
+      {!proof.work && <section className="pf-sec" aria-label="Checks">
         <h5>Checks</h5>
         {proof.checks.length ? (
           <ul className="pf-checks">
@@ -121,8 +157,8 @@ export function ProofDetail({ proof }: { proof: Proof }) {
             {checkAt && <CheckIt sid={checkAt.sid} invite={checkAt.invite} lane={proof.lane} />}
           </p>
         )}
-      </section>
-      <section className="pf-sec" aria-label="What changed">
+      </section>}
+      {!(proof.work && n === 0) && <section className="pf-sec" aria-label="What changed">
         <h5>
           Changed
           {n > 0 && (
@@ -144,7 +180,7 @@ export function ProofDetail({ proof }: { proof: Proof }) {
         ) : (
           <p className="pf-none">No files changed.</p>
         )}
-      </section>
+      </section>}
       {proof.page && (
         <section className="pf-sec" aria-label="The page">
           <h5>

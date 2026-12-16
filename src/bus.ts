@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Redis } from "ioredis";
 import type { Focus } from "./focus.js";
 import { MAIN_LANE, type DiffFile, type PresenceMember, type SessionEvent } from "./types.js";
-import { sessionKeys, wakeChannel } from "./session/keys.js";
+import { sessionChannel, wakeChannel } from "./session/keys.js";
 import { hideSecrets, hideSecretsIn } from "./secrets.js";
 import type { ArtifactDraft, Streaming } from "./step-words.js";
 
@@ -139,7 +139,7 @@ export class Bus {
   }
 
   async subscribe(sid: string, h: Handler): Promise<() => Promise<void>> {
-    const ch = sessionKeys(this.prefix, sid).bus;
+    const ch = sessionChannel(this.prefix, sid);
     let set = this.handlers.get(ch);
     if (!set) {
       const fresh = (set = new Set());
@@ -176,7 +176,7 @@ export class Bus {
     // What streams live (a tool's words as it writes them, its changes mid-turn) is shown to the room too: its secrets are
     // hidden as the log's are (secrets.ts). A key split across two streamed pieces can show half of itself until the logged
     // message, which is hidden whole, replaces it.
-    const ch = sessionKeys(this.prefix, sid).bus;
+    const ch = sessionChannel(this.prefix, sid);
     if (msg.kind === "delta") {
       // Held and numbered in one tick, so a joiner's snapshot (liveText) and the counter always agree.
       holdDelta(ch, msg.lane ?? MAIN_LANE, msg.text, msg.channel === "reasoning" || msg.channel === "tool" ? msg.channel : "text", msg.art);
@@ -192,7 +192,7 @@ export class Bus {
    */
   liveText(sid: string): { deltas: BusMessage[]; upTo: number } {
     const deltas: BusMessage[] = [];
-    for (const [lane, h] of heldText.get(sessionKeys(this.prefix, sid).bus) ?? []) {
+    for (const [lane, h] of heldText.get(sessionChannel(this.prefix, sid)) ?? []) {
       for (const channel of ["reasoning", "text"] as const) {
         if (h[channel]) deltas.push({ kind: "delta", text: hideSecrets(h[channel]).text, ...(channel === "reasoning" ? { channel } : {}), ...(lane !== MAIN_LANE ? { lane } : {}) });
       }
@@ -203,7 +203,7 @@ export class Bus {
 
   /** What a lane's agent in a session is streaming now, for its row's line (attention.ts crewOf) and its board card. */
   streaming(sid: string, lane: string): Streaming {
-    return streamingNow(sessionKeys(this.prefix, sid).bus, lane);
+    return streamingNow(sessionChannel(this.prefix, sid), lane);
   }
 
   /** Ask whichever node can take the lane's runner lease to run its agent. */

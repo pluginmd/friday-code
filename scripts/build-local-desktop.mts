@@ -9,7 +9,7 @@ import { execFileSync } from "node:child_process";
  *   npm run desktop:dist   build, then package installers into release/ (electron-builder)
  */
 import { build, transform } from "esbuild";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import { cp, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -53,7 +53,7 @@ execFileSync(process.execPath, [path.join(root, "node_modules", "tsx", "dist", "
 if (existsSync(path.join(root, "scripts", "tailnet-bundle.mts"))) execFileSync(process.execPath, [path.join(root, "node_modules", "tsx", "dist", "cli.mjs"), path.join(root, "scripts", "tailnet-bundle.mts")], { cwd: root, stdio: "inherit" });
 await build({
   entryPoints: [path.join(root, "src/local/desktop.ts")],
-  outfile: path.join(dist, "main.mjs"),
+  outfile: path.join(dist, "friday-main.mjs"),
   bundle: true,
   platform: "node",
   format: "esm",
@@ -70,6 +70,13 @@ await build({
   },
   logLevel: "warning",
 });
+// Electron's entry, main.mjs: V8's compile cache on, then the bundle above. The bundle is 12 MB and was compiled from scratch at
+// every launch; with the cache (Node's, in the system's temp folder, keyed by the file's contents) a relaunch reads it compiled
+// (2026-12-13 bench/desktop-launch.cjs).
+writeFileSync(
+  path.join(dist, "main.mjs"),
+  `// Electron's entry: V8's compile cache on, then Friday (friday-main.mjs). Built by scripts/build-local-desktop.mts.\nimport module from "node:module";\ntry {\n  module.enableCompileCache?.();\n} catch {}\nawait import("./friday-main.mjs");\n`,
+);
 // The page's bridge (src/local/preload.ts): CommonJS, which a sandboxed preload has to be.
 await build({
   entryPoints: [path.join(root, "src/local/preload.ts")],

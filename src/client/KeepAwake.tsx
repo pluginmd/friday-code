@@ -16,10 +16,15 @@ export function useKeepAwake(): { on: boolean; running: boolean; set: (on: boole
     let live = true;
     const read = () => void desk.keepAwake!().then((s) => live && setState(s), () => {});
     read();
-    const t = setInterval(read, 5_000);
+    // Read again every 5 s only while the window is shown, and at once when it comes back.
+    const shown = () => document.visibilityState === "visible";
+    const t = setInterval(() => shown() && read(), 5_000);
+    const onShow = () => shown() && read();
+    document.addEventListener("visibilitychange", onShow);
     return () => {
       live = false;
       clearInterval(t);
+      document.removeEventListener("visibilitychange", onShow);
     };
   }, [desk]);
   if (!desk?.keepAwake || !state) return null;

@@ -120,10 +120,13 @@ test("one agent goes to that computer's clone on this branch, fetched; or is ref
   // Not cloned there.
   const noClone = await placeAgent({ list: [here(), mini({ facts: facts({ repos: [] }) })], settings: POOL_DEFAULTS, git: pushed, cwd, tool: "claude", machine: MINI });
   assert.match("error" in noClone ? noClone.error : "", /Mac mini can't take it now: shop isn't cloned there\. Clone it there \(git clone git@github\.com:acme\/shop\.git\), or pick another computer\./);
-  // The branch isn't pushed: refused by hand, kept here by the pool.
+  // The branch isn't pushed: its work goes along as a bundle (spec 32 phase 5), nothing pushed, by hand and by the pool alike.
   const local = gitFor({ remote: "git@github.com:acme/shop.git", branch: "wip", pushed: false });
-  assert.match((await placeAgent({ list, settings: POOL_DEFAULTS, git: local, cwd, machine: MINI }) as { error: string }).error, /wip isn't pushed, so Mac mini can't start from it/);
-  assert.deepEqual(await placeAgent({ list, settings: on(), git: local, cwd }), { here: true, why: "branch not pushed" });
+  const bundled = (await placeAgent({ list, settings: POOL_DEFAULTS, git: local, cwd, machine: MINI })) as { bundle?: true; cwd: string; aside?: unknown };
+  assert.equal(bundled.bundle, true);
+  assert.equal(bundled.cwd, "/Users/maya/src/shop");
+  assert.equal(bundled.aside, undefined, "it starts from the bundle, not from origin");
+  assert.equal(((await placeAgent({ list, settings: on(), git: local, cwd })) as { bundle?: true }).bundle, true);
   // No remote at all.
   assert.match((await placeAgent({ list, settings: POOL_DEFAULTS, git: gitFor({}), cwd, machine: MINI }) as { error: string }).error, /shop has no git remote/);
   // Gone from your computers.

@@ -103,7 +103,7 @@ export function verdictLine(v: VerdictBody, running?: VerifyStage): { word: stri
       return { word: v.try > 1 ? `Checking try ${v.try}` : "Checking", sum: join(what, step), tone: "live" };
     }
     case "verified":
-      return { word: "Verified", sum: join(verdictFacts(v), v.review?.verdict === "right" && `${who} found nothing`, v.try > 1 && `try ${v.try} of ${MAX_TRIES}`), tone: "pass" };
+      return { word: "Verified", sum: join(verdictFacts(v), v.why, v.review?.verdict === "right" && `${who} found nothing`, v.try > 1 && `try ${v.try} of ${MAX_TRIES}`), tone: "pass" };
     case "unproven":
       return { word: "Not proven", sum: join(unbacked ? `said ${claimWords(unbacked.kind)}, none ran` : (v.why ?? "nothing could prove it"), v.sent && "sent back"), tone: "warn" };
     case "failed":
@@ -344,8 +344,8 @@ function Body({ v, events, lane, sid, invite, agent, running, openPanel, onFix, 
         <span className="evc-sp" />
         {onFix && (
           <button type="button" className="btn small primary evc-fix" onClick={onFix}>
-            <Icon name="wrench" size={13} />
-            Fix it
+            <Icon name={v.noTests ? "plus" : "wrench"} size={13} />
+            {v.noTests ? "Write tests" : v.weakened?.length ? "Put them back" : "Fix it"}
           </button>
         )}
       </div>

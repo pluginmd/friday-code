@@ -126,6 +126,21 @@ export function keylessRoute(method: string, pathname: string, query: URLSearchP
   return pathname === "/api/info" || pathname === "/api/host/status" || pathname === "/api/mcp/signed-in" || /^\/api\/sessions\/[\w-]+\/work\/framed$/.test(pathname) || pathname.startsWith("/api/local/backdrops/f/");
 }
 
+/**
+ * Whether a request's address is one of VS Code's own routes, read as the router reads it: the cleaned path, so dots
+ * (`/api/vscode/../term`, `%2e%2e`, backslashes) can't carry VS Code's token anywhere else. Any dot segment at all is refused.
+ */
+export function vscodeRoute(rawUrl: string): boolean {
+  if (/(^|[\\/])(\.|%2e){1,2}([\\/?#]|$)/i.test(rawUrl.split("?")[0])) return false;
+  let pathname: string;
+  try {
+    pathname = new URL(rawUrl, "http://localhost").pathname;
+  } catch {
+    return false;
+  }
+  return pathname.startsWith("/api/vscode/");
+}
+
 /** The address that lets a browser in: the pass after the #, which a browser keeps to itself. */
 export const enterLink = (url: string, key: string, ttlMs?: number) => `${url.replace(/\/+$/, "")}/#k=${mintTicket(key, ttlMs)}`;
 

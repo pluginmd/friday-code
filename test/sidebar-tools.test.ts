@@ -51,3 +51,12 @@ test("the other cases keep their words: one agent, several working, one failed, 
   assert.doesNotMatch(line(three("done", "waiting")), /sb-crew-end/);
   assert.doesNotMatch(line(three("done", "limited")), /sb-crew-end/);
 });
+
+// A thread's tab ring said the lane's "what" on hover while its sidebar row said the step under way (2026-12-16 hunt): one wording.
+test("a working ring's hover says the step under way, the same on its tab and its row", async () => {
+  const { workingTitle } = await import("../src/client/Sidebar.js");
+  const a = (lane: string, state: CrewState, doing?: { name: string; target?: string }): Crew["agents"][number] => ({ lane, name: "Claude Code", tool: "claude", state, word: state, ...(doing ? { doing } : {}) });
+  const crew: Crew = { sid: "s", agents: [a("a", "working"), a("b", "working", { name: "shell", target: "cat /Users/ada/.claude/skills/social/SKILL.md" })] };
+  assert.equal(workingTitle({ what: "Working" }, crew), "Working now: Running cat social/SKILL.md", "the agent with a step under way, as the tab's line picks it");
+  assert.equal(workingTitle({ what: "Fix the cart" }, null), "Working now: Fix the cart");
+});

@@ -12,14 +12,6 @@
 .gx-branch { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .gx-branch .branch-pill { min-width: 0; max-width: 100%; height: 28px; padding: 0 8px; border: 1px solid var(--border); border-radius: var(--r-md); background: none; color: var(--ink); font: 500 12.5px/1 var(--mono); }
 .gx-branch .branch-pill:hover, .gx-branch .branch-pill.on { background: var(--hover); border-color: var(--border-strong); }
-.gx-sync { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.gx-chip { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 8px; border-radius: var(--r-sm, 6px); background: var(--hover); color: var(--ink-2); font-size: 12px; font-weight: 500; white-space: nowrap; }
-.gx-chip.up { background: color-mix(in srgb, var(--live) 14%, transparent); color: color-mix(in srgb, var(--live) 80%, var(--ink)); }
-.gx-chip.down { background: color-mix(in srgb, var(--amber) 15%, transparent); color: color-mix(in srgb, var(--amber) 78%, var(--ink)); }
-.gx-chip.even { background: color-mix(in srgb, var(--green) 12%, transparent); color: color-mix(in srgb, var(--green) 80%, var(--ink)); }
-.gx-vs { margin: 0; color: var(--text-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
-.gx-vs code { padding: 0 5px; border-radius: var(--r-sm); background: var(--hover); color: var(--ink-2); font: 12px/1.6 var(--mono); }
-.gx-vs b { font-weight: 600; }
 
 /* Nothing to commit. */
 .gx-clean { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--r-lg); }
@@ -36,18 +28,12 @@
 .gx-sec.bad .gx-sec-head h3 { color: var(--red); }
 .gx-count { min-width: 18px; height: 18px; padding: 0 5px; border-radius: var(--r-md); background: var(--hover-strong); color: var(--ink-2); font-size: 11px; font-weight: 600; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; }
 .gx-sec-acts { display: inline-flex; gap: 2px; margin-left: auto; }
-.gx-hint { margin: 1px 0 6px; color: var(--text-muted); font-size: 12px; }
-.gx-link { height: 24px; padding: 0 7px; border: 0; border-radius: var(--r-sm); background: none; color: var(--text-muted); font: 500 12px/1 var(--font); cursor: pointer; }
-.gx-link:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
-.gx-link.danger:hover:not(:disabled) { color: var(--red); }
 
 .gx-list { display: flex; flex-direction: column; margin: 0; padding: 2px; list-style: none; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--panel); }
 .gx-file + .gx-file { border-top: 1px solid var(--border); }
 .gx-row { display: flex; align-items: center; gap: 4px; min-width: 0; padding-right: 4px; }
 .gx-main { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; height: 34px; padding: 0 8px; border: 0; border-radius: var(--r-md); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .gx-main:hover { background: var(--hover); }
-.gx-caret { flex: none; color: var(--faint); transition: transform var(--t-hover) var(--ease-out); }
-.gx-file.on .gx-caret, .gx-commit.on .gx-caret { transform: rotate(90deg); }
 .gx-letter { display: grid; place-items: center; flex: none; width: 18px; height: 18px; border-radius: var(--r-sm); font: 600 10.5px/1 var(--mono); }
 /* Modified is a kind of change, not something that needs you: neutral, not amber (Cobalt). */
 .gx-letter.is-modified { background: var(--hover); color: var(--ink-2); }
@@ -62,7 +48,7 @@
 .gx-icon { display: grid; place-items: center; flex: none; width: 26px; height: 26px; padding: 0; border: 0; border-radius: var(--r-md); background: none; color: var(--text-muted); cursor: pointer; }
 .gx-icon:hover:not(:disabled) { background: var(--hover-strong); color: var(--ink); }
 .gx-icon:disabled { opacity: .45; cursor: default; }
-.gx-icon:focus-visible, .gx-main:focus-visible, .gx-link:focus-visible, .gx-btn:focus-visible, .gx-commit-main:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.gx-icon:focus-visible, .gx-main:focus-visible, .gx-link:focus-visible, .gx-btn:focus-visible, .gx-commit-main:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--focus-ring); }
 .gx-file .gitp-hunks { padding: 4px 8px 10px 34px; }
 
 /* History on a line: filled dots are on the upstream, hollow amber ones only here. */
@@ -79,25 +65,7 @@
 .gx-subject { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); font-weight: 500; }
 .gx-commit-meta { display: flex; align-items: center; gap: 4px; min-width: 0; color: var(--text-muted); font-size: 12px; white-space: nowrap; }
 .gx-commit-meta code { font: 12px/1 var(--mono); color: var(--text-muted); }
-.gx-local { margin-left: 4px; padding: 1px 6px; border-radius: var(--r-md); background: color-mix(in srgb, var(--amber) 14%, transparent); color: color-mix(in srgb, var(--amber) 80%, var(--ink)); font-size: 12px; font-weight: 500; }
-.gx-commit .gx-caret { margin-top: 4px; }
 .gx-hunks { padding: 4px 0 10px 29px; }
-
-/* Commit, always in reach. */
-.gx-foot { display: flex; align-items: center; gap: 10px; flex: none; padding: 10px 14px; border-top: 1px solid var(--border); background: var(--bg); }
-.gx-foot-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); font-size: 13px; }
-.gx-btn {
-  display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex: none; height: 28px; padding: 0 11px;
-  border: 1px solid var(--border); border-radius: var(--r-md); background: none; color: var(--ink); font: 500 13px/1 var(--font); cursor: pointer;
-  transition: background-color var(--t-hover) var(--ease-out), border-color var(--t-hover) var(--ease-out);
-}
-.gx-btn:hover:not(:disabled) { background: var(--hover); border-color: var(--border-strong); }
-/* The app's own main button's colours: var(--bg) for its text was see-through in the glass look, so it read as greyed out (Arun,
-   2026-11-20: "it gives me the idea that it is not clickable"). */
-.gx-btn.primary { border-color: transparent; background: var(--accent); color: var(--on-accent); font-weight: 600; }
-.gx-btn.primary:hover:not(:disabled) { background: var(--acc-hover); }
-.gx-btn:disabled { opacity: .5; cursor: default; }
-.gx-btn .spinner { width: 12px; height: 12px; }
 
 @media (prefers-reduced-motion: reduce) { .gx-caret, .gx-acts, .gx-btn { transition: none; } }
 
@@ -151,7 +119,7 @@
 .gx-file:hover .gx-nums, .gx-file:focus-within .gx-nums { display: none; }
 @media (hover: none) { .gx-acts { display: inline-flex; } .gx-file .gx-nums { display: none; } }
 .gx-acts .gx-icon { width: 24px; height: 24px; border-radius: var(--r-sm); color: var(--ink); }
-.gx-file .gitp-hunks { padding: 4px 14px 10px 16px; }
+.gx-file .gitp-hunks { padding: 4px 6px 10px; }
 /* A clash: how it clashes in a red badge, Mark resolved beside it while pointed at, U at the end (mock git-c5). */
 .gx-clash .gx-resolve { display: none; height: 24px; border-radius: var(--r-sm); font-size: 12px; }
 .gx-clash:hover .gx-resolve, .gx-clash:focus-within .gx-resolve { display: inline-flex; }
@@ -172,3 +140,12 @@
    under them: the files sit above it on the panel's own colour, as the dot does. */
 .gx-commit .gx-hunks { position: relative; z-index: 1; background: var(--bg); }
 .gitp-error { margin: 0 14px; }
+
+/* The Changes panel, built to the approved mock (2026-12-13): a tick on each row, the source picked in the heading, Viewed in an open file. */
+.gx-check { flex: none; margin-left: 10px; }
+.gx-row .gx-check + .gx-main { padding-left: 8px; }
+.gx-main.viewed .gx-name, .gx-main.viewed .gx-dir { opacity: .55; }
+.gx-sec-head h3 .gx-source { height: 24px; padding: 0 4px 0 0; border: 0; background: none; color: var(--ink-2); font: 600 12px/1 var(--font); }
+.gx-sec-head h3 .gx-source:hover { color: var(--ink); background: none; }
+.gx-sec-acts [data-slot="button"], .gx-sec-acts .ui-btn { height: 24px; padding: 0 8px; border-radius: var(--r-sm); color: var(--text-muted); font-size: 12px; font-weight: 500; }
+.gx-viewed { margin: 2px 0 8px; padding-left: 10px; }

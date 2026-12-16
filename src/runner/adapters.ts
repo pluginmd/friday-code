@@ -9,7 +9,7 @@ import { devNull, homedir } from "node:os";
 import path from "node:path";
 import { codexEffort, ENGINE_EFFORTS, ENGINE_NAMES, TOOL_MODES, type AgentTaskStatus, type EngineEffort, type EngineMode, type EngineTool, type ToolCall } from "../types.js";
 import { testFailedInChain } from "../receipt.js";
-import { artifactAct, artifactDraft, draftingFiles, draftingWords, type ArtifactDraft } from "../step-words.js";
+import { artifactAct, artifactDraft, draftingFiles, draftingWords, runWords, type ArtifactDraft } from "../step-words.js";
 import { withDraftParts } from "../live-draft.js";
 import { contains } from "../folder-key.js";
 import { execCli, noteBackground } from "./spawn-cli.js";
@@ -101,6 +101,8 @@ export type AdapterOut =
       cacheWrite?: number;
       reasoning?: number;
       model?: string;
+      /** How long the prompt cache its last request wrote lives, in ms, when the tool says (Claude Code's `cache_creation`). */
+      cacheTtl?: number;
     }
   /** A subagent or background task the tool started, or a change in where one stands (see the `agent.task` event). */
   | {
@@ -123,7 +125,21 @@ export type AdapterOut =
    */
   | { kind: "done"; error?: string; held?: boolean };
 
+/**
+ * A background task's end, heard between turns (WarmClaude.onIdleTask): its agent.task update, or null when the line says nothing
+ * of how it ended.
+ */
+export function idleTaskEnd(m: Record<string, any>): { id: string; status: "done" | "error" | "stopped"; summary?: string } | null {
+  const raw = String(m.patch?.status ?? m.status ?? (m.subtype === "task_notification" ? "completed" : ""));
+  const status = raw === "completed" || raw === "done" ? "done" : raw === "failed" || raw === "error" ? "error" : raw === "killed" || raw === "stopped" ? "stopped" : null;
+  if (!status || typeof m.task_id !== "string") return null;
+  const summary = typeof m.summary === "string" && m.summary.trim() ? m.summary.trim().slice(0, 2000) : "";
+  return { id: m.task_id, status, ...(summary ? { summary } : {}) };
+}
+
 export interface TurnSpec {
+  /** Its Friday thread's title: what a new Codex conversation is named (thread/name/set), not the start of its first message. */
+  title?: string;
   /** A crew mate in the Crew room or a room: it has the person's Chrome through Friday's chrome tool, so never Claude in Chrome. */
   crew?: boolean;
   prompt: string;
@@ -213,6 +229,8 @@ export interface TurnSpec {
    * their own). Absolute paths, each a folder on this computer.
    */
   dirs?: string[];
+  /** Claude Code's `--settings` for this turn: Friday's write guard (tool-hooks.ts guardSettings, spec 32). */
+  settings?: string;
   /**
    * A Work session: content and knowledge work, not code (Arun, 2026-10-26: "basic work stuff not coding ... it can handle
    * browsering, videos, etc everything that codex and claude co work can do"). Each tool starts with everything it has on its
@@ -367,6 +385,20 @@ export const codexDirsByFlag = (mode: EngineMode): boolean => mode === "full" &&
  * conversation back (imports.ts) takes what follows it as what was asked: the text before can hold blank lines of its own.
  */
 export const PROMPT_MARK = "[Friday] The message:";
+
+/**
+ * The name a new Codex conversation is given (`thread/name/set`) when its Friday thread's title isn't known (TurnSpec.title), so
+ * the Codex app never lists the "[Friday] Your lane is on Full access…" note that leads a turn's message (Arun, 2026-12-15: "so
+ * much spam with the friday instructions"). The message after PROMPT_MARK or "Now, the new message:" when there is one, else the
+ * prompt without Friday's own paragraphs (each starts "[Friday]"); its first line, at most 80 characters. Empty when nothing is left.
+ */
+export function codexThreadName(prompt: string): string {
+  const mark = [PROMPT_MARK, "Now, the new message:"].map((m) => [prompt.lastIndexOf(m), m.length] as const).find(([i]) => i >= 0);
+  const text = mark ? prompt.slice(mark[0] + mark[1]) : prompt.split(/\n\s*\n/).filter((p) => !p.trimStart().startsWith("[Friday]")).join("\n\n");
+  const line = text.split("\n").map((l) => l.trim()).find(Boolean) ?? "";
+  const one = line.replace(/\s+/g, " ");
+  return one.length > 80 ? `${one.slice(0, 79).trimEnd()}…` : one;
+}
 
 /**
  * Whether text is too long to go on a command line as one argument. Windows caps the whole line at 32,767 characters, and
@@ -550,10 +582,25 @@ function taskTracker() {
 
 const count = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.round(v) : 0);
 /** A turn's tokens as the session counts them: `input` read fresh (cache writes included), `cached` read from a cache. */
-const usage = (input: number, cached: number, output: number, ctx?: { context: number; window?: number }, more: { cacheWrite?: number; reasoning?: number; model?: string } = {}): AdapterOut[] =>
+const usage = (input: number, cached: number, output: number, ctx?: { context: number; window?: number }, more: { cacheWrite?: number; reasoning?: number; model?: string; cacheTtl?: number } = {}): AdapterOut[] =>
   input + cached + output > 0
-    ? [{ kind: "usage", input, cached, output, ...(ctx && ctx.context > 0 ? { context: ctx.context, ...(ctx.window ? { window: ctx.window } : {}) } : {}), ...(more.cacheWrite ? { cacheWrite: more.cacheWrite } : {}), ...(more.reasoning ? { reasoning: more.reasoning } : {}), ...(more.model ? { model: more.model } : {}) }]
+    ? [{ kind: "usage", input, cached, output, ...(ctx && ctx.context > 0 ? { context: ctx.context, ...(ctx.window ? { window: ctx.window } : {}) } : {}), ...(more.cacheWrite ? { cacheWrite: more.cacheWrite } : {}), ...(more.reasoning ? { reasoning: more.reasoning } : {}), ...(more.model ? { model: more.model } : {}), ...(more.cacheTtl ? { cacheTtl: more.cacheTtl } : {}) }]
     : [];
+
+/**
+ * How long the prompt cache its last request wrote lives, from Claude Code's usage: `cache_creation` splits what was written into
+ * `ephemeral_5m_input_tokens` and `ephemeral_1h_input_tokens` (the 1 hour cache is the extended one a subscription gets). A request
+ * served wholly from the cache writes nothing and so says nothing; the turn's own total is then asked, since it names the kind of
+ * cache the session uses. Empty when neither says (engine/idle-compact.ts assumes the short one).
+ */
+export function cacheTtlOf(u: any): { cacheTtl?: number } {
+  const last = Array.isArray(u?.iterations) ? u.iterations.findLast((i: any) => i?.type === "message") : undefined;
+  for (const c of [last?.cache_creation, u?.cache_creation]) {
+    if (count(c?.ephemeral_1h_input_tokens)) return { cacheTtl: 3_600_000 };
+    if (count(c?.ephemeral_5m_input_tokens)) return { cacheTtl: 300_000 };
+  }
+  return {};
+}
 
 const firstLine = (s: string) => (s.split("\n").find((l) => l.trim()) ?? "").trim().slice(0, 120);
 
@@ -570,7 +617,7 @@ export function subagentDoing(t: { name: string; args: Record<string, unknown> }
   };
   switch (t.name) {
     case "shell":
-      return `Running ${short(a.command)}`;
+      return runWords(str(a.command), str(a.description) || undefined, 58);
     case "read":
       return `Reading ${base(str(a.path))}`;
     case "edit":
@@ -761,6 +808,7 @@ export const claude: Adapter = {
     ...(offered(t, "--thinking-display") ? ["--thinking-display", "summarized"] : []),
     // No --bare: that skips the user's own login, which is the whole point.
     ...(t.model ? ["--model", t.model] : []),
+    ...(t.settings ? ["--settings", t.settings] : []),
     // A flag of the process, so the kept one (keyed on its arguments) starts again for the next turn when it changes.
     ...(t.effort ? ["--effort", t.effort] : []),
     "--permission-mode",
@@ -818,6 +866,12 @@ export const claude: Adapter = {
     const names = new Map<string, string>();
     /** How much its last model call was handed (fresh, written to the cache and read from it): the context it is at now. */
     let context = 0;
+    /**
+     * The model its own messages in this turn name, the last of them: what ran the turn. Its result's modelUsage counts the whole
+     * process, and the process is kept from turn to turn, so after a switch from Haiku to Opus the most-read model stayed Haiku and
+     * turn after turn run on Opus was logged as Haiku (session 1d39a7e5, 2026-12-15).
+     */
+    let turnModel = "";
     /** Its background tasks still running: a `result` while there are any is not the end of the turn. */
     const running = new Set<string>();
     const task = taskTracker();
@@ -973,6 +1027,8 @@ export const claude: Adapter = {
             sub.at = now;
             return [{ kind: "task", id: sub.id, status: "running", doing, steps: sub.steps, ...(fresh ? { model } : {}) }];
           }
+          const said = str(m.message?.model);
+          if (said && said !== "<synthetic>") turnModel = said;
           const mu = m.message?.usage;
           if (mu) {
             const held = count(mu.input_tokens) + count(mu.cache_creation_input_tokens) + count(mu.cache_read_input_tokens);
@@ -1034,8 +1090,12 @@ export const claude: Adapter = {
           // The window of the model that did the turn's work: the one that read the most, of those it reports (a background
           // Haiku reads little).
           const models: [string, any][] = Object.entries(m.modelUsage && typeof m.modelUsage === "object" ? m.modelUsage : {});
-          const [mainId, main] = models.sort(([, a], [, b]) => count(b?.inputTokens) + count(b?.cacheReadInputTokens) - count(a?.inputTokens) - count(a?.cacheReadInputTokens))[0] ?? ["", undefined];
-          out.push(...usage(count(u.input_tokens) + count(u.cache_creation_input_tokens), count(u.cache_read_input_tokens), count(u.output_tokens), { context, window: count(main?.contextWindow) }, { cacheWrite: count(u.cache_creation_input_tokens), ...(mainId ? { model: mainId } : {}) }));
+          const [readMost, most] = models.sort(([, a], [, b]) => count(b?.inputTokens) + count(b?.cacheReadInputTokens) - count(a?.inputTokens) - count(a?.cacheReadInputTokens))[0] ?? ["", undefined];
+          // What its own messages named, before the most read (a whole process's count, see turnModel).
+          const mainId = turnModel || readMost;
+          const main = turnModel ? (models.find(([id]) => id === turnModel)?.[1] ?? most) : most;
+          turnModel = "";
+          out.push(...usage(count(u.input_tokens) + count(u.cache_creation_input_tokens), count(u.cache_read_input_tokens), count(u.output_tokens), { context, window: count(main?.contextWindow) }, { cacheWrite: count(u.cache_creation_input_tokens), ...(mainId ? { model: mainId } : {}), ...cacheTtlOf(u) }));
           // Said while its background tasks still run: it carries on by itself when they finish (see noteBackground). And a turn
           // closed without a word, a thought or a step after word of a task an earlier session left (a background workflow that
           // "didn't finish before the previous session ended"): Claude Code answering that notice, the person's message still to
@@ -1094,13 +1154,25 @@ export const claude: Adapter = {
  * without a word: the agent just said it couldn't. Allowing each server by name is what its permission rules offer.
  * ponytail: servers that come with plugins or an organisation's managed settings aren't read; they are still refused in Auto.
  */
+/** Each file as last parsed, with the size and time it had: a turn that finds it as it was doesn't read and parse it again (queue-send). */
+const parsedFiles = new Map<string, { mtimeMs: number; size: number; json: Record<string, any> | null }>();
+
 export async function claudeMcpServers(cwd: string): Promise<string[]> {
   // A file that is broken, or caught half written (Claude Code rewrites ~/.claude.json all the time), is read as none: a parse
   // error thrown here rejected the whole lookup, failing every Auto turn and, unhandled, taking the runner down with it.
-  const read = (file: string) =>
-    readFile(file, "utf8")
+  // Read again only when it changed: ~/.claude.json runs to hundreds of kilobytes, and every turn's start parsed it whole.
+  const read = async (file: string): Promise<Record<string, any> | null> => {
+    const st = await stat(file).catch(() => null);
+    if (!st) return null;
+    const kept = parsedFiles.get(file);
+    if (kept && kept.mtimeMs === st.mtimeMs && kept.size === st.size) return kept.json;
+    const json = await readFile(file, "utf8")
       .then((s) => JSON.parse(s) as Record<string, any>)
       .catch(() => null);
+    // One caught half written is not kept: the next turn reads it again.
+    if (json) parsedFiles.set(file, { mtimeMs: st.mtimeMs, size: st.size, json });
+    return json;
+  };
   const [mine, project] = await Promise.all([read(path.join(homedir(), ".claude.json")), read(path.join(cwd, ".mcp.json"))]);
   // Claude Code keys its folders with forward slashes, on Windows too.
   const here = mine?.projects?.[cwd] ?? mine?.projects?.[cwd.replace(/\\/g, "/")];
@@ -1508,6 +1580,12 @@ export const codex: Adapter = {
       if (over) return [];
       over = true;
       for (const answer of [...open.values()]) answer(null);
+      // Out of the Codex app's Recents once its turn is over (Arun, 2026-12-15: "these should not be appearing within codex app"):
+      // archived, which also unloads it, so the next turn unarchives and resumes it (openThread) rather than using it as kept.
+      if (tid && !turn.ephemeral) {
+        wire.write(line({ id: acpIds++, method: "thread/archive", params: { threadId: tid } }));
+        if (kept) Object.assign(kept, { sessionId: "", fresh: false });
+      }
       wire.end();
       const items = blocked.slice(0, 6);
       return [
@@ -1602,13 +1680,19 @@ export const codex: Adapter = {
       tid = str(s.result?.thread?.id);
       if (!tid) return finish("It didn't start a conversation.");
       ranOn = turn.model || str(s.result?.model) || ranOn;
+      // A new conversation kept in Codex's list is named after what was asked (codexThreadName). An older Codex without the
+      // method answers with an error, which changes nothing.
+      const name = how === "start" && !turn.ephemeral ? turn.title?.replace(/\s+/g, " ").trim().slice(0, 80) || codexThreadName(turn.prompt) : "";
+      if (name) ask("thread/name/set", { threadId: tid, name }, () => []);
       if (kept) Object.assign(kept, { sessionId: tid, res: s.result ?? {}, fresh: false });
       return [{ kind: "session" as const, id: tid }, ...go()];
     };
     const openThread = (): AdapterOut[] => {
       // A copy of it when the thread itself is busy elsewhere (see Runner.turn), as Claude Code's --fork-session: its memory, a new id.
-      if (turn.resumeId && turn.fork) ask("thread/fork", { threadId: turn.resumeId, cwd: wire.cwd }, opened("fork"));
-      else if (turn.resumeId) ask("thread/resume", { threadId: turn.resumeId, cwd: wire.cwd }, opened("resume"));
+      // Each turn's conversation is archived when it ends (finish): unarchived first, which answers an error for one that isn't.
+      const back = (then: () => void) => ask("thread/unarchive", { threadId: turn.resumeId }, () => (then(), []));
+      if (turn.resumeId && turn.fork) back(() => ask("thread/fork", { threadId: turn.resumeId, cwd: wire.cwd }, opened("fork")));
+      else if (turn.resumeId) back(() => ask("thread/resume", { threadId: turn.resumeId, cwd: wire.cwd }, opened("resume")));
       else {
         // A new conversation takes Friday's note as its developer instructions, so Codex (and the Codex app's list) names it after
         // the person's message, not "You are working inside a Friday session" (Arun, 2026-11-17); a one-off question (ask.ts) is
@@ -4288,6 +4372,9 @@ export function childEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessE
   for (const k of Object.keys(env)) if (HOST_SESSION_VARS.has(k) || k.startsWith("CLAUDE_CODE_SDK_") || FRIDAY_SERVER_SECRETS.has(k)) delete env[k];
   // Inside a host session this points at the host's local auth proxy, not at
   // anything the person configured, and it only works with the host's token.
+  // The host session's own Claude config (its CLAUDE.md, memory, settings and sign-in): a mate started under it ran as that
+  // session, with its rules, and refused the person's tasks (Arun's crew, 2026-12-12). A Friday account sets its own after this.
+  if (hosted) delete env.CLAUDE_CONFIG_DIR;
   if (hosted && env.ANTHROPIC_BASE_URL && /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:|\/|$)/.test(env.ANTHROPIC_BASE_URL)) delete env.ANTHROPIC_BASE_URL;
   return env;
 }

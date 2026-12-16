@@ -41,15 +41,6 @@ html.dark .skl-mark { background: color-mix(in srgb, var(--ink) 7%, var(--bg)); 
 .skl-back { display: inline-flex; align-items: center; gap: 5px; align-self: flex-start; justify-self: start; width: max-content; padding: 4px 8px 4px 4px; border: 0; border-radius: var(--r-md); background: none; color: var(--ink-2); font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; }
 .skl-back:hover { background: var(--hover); color: var(--ink); }
 .skl-back-narrow { display: none; }
-.skl-detail-head { display: flex; align-items: flex-start; gap: 12px; }
-.skl-detail-title { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.skl-detail-title > h2 { margin: 0; overflow-wrap: anywhere; color: var(--ink); font-size: 18px; font-weight: 600; letter-spacing: -.01em; line-height: 24px; }
-.skl-detail-title > p { margin: 0; color: var(--ink-2); font-size: 13px; line-height: 19px; text-wrap: pretty; }
-.skl-where { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; color: var(--text-muted); font-size: 12px; }
-.skl-path { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; padding: 3px 8px; border: 0; border-radius: var(--r-sm); background: var(--hover); color: var(--ink-2); cursor: pointer; }
-.skl-path:hover { color: var(--ink); }
-.skl-path > code { overflow: hidden; font: 12px/17px var(--mono, ui-monospace, monospace); text-overflow: ellipsis; white-space: nowrap; }
-.skl-path > svg { flex: none; }
 .skl-tool-note { margin: 0; }
 /* Instructions and Files, as tabs on a hairline: the one open underlined in ink. */
 .skl-tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--border); }
@@ -83,8 +74,6 @@ html.dark .msv-seg > button[aria-selected="true"], html.dark .msv-seg > button[a
 .skl-empty > b { color: var(--ink); font-size: 13px; font-weight: 500; }
 .skl-empty > p { max-width: 34ch; margin: 0; color: var(--text-muted); font-size: 12px; line-height: 17px; text-wrap: pretty; }
 .skl-empty-acts { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
-.skl-crew { min-width: 0; }
-.skl-crew > .mdir-note { margin: 0 0 12px; }
 
 /* Writing one: the instructions get the room, Write and Preview beside the sections to start. */
 .skl-sheet { max-height: min(90vh, 900px); overflow-y: auto; }

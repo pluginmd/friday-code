@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { ChildProcess, spawn } from "node:child_process";
 import test from "node:test";
 import { HUNG_CPU_S, cpuSeconds, firstWordMs, hungMs, isHung, neverStarted, treeCpu, treeSeconds } from "../src/runner/hung.js";
 
@@ -53,4 +53,24 @@ test("the CPU of a real process tree can be read", { skip: process.platform === 
   const s = await treeCpu(child.pid);
   assert.ok(s !== null && s >= 0 && s < 30, `an idle node uses little (${s})`);
   assert.equal(await treeCpu(undefined), null);
+});
+
+test("a refused CPU probe leaves the turn running with unknown CPU time", async (t) => {
+  t.mock.method(ChildProcess.prototype as ChildProcess & { spawn(options: unknown): void }, "spawn", () => {
+    throw Object.assign(new Error("spawn EPERM"), { code: "EPERM" });
+  });
+  assert.equal(await treeCpu(process.pid), null);
+});
+
+test("Windows: the process list reads as ps's table, so a wedged tool there is told from a busy one (audit P1-4)", async () => {
+  const { winTable } = await import("../src/runner/hung.js");
+  // As WIN_PROCESSES prints it, \r\n and all: the tool (400), its shell (410), a build under that (420), and someone else's (500).
+  const out = "4 0 1200.5\r\n400 4 1.25\r\n410 400 0.5\r\n420 410 30\r\n500 4 99\r\n\r\nGarbage line\r\n";
+  const table = winTable(out);
+  assert.equal(treeSeconds(table, 400), 31.75, "the tool and everything under it");
+  assert.equal(treeSeconds(table, 410), 30.5);
+  assert.equal(treeSeconds(table, 999), null, "gone");
+  // Idle for the window → hung; working → not.
+  assert.equal(isHung(hungMs(), treeSeconds(winTable("400 4 1.25"), 400), treeSeconds(winTable("400 4 2.0"), 400)), true);
+  assert.equal(isHung(hungMs(), treeSeconds(winTable("400 4 1.25"), 400), treeSeconds(winTable("400 4 60"), 400)), false);
 });

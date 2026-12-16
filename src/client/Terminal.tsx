@@ -527,6 +527,16 @@ export function typeInTerminal(place: string, command: string): void {
   dispatchEvent(new CustomEvent(TYPE));
 }
 /**
+ * A project action pressed (project-actions.tsx; Arun's brief, 2026-12-13): the same, then entered, so it runs. Only a person's press
+ * gets here, from a button that names the command, and the line is cleaned as a typed one is.
+ */
+export function runInTerminal(place: string, command: string): void {
+  const text = typedText(command);
+  if (!text) return;
+  toType.set(place, `${text}\r`);
+  dispatchEvent(new CustomEvent(TYPE));
+}
+/**
  * Security audit 2026-12-11: what is written at the prompt is letters only. A line break becomes a space, and every other control
  * character (Ctrl-O runs the line, Escape starts a key sequence) and hidden or direction-turning character is dropped, so a
  * pressed command is never run by the press. Its own list, a second check after answer-format's commandOf.

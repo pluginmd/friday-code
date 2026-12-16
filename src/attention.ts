@@ -2,6 +2,7 @@ import { agentState, approvers, plainError, saysItAll, steersLane, type AgentPha
 import { faceIndex } from "./agent-face.js";
 import { carefulClass } from "./command-class.js";
 import { alwaysOffer } from "./command-allow.js";
+import { doesWords, phoneMayAlways, ruleFor } from "./mate-rules.js";
 import { carriedOn, cutShort, planLimitHit, policyFlagged } from "./limit-reset.js";
 import { laneName } from "./session/core.js";
 import { driverOf, taskAllowApplies, questionsTo, requestsTo, roleOf, runOf, type SessionState } from "./session/projection.js";
@@ -40,6 +41,8 @@ export interface Attention {
   agent?: string;
   /** A permission request's id, so it can be answered from the list without opening the session. */
   approval?: string;
+  /** A linked thread this ask at its parent is about (a group's escalation): its row in the sidebar counts as needing you too. */
+  about?: string;
   /** What the approval is for: a command to run says "Run it", anything else "Let it", as the card in the session does. */
   command?: boolean;
   /** A command to look at before saying yes (command-class.ts carefulClass): "Don't" is the main button wherever it is asked. */
@@ -52,6 +55,12 @@ export interface Attention {
   forTask?: true;
   /** What a yes with "Always allow" ticked adds to the session's allow list (command-allow.ts alwaysOffer): only on its owner's commands. */
   always?: string[];
+  /**
+   * A crew mate's go-ahead that a rule could cover (mate-rules.ts): what the rule would say, and where it can be made. "phone": a
+   * narrow rule that can be undone, so the phone may offer Always allow; "computer": the phone says "Open Friday on your computer to
+   * make this a rule". Absent: no rule to offer.
+   */
+  rule?: { where: "phone" | "computer"; words: string };
 }
 
 /**
@@ -62,6 +71,14 @@ export interface Attention {
  * or when nobody does and the session is yours: the people who could answer it, without telling every editor about every
  * command.
  */
+/** The rule a crew mate's go-ahead could become, and whether the phone may make it (mate-rules.ts). */
+function ruleHint(ask: { guard?: string; items: string[]; target?: string }): { rule?: { where: "phone" | "computer"; words: string } } {
+  if (!ask.guard) return {};
+  const facts = { guard: ask.guard, items: ask.items, target: ask.target };
+  const r = ruleFor(facts);
+  return r ? { rule: { where: phoneMayAlways(facts) ? "phone" : "computer", words: doesWords(r) } } : {};
+}
+
 export function attentionIn(state: SessionState, meId: string): Attention[] {
   const of = (kind: AttentionKind, text: string, seq: number, lane?: string): Attention => ({
     sid: state.id,
@@ -105,7 +122,7 @@ export function attentionIn(state: SessionState, meId: string): Attention[] {
       const text = ask.scope === "commands" && first ? `${agentName(state, lane)} wants to run ${first}${more}` : `${agentName(state, lane)} is asking before it goes on`;
       // The commands themselves, for a page that says them in plain words (the Agents page, plain-risk.ts).
       const always = alwaysOffer(state, meId, lane);
-      out.push({ ...of("approval", text, ask.seq, lane), approval: ask.id, ...(ask.scope === "commands" ? { command: true, items: ask.items.slice(0, 5), ...(taskAllowApplies(state, lane, meId) ? { forTask: true as const } : {}), ...(carefulClass(ask.items) ? { careful: true as const } : {}), ...(always ? { always } : {}) } : {}) });
+      out.push({ ...of("approval", text, ask.seq, lane), approval: ask.id, ...(ask.scope === "commands" ? { command: true, items: ask.items.slice(0, 5), ...(taskAllowApplies(state, lane, meId) ? { forTask: true as const } : {}), ...(carefulClass(ask.items) ? { careful: true as const } : {}), ...(always ? { always } : {}) } : {}), ...ruleHint(ask) });
       continue;
     }
     const run = runOf(state, lane);
@@ -146,6 +163,9 @@ export function attentionIn(state: SessionState, meId: string): Attention[] {
   for (const h of state.peersHeld ?? []) {
     if (steersLane(state, meId, h.lane)) out.push(of("ask", `${h.fromName} in "${h.fromTitle}" sent a message: let it through or turn it down`, h.seq, h.lane));
   }
+
+  // What a group of linked threads put to the person (spec 31 phase 3): the parent's owner answers it.
+  if (state.ownerId === meId) for (const g of Object.values(state.groupAsks ?? {})) out.push({ ...of("decision", g.what, g.seq), ...(g.sid ? { about: g.sid } : {}) });
 
   // Somebody said your name: it waits until you say or do anything in the session (projection clears it).
   const named = state.mentions?.[meId];
@@ -233,7 +253,7 @@ export interface Crew {
    * plan short ("short"). While it works, `doing` is its latest step and `heardAt` when it last said anything; stopped on an error,
    * `why` is the error's first line and `plain` what it means; out of usage, `until` when it lifts.
    */
-  agents: { lane: string; name: string; tool?: EngineTool; /** Friday's own agent's face (agent-face.ts), the same one its tab and its replies wear. */ face?: number; state: CrewState; word: string; /** Held up on the person asking: only then is it amber. */ you?: true; plan?: string; /** Its plan, done of all, whatever state it is in (the phone's Live Activity bar). */ steps?: { done: number; of: number }; /** Its last words, once it isn't working. */ said?: string; doing?: { name: string; target?: string }; /** Working with no step under way: where it is between steps (step-words.ts liveWords). */ phase?: LivePhase; /** Its last step, back, while it thinks (step-words.ts goingOver). */ over?: { name: string; target?: string }; /** The step it is writing out, in words, while `phase` is "drafting". */ drafting?: string; heardAt?: number; why?: string; plain?: string; until?: number | null }[];
+  agents: { lane: string; name: string; tool?: EngineTool; /** The model its tool runs, as its host picked it: a linked thread's row names it (Orca's agent rows). */ model?: string; /** Friday's own agent's face (agent-face.ts), the same one its tab and its replies wear. */ face?: number; state: CrewState; word: string; /** Held up on the person asking: only then is it amber. */ you?: true; plan?: string; /** Its plan, done of all, whatever state it is in (the phone's Live Activity bar). */ steps?: { done: number; of: number }; /** Its last words, once it isn't working. */ said?: string; doing?: { name: string; target?: string }; /** Working with no step under way: where it is between steps (step-words.ts liveWords). */ phase?: LivePhase; /** Its last step, back, while it thinks (step-words.ts goingOver). */ over?: { name: string; target?: string }; /** The step it is writing out, in words, while `phase` is "drafting". */ drafting?: string; heardAt?: number; why?: string; plain?: string; until?: number | null }[];
   /** A crew mate has its work now (crew.handed): "Kit is on it", and the lanes it works on it in here, for one handed before it went to the crew mate's own thread (crew-carry.ts). */
   handed?: string;
   handedLanes?: string[];
@@ -267,7 +287,7 @@ export function crewOf(state: SessionState, hostUp?: (hostId: string) => boolean
     const phase: LivePhase | undefined = st !== "working" || doing ? undefined : livePhase(!!out, live);
     const heard = st === "working" ? heardOf(state, lane) : undefined;
     const why = now.error?.raw.trim().split(/\r?\n/)[0]?.slice(0, 160);
-    return { lane, name: laneName(state, lane), ...(engine?.tool ? { tool: engine.tool } : { face: faceIndex(state, lane) }), state: st, word: now.word, ...(now.needsYou ? { you: true as const } : {}), ...(st === "short" && plan ? { plan: `${plan.done} of ${plan.of}` } : {}), ...(plan && plan.of > 0 ? { steps: { done: plan.done, of: plan.of } } : {}), ...(st !== "working" && state.said?.[lane] ? { said: state.said[lane]!.slice(0, 200) } : {}), ...(doing ? { doing } : {}), ...(phase ? { phase } : {}), ...(phase === "thinking" && state.doing?.[lane] ? { over: state.doing[lane] } : {}), ...(phase === "drafting" ? { drafting: draftingOf(live) } : {}), ...(heard ? { heardAt: heard } : {}), ...(now.error ? { plain: now.error.plain, ...(why ? { why } : {}) } : {}), ...(now.until !== undefined ? { until: now.until } : {}) };
+    return { lane, name: laneName(state, lane), ...(engine?.tool ? { tool: engine.tool } : { face: faceIndex(state, lane) }), ...(engine?.model && engine.model !== "auto" ? { model: engine.model } : {}), state: st, word: now.word, ...(now.needsYou ? { you: true as const } : {}), ...(st === "short" && plan ? { plan: `${plan.done} of ${plan.of}` } : {}), ...(plan && plan.of > 0 ? { steps: { done: plan.done, of: plan.of } } : {}), ...(st !== "working" && state.said?.[lane] ? { said: state.said[lane]!.slice(0, 200) } : {}), ...(doing ? { doing } : {}), ...(phase ? { phase } : {}), ...(phase === "thinking" && state.doing?.[lane] ? { over: state.doing[lane] } : {}), ...(phase === "drafting" ? { drafting: draftingOf(live) } : {}), ...(heard ? { heardAt: heard } : {}), ...(now.error ? { plain: now.error.plain, ...(why ? { why } : {}) } : {}), ...(now.until !== undefined ? { until: now.until } : {}) };
   });
   // A lane handed on to a crew mate: the row's own line says who has it, no badge of its own (Code and Crew, connected, 2026-11-13:
   // "The sidebar row says 'Kit is on it'").
@@ -298,6 +318,8 @@ export interface SessionPr {
   merged: boolean;
   /** Every pull request the session opened, oldest first (projection.ts prs): the sidebar's badge. */
   urls?: string[];
+  /** After the merge, main's checks on it (landed-watch.ts): all green, or one failed. */
+  landed?: "landed" | "red";
 }
 
 /**
@@ -341,7 +363,8 @@ export function rowFactsOf(state: SessionState): RowFacts | null {
 export function prOf(state: SessionState): SessionPr | null {
   const urls = state.prs ?? [];
   const last = state.pr?.url ?? urls.at(-1);
-  return last ? { sid: state.id, url: last, merged: !!state.pr?.merged && state.pr.url === last, ...(urls.length ? { urls } : {}) } : null;
+  const landed = state.pr && state.pr.url === last && (state.pr.landed === "landed" || state.pr.landed === "red") ? state.pr.landed : undefined;
+  return last ? { sid: state.id, url: last, merged: !!state.pr?.merged && state.pr.url === last, ...(urls.length ? { urls } : {}), ...(landed ? { landed } : {}) } : null;
 }
 
 export function previewOf(state: SessionState): Preview | null {

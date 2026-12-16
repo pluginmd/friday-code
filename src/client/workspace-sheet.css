@@ -1,0 +1,62 @@
+/* Spec 32: the workspace line under a thread's title, its chip, and the workspace sheet. Cobalt while live; amber only when it waits on
+   the person; red only when it failed. Rounded squares, never pills. */
+.ws-head { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: var(--chat-max, 760px); width: 100%; margin: 8px auto 0; padding: 0 24px; font-size: 12px; box-sizing: border-box; }
+.ws-chip { display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 7px; border: 1px solid var(--line); border-radius: var(--r-sm, 5px); background: none; color: var(--ink-2); font: 500 11.5px var(--font); cursor: pointer; white-space: nowrap; }
+.ws-chip:hover { background: var(--hover, color-mix(in srgb, var(--ink) 6%, transparent)); color: var(--ink); }
+.ws-line { display: inline-flex; align-items: center; gap: 7px; min-width: 0; max-width: 100%; height: 20px; padding: 0 4px; border: 0; border-radius: var(--r-sm, 5px); background: none; color: var(--ink-3); font: 12px var(--font); cursor: pointer; }
+.ws-line > span:first-of-type { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ws-line:hover { color: var(--ink-2); background: var(--hover, color-mix(in srgb, var(--ink) 6%, transparent)); }
+.ws-line-act { color: var(--accent); font-weight: 500; }
+.ws-line.is-failed .ws-line-act { color: var(--red); }
+.ws-ring { flex: none; width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--live); border-right-color: transparent; animation: ws-spin 1.1s linear infinite; }
+.ws-line.is-needs .ws-ring { animation: none; border-color: var(--amber); background: var(--amber); }
+.ws-line.is-failed .ws-ring { animation: none; border-color: var(--red); background: var(--red); }
+@keyframes ws-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .ws-ring { animation: none; border-right-color: var(--live); } }
+.ws-dot { flex: none; width: 7px; height: 7px; margin-left: auto; border-radius: 50%; background: var(--live); }
+.ws-dot.is-needs { background: var(--amber); }
+.ws-dot.is-failed { background: var(--red); }
+.ws-dot.is-quiet { display: none; }
+
+.ws-sheet { display: flex; flex-direction: column; gap: 14px; }
+.ws-facts { display: grid; gap: 6px; margin: 0; }
+.ws-fact { display: grid; grid-template-columns: 104px 1fr; gap: 10px; align-items: baseline; min-width: 0; }
+.ws-fact dt { color: var(--ink-3); font-size: 12.5px; }
+.ws-fact dd { margin: 0; min-width: 0; color: var(--ink); font-size: 13px; overflow-wrap: anywhere; }
+.ws-fact code, .ws-cmds code { font: 12px var(--mono); }
+.ws-path { color: var(--ink-2); }
+.ws-open { display: flex; flex-wrap: wrap; gap: 6px; }
+.ws-setup { display: flex; flex-direction: column; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
+.ws-setup-head { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.ws-quiet { margin: 0; color: var(--ink-3); font-size: 12.5px; }
+.ws-ask { margin: 0; color: var(--ink); font-size: 13px; }
+.ws-fail { margin: 0; color: var(--red); font-size: 12.5px; }
+.ws-cmds { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; counter-reset: ws; }
+.ws-cmds li { position: relative; padding: 5px 8px 5px 28px; border: 1px solid var(--line); border-radius: var(--r-md, 7px); color: var(--ink-2); counter-increment: ws; overflow-wrap: anywhere; }
+.ws-cmds li::before { content: counter(ws); position: absolute; left: 9px; top: 5px; color: var(--ink-3); font: 11px var(--mono); }
+.ws-cmds li.is-done::before { content: "✓"; color: var(--green); }
+.ws-cmds li.is-live { border-color: color-mix(in srgb, var(--live) 55%, var(--line)); color: var(--ink); }
+.ws-cmds li.is-failed { border-color: color-mix(in srgb, var(--red) 55%, var(--line)); color: var(--ink); }
+.ws-cmds li.is-failed::before { content: "✕"; color: var(--red); }
+.ws-acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.ws-acts:empty { display: none; }
+.ws-foot { display: flex; align-items: center; justify-content: flex-end; gap: 6px; width: 100%; }
+.ws-foot-note { margin-right: auto; color: var(--ink-3); font-size: 12px; }
+@media (max-width: 520px) {
+  .ws-fact { grid-template-columns: 1fr; gap: 2px; }
+  .ws-foot { flex-wrap: wrap; }
+  .ws-foot-note { flex-basis: 100%; }
+}
+
+/* Settings › Workspaces */
+.ws-settings { display: flex; flex-direction: column; gap: 8px; }
+.ws-set-cap { margin-top: 4px; color: var(--ink-3); font-size: 12px; font-weight: 500; }
+.ws-set-list { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.ws-set-list li { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r-md, 7px); }
+.ws-set-row { display: flex; align-items: center; gap: 8px; }
+.ws-set-repo { font-size: 13px; color: var(--ink); }
+.ws-set-row > :last-child { margin-left: auto; }
+.ws-set-cmds { color: var(--ink-3); font: 11.5px var(--mono); overflow-wrap: anywhere; }
+.ws-line.is-quiet .ws-ring { display: none; }
+.ws-line.is-quiet .ws-line-act { color: var(--ink-3); }
+.ws-fact dd code { white-space: normal; word-break: break-all; }

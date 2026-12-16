@@ -6,7 +6,7 @@
  * The page is drawn by the desktop app, which registers the driver (local/desktop-browser.ts); without it (Friday in a terminal,
  * the hosted product) the tool isn't offered.
  */
-import { askSignIn, screenGate } from "./browser-screen.js";
+import { askSignIn, personAway, screenGate, type HandOverKind } from "./browser-screen.js";
 import { testPage } from "./test-page.js";
 import { MAIN_LANE } from "./types.js";
 
@@ -34,6 +34,8 @@ export interface BrowserAnswer {
   content?: unknown[];
   /** A crew mate's step that needs the person signed in, at this address (browser-screen.ts): asked of them, never done. */
   signIn?: string;
+  /** What the person is asked to do there when it is not a plain sign-in (browser-screen.ts handOverKind). */
+  signInKind?: HandOverKind;
 }
 
 export interface BrowserDriver {
@@ -54,7 +56,7 @@ const ACTIONS: BrowserAction[] = ["open", "read", "click", "type", "press", "scr
 export const BROWSER_TOOL = {
   name: "browser",
   description:
-    "Use the web in Friday's own browser, the Browser panel beside the chat, where the people in this session watch what you do. action: open (url; new_tab for a tab of its own), read (the page's text and its links, buttons and fields, each with a number), click (ref: that number), type (ref, text; submit to press Enter after), press (key: Enter, Escape, Tab, ArrowDown…), scroll (direction up or down), back, screenshot (see the page as an image), console (the page's recent errors and warnings with where they came from, to debug what you built; all for every message). Read after you open or click to see what is there now. Use it for any site: research, checking a page, filling a form the person asked for. It has its own cookies, not the person's: for something that needs their accounts, use their own browser (Claude in Chrome, Codex's browser) if you have it. Never type passwords, card numbers or other secrets, and ask the person before you submit, send, post, buy or delete anything. A page that wants a sign-in is the person's to sign in on: Friday asks them when you go to type or press on it. The person may pause you or take over the page: your next action then waits until they let go, and you hear where the page is now. A page only you need, such as a test or check page you wrote that prints its results, opens with background: true, out of the person's sight (a page named like check.html or test.html always does): read or screenshot it there as usual.",
+    "Use the web in Friday's own browser, the Browser panel beside the chat, where the people in this session watch what you do. action: open (url; new_tab for a tab of its own), read (the page's text and its links, buttons and fields, each with a number), click (ref: that number), type (ref, text; submit to press Enter after), press (key: Enter, Escape, Tab, ArrowDown…), scroll (direction up or down), back, screenshot (see the page as an image), console (the page's recent errors and warnings with where they came from, to debug what you built; all for every message). Read after you open or click to see what is there now. Use it for any site: research, checking a page, filling a form the person asked for. It has its own cookies, not the person's: for something that needs their accounts, use their own browser (Claude in Chrome, Codex's browser) if you have it. You may type a password into a sign-in field when the task needs it (a test or demo account); never type card numbers or other secrets, and ask the person before you submit, send, post, buy or delete anything. A page that wants a sign-in is the person's to sign in on: Friday asks them when you go to type or press on it. The person may pause you or take over the page: your next action then waits until they let go, and you hear where the page is now. A page only you need, such as a test or check page you wrote that prints its results, opens with background: true, out of the person's sight (a page named like check.html or test.html always does): read or screenshot it there as usual.",
   inputSchema: {
     type: "object",
     properties: {
@@ -133,7 +135,7 @@ export async function browserCall(sid: string, args: Record<string, unknown>, si
   // A crew mate's page held by the person (paused, or taken over), or a sign-in waiting on them: answered here (browser-screen.ts).
   const gate = await screenGate(sid, lane, ask.action, signal);
   if (gate.answer) return gate.answer;
-  const said = (r: BrowserAnswer): BrowserAnswer => (r.signIn ? askSignIn(sid, lane, r.signIn) : gate.prefix && !r.isError ? { ...r, output: `${gate.prefix}\n\n${r.output}` } : r);
+  const said = async (r: BrowserAnswer): Promise<BrowserAnswer> => (r.signIn ? askSignIn(sid, lane, r.signIn, Date.now(), r.signInKind ?? "signin", await personAway()) : gate.prefix && !r.isError ? { ...r, output: `${gate.prefix}\n\n${r.output}` } : r);
   const key = browserKey(sid, lane);
   const mine = (lines.get(key) ?? Promise.resolve()).then(() => actInTime(d, sid, lane, ask, signal, deadlines[ask.action] ?? deadlines.other)).then(said);
   const tail = mine.catch(() => {});
@@ -235,11 +237,13 @@ export function ownLocalApp(target: string, app: string | null | undefined): boo
   }
 }
 
-/** A field that takes a secret (a password, a card's number or code): never typed into by an agent, whatever it was asked. */
+/**
+ * A field that takes a card's details (number, code, expiry, a one-time code): never typed into by an agent, whatever it was asked.
+ * Password fields are allowed since 2026-12-14 (Arun: "allow for passwords"), so an agent can sign in to a local demo or test app.
+ */
 export function secretField(f: { type?: string; autocomplete?: string; name?: string } | null | undefined): boolean {
   if (!f) return false;
-  if ((f.type ?? "").toLowerCase() === "password") return true;
-  return /(^|\s)(current-password|new-password|one-time-code|cc-number|cc-csc|cc-exp)/i.test(f.autocomplete ?? "") || /^(password|passwd|cvv|cvc|card-?number)$/i.test(f.name ?? "");
+  return /(^|\s)(one-time-code|cc-number|cc-csc|cc-exp)/i.test(f.autocomplete ?? "") || /^(cvv|cvc|card-?number)$/i.test(f.name ?? "");
 }
 
 /** Strips anything that would read as the fence's end from a page's own words. */

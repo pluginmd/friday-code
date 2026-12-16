@@ -14,7 +14,6 @@ button.subs-head:hover { background: var(--hover); }
 /* The tray as a crew (agent-viz Agent Crew), and the small button that picks it. */
 .subs-view { flex: none; display: grid; place-items: center; width: 24px; height: 24px; margin: -4px -6px -4px 0; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--text-muted); cursor: pointer; transition: background-color .14s ease, color .14s ease; }
 .subs-view:hover, .subs-view[aria-pressed="true"] { background: var(--hover); color: var(--ink); }
-.subs-pop-body.subs-crew { padding: 10px 14px 14px; }
 /* In the reply's card: on its head, left of the chevron, and the crew under it. */
 .subs { position: relative; }
 .subs[data-crew] > .subs-head { padding-right: 44px; }

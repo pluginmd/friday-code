@@ -16,7 +16,7 @@ import {
 } from "../SettingsPrefs.js";
 import { LanguageControl, SendWhenStopControl, SpeechControl, StartTalkingControl } from "../VoiceSettings.js";
 import { RecordClipsControl, ReviewControl, WalkControl, VerifyControl } from "./ChecksSettings.js";
-import { AutoUpdateControl, UsageSharingControl } from "./rows.js";
+import { AutoUpdateControl, IdleCompactControl, UsageSharingControl } from "./rows.js";
 import { FreehandControl } from "./freehand-row.js";
 
 /**
@@ -80,10 +80,11 @@ export const SETTINGS: SettingDef[] = [
   { id: "beside-pause", page: "beside", card: "Beside you", label: "Pause", words: "beside you pause snooze resume hour tomorrow", when: local },
   { id: "beside-never", page: "beside", card: "Beside you", label: "Never look at", words: "beside you privacy apps exclude ignore password bank", when: local },
   // General › Keyboard
-  { id: "shortcuts", page: "keyboard", card: "Shortcuts", label: "Shortcuts", words: "keyboard keys hotkeys command", control: () => <ShortcutsControl /> },
+  { id: "shortcuts", page: "keyboard", card: "Keyboard shortcuts", label: "Keyboard shortcuts", words: "keyboard keys hotkeys command rebind change custom when conflict import export reset keybindings", control: () => <ShortcutsControl /> },
 
   // Coding tools
   { id: "tool-updates", page: "tools", card: "On this computer", label: "Keep coding tools up to date", words: "update upgrade version auto", control: ({ identity }) => <AutoUpdateControl identity={identity} />, when: local },
+  { id: "idle-compact", page: "tools", card: "On this computer", label: "Tidy context while idle", words: "compact compaction idle cache prompt cache claude code context tokens cost expire", control: ({ identity }) => <IdleCompactControl identity={identity} /> },
   { id: "tools", page: "tools", card: "On this computer", label: "Coding tools and accounts", words: "claude code codex cursor copilot opencode antigravity sign in sign out account accounts login use for new" },
   { id: "add-tool", page: "tools", card: "On this computer", label: "Add a coding tool", words: "install download acp other agent junie kiro amp droid pi" },
   { id: "default-model", page: "models", card: "Default models", label: "Default model for each coding tool", words: "model default start smart routing opus sonnet haiku fable gpt sol astra luna terra", when: local },
@@ -94,6 +95,7 @@ export const SETTINGS: SettingDef[] = [
   // Agents
   { id: "memory", page: "memory", card: "Memory", label: "Learn from every run", words: "memory lessons learned remember forget project brain" },
   { id: "computer-use", page: "safety", card: "Permissions", label: "Let agents use the screen", words: "computer use permission mouse keyboard control screen recording accessibility" },
+  { id: "computer-use-full", page: "safety", card: "Permissions", label: "Full access to the screen", words: "computer use full access without asking crew click type" },
   { id: "usage", page: "data", card: "Usage", label: "Limits, costs and tokens", words: "usage budget spend cost plan tokens credits weekly" },
   { id: "freehand", page: "safety", card: "Experimental", label: "Freehand", words: "experimental shell only no instructions nudges system prompt harness bare", control: ({ identity }) => <FreehandControl identity={identity} /> },
 
@@ -110,6 +112,7 @@ export const SETTINGS: SettingDef[] = [
 
   // Connections
   { id: "github", page: "git", card: "GitHub", label: "GitHub", words: "git login sign in pull request repos clone push token gh" },
+  { id: "gitlab", page: "git", card: "GitLab", label: "GitLab", words: "git gitlab merge request token personal access self-hosted glab pipeline" },
   // Git & GitHub and Permissions & safety's rows search didn't find before v2 (2026-12-09).
   { id: "coauthor", page: "git", card: "GitHub", label: "Add Friday as co-author", words: "commit co-authored-by contributor credit", when: local },
   { id: "pr-commands", page: "git", card: "/friday in PR comments", label: "Answer /friday in PR comments", words: "pull request comment command review fix explain", when: local },
@@ -131,6 +134,7 @@ export const SETTINGS: SettingDef[] = [
   { id: "agent-pool", page: "devices", card: "Agent slots", label: "Spread agent work across your computers", words: "pool slots scheduler machines concurrency cap parallel offline hand off", when: local },
 
   // Storage & data
+  { id: "workspaces", page: "data", card: "Workspaces", label: "Workspaces", words: "workspace worktree container setup approve allowed revoke ports another computer", when: local },
   { id: "storage", page: "data", card: "Storage", label: "Storage", words: "disk space size clean up free delete copies worktrees trash cache", when: local },
   { id: "share-usage", page: "data", card: "Privacy", label: "Share anonymous usage", words: "privacy analytics telemetry tracking what's sent", control: () => <UsageSharingControl />, when: local },
   { id: "backup", page: "data", card: "Backup", label: "Settings file", words: "export import backup restore" },

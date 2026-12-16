@@ -12,6 +12,8 @@ import { patchLines } from "./patchLines.js";
 import { Picker, Skeleton, SkeletonCode, relTime, useConfirm } from "./ui.js";
 import { CircleAlertIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { Checkbox } from "@/components/affect/checkbox";
+import { commitSet, tick } from "./changes-step.js";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/dass/EmptyState";
 import type { Send } from "./useSession.js";
@@ -32,6 +34,10 @@ type Key = `staged:${string}` | `unstaged:${string}` | `untracked:${string}` | `
 
 const LETTER: Record<StatusEntry["status"], string> = { added: "A", modified: "M", deleted: "D", renamed: "R" };
 
+/** Which files were read through, per session: a tick in an open file, kept while the window is. */
+const viewedIn = new Map<string, Set<string>>();
+type Source = "turn" | "uncommitted" | "branch";
+
 /** The last repository a Commit asked the Git view for (Activity.tsx DiffCard), for a panel drawn just after it was asked. */
 let commitIn: { dir: string; at: number } | null = null;
 if (typeof addEventListener === "function") addEventListener("friday:commit-in", (e) => void (commitIn = { dir: (e as CustomEvent<{ dir?: string }>).detail?.dir ?? "", at: Date.now() }));
@@ -42,6 +48,8 @@ export function GitPanel({ state, sid, invite, send, me, lane }: { state: Sessio
   const live = !!engine?.online;
   const mayWork = live && engine.mode !== "plan";
   const [open, setOpen] = useState<Key | null>(null);
+  const [picked, setSource] = useState<Source | null>(null);
+  const [, bumpViewed] = useState(0);
   const [patches, setPatches] = useState<Record<string, DiffFile[] | "loading" | "none" | "failed">>({});
   const openRef = useRef(open);
   openRef.current = open;
@@ -141,6 +149,29 @@ export function GitPanel({ state, sid, invite, send, me, lane }: { state: Sessio
 
   const changed = status ? status.staged.length + status.unstaged.length + status.untracked.length + status.conflicted.length : 0;
   const branch = status?.branch ?? engine?.branch ?? "";
+  // The agents' own files that git still has changed (as GitFlow.tsx's useFlow reads them): "This turn".
+  const nowPaths = status ? [...status.staged, ...status.unstaged].map((e) => e.path).concat(status.untracked) : [];
+  const turn = (state.diffs[laneId]?.files ?? []).filter((f) => (dir ? f.repo === dir : !f.repo) && nowPaths.some((p) => p === f.path || p.endsWith(`/${f.path}`))).map((f) => f.path);
+  // With nothing left to commit there is no picker to come back with, so no branch view either.
+  const source: Source = !changed ? "uncommitted" : (picked ?? (turn.length ? "turn" : "uncommitted"));
+  const inTurn = (p: string) => turn.some((a) => a === p || p.endsWith(`/${a}`));
+  const chosen = status ? commitSet({ staged: status.staged.map((e) => e.path), unstaged: status.unstaged.map((e) => e.path), untracked: status.untracked, conflicted: status.conflicted.length }, turn) : null;
+  const viewed = viewedIn.get(sid) ?? new Set<string>();
+  const setViewed = (path: string, on: boolean) => {
+    const v = new Set(viewed);
+    if (on) v.add(path);
+    else v.delete(path);
+    viewedIn.set(sid, v);
+    if (on) setOpen(null);
+    bumpViewed((n) => n + 1);
+  };
+  /** A row's tick: staged or not, or one more or fewer in what the commit takes (changes-step.ts tick). */
+  const toggleTick = (path: string, on: boolean) => {
+    if (!chosen) return;
+    const t = tick(chosen, path, on);
+    if (t.stage.length) void move("stage", { action: "stage", paths: t.stage });
+    if (t.unstage.length) void move("unstage", { action: "unstage", paths: t.unstage });
+  };
 
   if (!live) {
     return (
@@ -165,7 +196,8 @@ export function GitPanel({ state, sid, invite, send, me, lane }: { state: Sessio
     return (
       <li key={key} className={`gitp-file gx-file${on ? " on" : ""}`}>
         <div className="gx-row">
-          <button type="button" className="gx-main" aria-expanded={on} onClick={() => toggle(key)} title={entry?.from ? `${entry.from} → ${path}` : path}>
+          {mayWork && chosen && <Checkbox className="gx-check" aria-label={`Include ${path}`} checked={chosen.paths.has(path)} disabled={!!busy} onChange={(e) => toggleTick(path, e.target.checked)} />}
+          <button type="button" className={`gx-main${viewed.has(path) ? " viewed" : ""}`} aria-expanded={on} onClick={() => toggle(key)} title={entry?.from ? `${entry.from} → ${path}` : path}>
             <span className="gx-name">{name}</span>
             {folder && <span className="gx-dir">{folder}</span>}
             {entry?.from && <span className="gx-dir">from {entry.from.split("/").pop()}</span>}
@@ -184,15 +216,6 @@ export function GitPanel({ state, sid, invite, send, me, lane }: { state: Sessio
                   <Icon name={kind === "untracked" ? "trash" : "rewind"} size={14} />
                 </button>
               )}
-              {kind === "staged" ? (
-                <button type="button" className="gx-icon" title="Unstage: leave it out of the commit" aria-label={`Unstage ${path}`} disabled={!!busy} onClick={() => void move("unstage", { action: "unstage", paths: [path] })}>
-                  <Icon name="minus" size={14} />
-                </button>
-              ) : (
-                <button type="button" className="gx-icon" title="Stage: put it in the commit" aria-label={`Stage ${path}`} disabled={!!busy} onClick={() => void move("stage", { action: "stage", paths: [path] })}>
-                  <Icon name="plus" size={14} />
-                </button>
-              )}
             </span>
           )}
           <span className={`gx-letter is-${tone}`} title={entry ? entry.status : "new, not in git yet"}>
@@ -201,6 +224,7 @@ export function GitPanel({ state, sid, invite, send, me, lane }: { state: Sessio
         </div>
         {on && (
           <div className="gitp-hunks">
+            <Checkbox className="gx-viewed" label="Viewed" checked={viewed.has(path)} onChange={(e) => setViewed(path, e.target.checked)} />
             {got === "loading" || !got ? (
               <SkeletonCode lines={6} label="Reading the change" />
             ) : got === "failed" ? (
@@ -266,6 +290,9 @@ export function GitPanel({ state, sid, invite, send, me, lane }: { state: Sessio
 
   const unpushed = log?.filter((c) => c.pushed === false).length ?? 0;
   const lines = status ? Object.values(status.counts ?? {}).reduce((t, [a, d]) => [t[0] + a, t[1] + d], [0, 0]) : [0, 0];
+  // On a branch, what it has that its base hasn't: the commits that would go into the pull request (mock p04). On main, the history.
+  const onBranch = !!compare && compare.ahead > 0 && !!status && !DEFAULT_BRANCH.test(status.branch);
+  const commits = log && onBranch ? log.slice(0, compare!.ahead) : log;
   const into = compare?.base ?? (status && !DEFAULT_BRANCH.test(status.branch) ? "main" : "");
 
   return (
@@ -282,12 +309,12 @@ export function GitPanel({ state, sid, invite, send, me, lane }: { state: Sessio
           <BranchButton sid={sid} invite={invite} send={send} lane={laneId} branch={branch} idle={state.run.status !== "running"} />
           {into && <span className="gx-into">→ {into}</span>}
           <span className="gx-grow" />
-          {changed > 0 && (
-            <span className="gx-nums gx-total">
-              <span className="diff-add">+{lines[0]}</span>
-              <span className="diff-del">−{lines[1]}</span>
+          {changed > 0 || (compare && compare.files > 0) ? (
+            <span className="gx-nums gx-total" title="Lines changed on this branch, committed and not">
+              <span className="diff-add">+{lines[0] + (compare?.additions ?? 0)}</span>
+              <span className="diff-del">−{lines[1] + (compare?.deletions ?? 0)}</span>
             </span>
-          )}
+          ) : null}
         </div>
       </header>
       {error && !(unread && !status) && <p className="form-error gitp-error">{error}</p>}
@@ -310,12 +337,15 @@ export function GitPanel({ state, sid, invite, send, me, lane }: { state: Sessio
             </div>
           )
         ) : changed === 0 ? (
+          // A branch with commits shows them (below), not a card saying there is nothing to commit (mock p04, p06).
+          onBranch ? null : (
           <div className="gx-clean">
             <span className="gx-clean-mark" aria-hidden="true">
               <Icon name="check" size={14} />
             </span>
             <b>Nothing to commit</b>
           </div>
+          )
         ) : (
           <>
             {/* Each clashing file says how, and Mark resolved stages it as it now stands (Arun, 2026-12-05, item 5). */}
@@ -343,37 +373,60 @@ export function GitPanel({ state, sid, invite, send, me, lane }: { state: Sessio
                 )),
                 "bad",
               )}
-            {section(
-              "Staged",
-              status.staged.length,
-              <button type="button" className="gx-icon" title="Unstage all" aria-label="Unstage all" disabled={!!busy} onClick={() => void move("unstage", { action: "unstage", paths: status.staged.map((e) => e.path) })}>
-                <Icon name="minus" size={14} />
-              </button>,
-              status.staged.map((e) => fileRow("staged", e.path, e)),
-            )}
-            {/* What isn't staged, changed or new, in one group (mock git-c1). */}
-            {section(
-              "Changes",
-              status.unstaged.length + status.untracked.length,
-              <>
-                {status.unstaged.length > 0 && (
-                  <button type="button" className="gx-icon" title="Throw all away" aria-label="Throw all the changes away" disabled={!!busy} onClick={() => discard(status.unstaged.map((e) => e.path), false)}>
-                    <Icon name="rewind" size={14} />
-                  </button>
-                )}
-                <button type="button" className="gx-icon" title="Stage all" aria-label="Stage all" disabled={!!busy} onClick={() => void move("stage", { action: "stage", paths: [...status.unstaged.map((e) => e.path), ...status.untracked] })}>
-                  <Icon name="plus" size={14} />
-                </button>
-              </>,
-              [...status.unstaged.map((e) => fileRow("unstaged", e.path, e)), ...status.untracked.map((p) => fileRow("untracked", p))],
-            )}
+            {/* One list, a tick on each row: ticked goes in the commit (mock p01). The source picks which files: this turn's, or all. */}
+            {(() => {
+              const rows: [("staged" | "unstaged" | "untracked"), string, StatusEntry | undefined][] = [
+                ...status.unstaged.map((e) => ["unstaged", e.path, e] as [("staged" | "unstaged" | "untracked"), string, StatusEntry]),
+                ...status.untracked.map((p) => ["untracked", p, undefined] as [("staged" | "unstaged" | "untracked"), string, undefined]),
+                ...status.staged.filter((e) => !status.unstaged.some((u) => u.path === e.path)).map((e) => ["staged", e.path, e] as [("staged" | "unstaged" | "untracked"), string, StatusEntry]),
+              ].filter(([, p]) => source === "uncommitted" || inTurn(p) || (chosen?.paths.has(p) ?? false));
+              // Branch against its base: the commits below are the answer, so no rows here, and the count is the files they changed.
+              const list = source === "branch" ? [] : rows;
+              const shown = source === "branch" ? (compare?.files ?? 0) : rows.length;
+              const ticked = rows.filter(([, p]) => chosen?.paths.has(p)).length;
+              return (
+                <section className="gx-sec" aria-label="Changes">
+                  <header className="gx-sec-head">
+                    <h3>
+                      <Picker<Source>
+                        className="gx-source"
+                        value={source}
+                        label="Which changes"
+                        onChange={setSource}
+                        options={[
+                          { value: "turn", label: "This turn", disabled: !turn.length },
+                          { value: "uncommitted", label: "Uncommitted" },
+                          ...(compare && compare.ahead > 0 ? [{ value: "branch" as Source, label: `Branch vs ${compare.base}` }] : []),
+                        ]}
+                      />{" "}
+                      <span className="gx-count">{shown}</span>
+                    </h3>
+                    {mayWork && (
+                      <span className="gx-sec-acts">
+                        {source !== "branch" && status.staged.length > 0 && (
+                          <Button type="button" variant="ghost" size="xs" disabled={!!busy} onClick={() => void move("unstage", { action: "unstage", paths: status.staged.map((e) => e.path) })}>
+                            Unstage all
+                          </Button>
+                        )}
+                        {source !== "branch" && ticked < shown && (
+                          <Button type="button" variant="ghost" size="xs" disabled={!!busy} onClick={() => void move("stage", { action: "stage", paths: rows.map(([, p]) => p) })}>
+                            Stage all
+                          </Button>
+                        )}
+                      </span>
+                    )}
+                  </header>
+                  {list.length > 0 && <ul className="gx-list">{list.map(([k, p, e]) => fileRow(k, p, e))}</ul>}
+                </section>
+              );
+            })()}
           </>
         )}
         {/* The branch's commits, newest first, a line each: hollow ones are only on this computer. */}
         <section className="gx-sec gx-history" aria-label="History">
           <header className="gx-sec-head">
             <h3>
-              History {log && log.length > 0 && <span className="gx-count">{log.length}</span>}
+              {onBranch ? "Committed on branch" : "History"} {commits && commits.length > 0 && <span className="gx-count">{commits.length}</span>}
             </h3>
             {unpushed > 0 && <span className="gx-unpushed">{unpushed} not pushed</span>}
           </header>
@@ -389,11 +442,11 @@ export function GitPanel({ state, sid, invite, send, me, lane }: { state: Sessio
                 </div>
               ))}
             </div>
-          ) : log.length === 0 ? (
+          ) : !commits || commits.length === 0 ? (
             <p className="gx-quiet">No commits yet.</p>
           ) : (
             <ol className="gx-log">
-              {log.map((c) => {
+              {commits.map((c) => {
                 const key: Key = `commit:${c.sha}`;
                 const on = open === key;
                 const got = patches[key];

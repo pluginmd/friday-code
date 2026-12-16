@@ -43,7 +43,7 @@ const KEYS = {
 /** What an import may write: these keys and nothing else, whatever the file says. */
 /** The colour theme in use, the ones you saved, and the fonts (theme.ts): part of how it looks, so carried and put back too (2026-10-27
     audit: Export said "your theme" and left it out, and Reset's Undo said it put everything back while the theme stayed off). */
-const LOOK_KEYS = ["mpa.theme.custom", "mpa.themes.saved", "mpa.fonts"];
+const LOOK_KEYS = ["mpa.theme.custom", "mpa.themes.saved", "mpa.fonts", "mpa.keybindings"];
 const EXPORTABLE: string[] = [...Object.values(KEYS), ...LOOK_KEYS];
 
 function read(k: string): string | null {

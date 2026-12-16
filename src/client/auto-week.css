@@ -16,7 +16,7 @@
 .aw-door-tools > span { margin-left: 4px; }
 /* Hovered, the crew hops in turn: one after the other, a little. */
 .aw-door:hover { --aw-hop: translateY(-3px); --aw-hop-wait: 1; }
-@media (prefers-reduced-motion: reduce) { .aw-door:hover { --aw-hop: none; } button.aw-pill:hover { transform: none; } }
+@media (prefers-reduced-motion: reduce) { .aw-door:hover { --aw-hop: none; } }
 .aw-door-text { display: flex; flex-direction: column; gap: 3px; }
 .aw-door-text b { font-size: 14px; font-weight: 600; }
 .aw-door-text span { color: var(--text-muted); font-size: 13px; line-height: 18px; }

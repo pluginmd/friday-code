@@ -1,0 +1,30 @@
+/* Quote, Cite and Side chat on a selection (cite-layer.tsx): one small square button by the selection, its menu (the app's own), and the
+   side chat's card. Cobalt: the accent for what is pressed and sent, no other colour. Rounded squares, never pills. */
+.cite-btn { position: fixed; z-index: 120; display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--card); box-shadow: var(--shadow-pop); color: var(--ink-2); cursor: pointer; animation: cite-in .14s ease-out both; }
+/* Docked at the Quote pill's right: its height and its ink, so the two read as one bar. */
+.cite-btn.docked { width: 26px; height: 26px; border: 0; background: var(--ink); color: var(--bg); box-shadow: 0 4px 14px rgb(0 0 0 / .18); animation: none; }
+.cite-btn.docked:hover, .cite-btn.docked:focus-visible { background: color-mix(in srgb, var(--ink) 86%, var(--bg)); color: var(--bg); border-color: transparent; }
+.cite-btn:not(.docked):hover, .cite-btn:not(.docked):focus-visible { color: var(--acc-text, var(--acc)); border-color: var(--acc); }
+.cite-btn:focus-visible { outline: 2px solid var(--acc); outline-offset: 1px; }
+@keyframes cite-in { from { opacity: 0; transform: translateY(2px) scale(.96); } to { opacity: 1; transform: none; } }
+
+.cite-pop { position: fixed; z-index: 124; display: flex; flex-direction: column; gap: 8px; box-sizing: border-box; width: min(340px, calc(100vw - 16px)); max-height: min(440px, calc(100vh - 16px)); padding: 10px; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--card); box-shadow: var(--shadow-pop); color: var(--ink); font-size: 13px; line-height: 1.45; animation: cite-in .16s ease-out both; }
+.cite-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.cite-src { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--text-muted); }
+.cite-quote { margin: 0; padding: 6px 10px; max-height: 4.6em; overflow: hidden; border-left: 2px solid var(--acc); border-radius: 0 var(--r-sm) var(--r-sm) 0; background: var(--hover); color: var(--ink-2); font-size: 12.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.cite-log { display: flex; flex-direction: column; gap: 10px; min-height: 0; overflow-y: auto; }
+.cite-turn p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.cite-q { color: var(--text-muted); font-size: 12.5px; }
+.cite-a { margin-top: 2px !important; color: var(--ink); }
+.cite-a.wait { color: var(--text-muted); }
+.cite-err { margin: 0; font-size: 12.5px; color: var(--danger); }
+.cite-acts { display: flex; align-items: center; gap: 4px; }
+.cite-acts > * { flex: none; }
+.cite-sp { flex: 1 !important; }
+.cite-note { font-size: 11.5px; color: var(--text-muted); }
+@media (max-width: 560px) {
+  .cite-pop { left: 8px !important; right: 8px; top: auto !important; bottom: 8px; width: auto; max-height: 60vh; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cite-btn, .cite-pop { animation: none; }
+}

@@ -81,20 +81,29 @@ export function useHosts(every = 15_000): { here: string | null; hosts: HostView
   const [n, setN] = useState(0);
   useEffect(() => {
     let live = true;
-    const look = () =>
+    let t: ReturnType<typeof setTimeout> | undefined;
+    // Asked again in `every` only without the desktop app, which reads the list itself every 15 s and says when a host is added, goes
+    // or comes up or down (desktop-hosts.ts changed), and where other computers are available at all: the page asking too was 4
+    // requests a minute on an idle page for the same answer (2026-12-13 rest pass).
+    const look = () => {
+      clearTimeout(t);
       void listHosts().then(
-        (r) => live && setGot((was) => {
-          const next = { here: r.here, hosts: r.hosts, ssh: r.ssh ?? was.ssh, read: true, canAdd: !r.here && r.available !== false };
-          return JSON.stringify(next) === JSON.stringify(was) ? was : next;
-        }),
-        () => live && setGot((was) => ({ ...was, read: true })),
+        (r) => {
+          if (!live) return;
+          setGot((was) => {
+            const next = { here: r.here, hosts: r.hosts, ssh: r.ssh ?? was.ssh, read: true, canAdd: !r.here && r.available !== false };
+            return JSON.stringify(next) === JSON.stringify(was) ? was : next;
+          });
+          if (!bridge() && r.available !== false) t = setTimeout(look, every);
+        },
+        () => live && (setGot((was) => ({ ...was, read: true })), !bridge() && (t = setTimeout(look, every))),
       );
+    };
     look();
-    const t = setInterval(look, every);
     const off = bridge()?.onChange(look);
     return () => {
       live = false;
-      clearInterval(t);
+      clearTimeout(t);
       off?.();
     };
   }, [every, n]);

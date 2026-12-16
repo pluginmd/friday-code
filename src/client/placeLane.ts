@@ -19,8 +19,10 @@ export function placeLane(state: Pick<SessionState, "engines" | "handedTo">): st
  * The computer it runs on, as the band says it: another of yours by the name it has here (`named`, the one the lane and the move
  * use), else its own; this one as "This computer"; a teammate's as theirs.
  */
-export function placeName(engine: Pick<EngineInfo, "hostId" | "hostName" | "computer" | "machine"> | undefined, me: string, upload = false, named?: (id: string) => string | undefined): string {
+export function placeName(engine: Pick<EngineInfo, "hostId" | "hostName" | "computer" | "machine" | "workspace"> | undefined, me: string, upload = false, named?: (id: string) => string | undefined): string {
   if (!engine) return upload ? "Uploaded folder" : "No computer";
   if (engine.hostId !== me) return `${engine.hostName.split(/\s+/)[0]}'s computer`;
-  return engine.computer ? named?.(engine.computer) || engine.machine || "Your other computer" : "This computer";
+  // A workspace on another computer names it even before the lane says which (Details read "This computer" over "mac-mini · ports").
+  const away = engine.workspace?.kind === "machine" ? engine.workspace.machine : undefined;
+  return engine.computer ? named?.(engine.computer) || engine.machine || away || "Your other computer" : away || "This computer";
 }

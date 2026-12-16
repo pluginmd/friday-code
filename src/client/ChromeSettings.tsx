@@ -66,11 +66,16 @@ export function ChromeSettings() {
     const t = setInterval(read, 4_000);
     return () => clearInterval(t);
   }, []);
-  // The code runs out after ten minutes: offer a new one rather than leave one that won't work.
+  // The code runs out after ten minutes: offer a new one rather than leave one that won't work, and say it ran out.
+  const [ranOut, setRanOut] = useState(false);
+  const [now, setNow] = useState(Date.now);
   useEffect(() => {
     if (!state?.code) return;
-    const t = setTimeout(read, Math.max(0, state.code.until - Date.now()) + 200);
-    return () => clearTimeout(t);
+    const until = state.code.until;
+    const t = setTimeout(() => (setRanOut(true), read()), Math.max(0, until - Date.now()) + 200);
+    // The time left, ticking; after a sleep it catches up on the next tick.
+    const tick = setInterval(() => setNow(Date.now()), 1000);
+    return () => (clearTimeout(t), clearInterval(tick));
   }, [state?.code?.until]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!state) return error ? <p className="chr-error small">{error}</p> : null;
 
@@ -79,6 +84,8 @@ export function ChromeSettings() {
     try {
       const c = await call<{ code: string; until: number }>("/api/chrome/code", { method: "POST" });
       setState((s) => (s ? { ...s, code: c } : s));
+      setRanOut(false);
+      setNow(Date.now());
     } catch (e) {
       setError((e as Error).message);
     }
@@ -103,6 +110,14 @@ export function ChromeSettings() {
   const page = app?.page ?? "chrome://extensions";
   const browserName = app?.name ?? "Chrome";
   const drag = desktopDrag();
+  const left = state.code ? Math.max(0, state.code.until - now) : 0;
+  const codeWords = state.code
+    ? left > 90_000
+      ? ` This code works once, for ${Math.round(left / 60_000)} more minutes.`
+      : ` This code works once, for ${Math.ceil(left / 1000)} more seconds.`
+    : ranOut
+      ? " The last code ran out: show a new one if the panel asks."
+      : " If it asks for a code, show one here; it works once, for ten minutes.";
   // Opened by Friday: a browser's own pages can't be opened from a link, so its program is run with the page (app.ts /api/chrome/open).
   const openPage = async () => {
     setError("");
@@ -201,7 +216,7 @@ export function ChromeSettings() {
               <b>{paired ? "It connects by itself" : "That's it: it connects by itself"}</b>
               <p>
                 Click Friday in {browserName}'s toolbar to open its side panel: your crew is there. Every crew mate can use it from then on, in its own tab group,
-                and a room's mates share one. If it asks for a code, show one here; it works once, for ten minutes.
+                and a room's mates share one.{codeWords}
                 {state.port !== 4321 && ` Friday is at 127.0.0.1:${state.port} on this computer.`}
               </p>
             </div>

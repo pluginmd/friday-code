@@ -15,6 +15,7 @@ import {
   managerBrief,
   mayWake,
   nextQueued,
+  queuedBatch,
   projectName,
   saidLine,
   wakeFor,
@@ -243,7 +244,7 @@ function rig(opts: { runs?: (cmd: string) => { ok: boolean; out: string } | null
   let clock = opts.now ?? at(14);
   const s = new ManagerStore(fakeRedis(), "t:");
   const sessions = new Map<string, { title: string; lanes: Lane[]; events: SessionEvent[]; extra?: Record<string, unknown>; asks?: Record<string, { seq: number; questions: { question: string; options: { label: string }[] }[] }> }>();
-  const calls = { create: [] as string[], hide: [] as string[], instruct: [] as [string, string][], tell: [] as [string, string, string][], start: [] as { sid: string; tool: string; cwd: string; model?: string; lane?: string; newLane?: string; copy?: true }[], stop: [] as [string, string][], check: [] as [string, string][], learn: [] as string[][], notify: [] as unknown[], split: [] as string[], retire: [] as [string, string, string | null][], apply: [] as [string, string][], revive: [] as [string, string][], run: [] as [string, string, string][], answered: [] as [string, string, string, boolean][], prove: [] as [string, string, string, Record<string, unknown>][] };
+  const calls = { create: [] as string[], hide: [] as string[], instruct: [] as [string, string][], tell: [] as [string, string, string][], start: [] as { sid: string; tool: string; cwd: string; model?: string; lane?: string; newLane?: string; copy?: true }[], stop: [] as [string, string][], check: [] as [string, string][], learn: [] as string[][], notify: [] as unknown[], split: [] as string[], given: [] as unknown[], retire: [] as [string, string, string | null][], apply: [] as [string, string][], revive: [] as [string, string][], run: [] as [string, string, string][], answered: [] as [string, string, string, boolean][], prove: [] as [string, string, string, Record<string, unknown>][] };
   const state = (sid: string) => {
     const x = sessions.get(sid);
     if (!x) return null;
@@ -331,8 +332,9 @@ function rig(opts: { runs?: (cmd: string) => { ok: boolean; out: string } | null
     ...(opts.split === undefined
       ? {}
       : {
-          split: async (_m: Manager, task: string) => {
+          split: async (_m: Manager, task: string, _me: unknown, _pick: unknown, given?: unknown) => {
             calls.split.push(task);
+            if (given) calls.given.push(given);
             if (opts.split === null) return null;
             const sid = `H${calls.split.length}`;
             sessions.set(sid, { title: task.slice(0, 80), lanes: [], events: [] });
@@ -978,6 +980,39 @@ test("on Run a big queued task is split into parts; a small one is one thread; n
   await off.run.startQueued((await off.s.list())[0]!);
   assert.deepEqual([off.calls.split.length, off.calls.create.length], [0, 1]);
   assert.equal((cleanManager({ folder: "/x" }, null, key) as Manager).splitWork, true);
+});
+
+test("queued tasks start together as linked threads: one that touches an earlier one's file waits for it; one alone runs as before", async () => {
+  const r = rig({ split: "parts" });
+  const m = made({ level: "run" });
+  let q = m;
+  for (const t of ["Cart: fix the total in src/cart.ts", "Docs: update README.md for the new flags", "Tax: round tax in cart.ts before the total"]) q = enqueue(q, t) as Manager;
+  await r.s.put(q);
+  assert.equal(queuedBatch(q, 0).length, 3);
+  assert.equal(queuedBatch(q, 1).length, 0, "the project is busy");
+  assert.equal(await r.run.startQueued((await r.s.get(m.id))!), "H1");
+  assert.equal(r.calls.create.length, 0, "no thread of its own: the split's session is");
+  const given = r.calls.given[0] as { title: string; owns?: string[]; after?: string[] }[];
+  assert.deepEqual(given.map((t) => [t.title, t.owns ?? [], t.after ?? []]), [
+    ["Cart", ["src/cart.ts"], []],
+    ["Docs", ["README.md"], []],
+    ["Tax", ["cart.ts"], ["Cart"]],
+  ]);
+  assert.match(r.calls.split[0]!, /^3 queued tasks: Cart · Docs · Tax\n/);
+  const after = (await r.s.get(m.id))!;
+  assert.equal(after.queue.length, 0);
+  assert.match(after.log[0]!.text, /^Started 3 queued tasks together as linked threads; "Tax" waits for "Cart" \(both touch src\/cart\.ts\)/);
+  // Can't link them here (no git): back first in the queue, and the first starts on its own.
+  const none = rig({ split: null });
+  await none.s.put(enqueue(enqueue(m, "One: a") as Manager, "Two: b") as Manager);
+  await none.run.startQueued((await none.s.list())[0]!);
+  assert.deepEqual(none.calls.create, ["One: a"]);
+  assert.deepEqual((await none.s.list())[0]!.queue.map((x) => x.text), ["Two: b"]);
+  // Split work off: one at a time, never linked.
+  const off = rig({ split: "parts" });
+  await off.s.put(enqueue(enqueue(made({ level: "run", splitWork: false } as never), "One: a") as Manager, "Two: b") as Manager);
+  await off.run.startQueued((await off.s.list())[0]!);
+  assert.deepEqual([off.calls.split.length, off.calls.create.length], [0, 1]);
 });
 
 /** A split task's session: its main lane in a copy of the project, and two parts in copies of that. */

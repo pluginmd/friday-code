@@ -181,6 +181,8 @@ const lanesOf = (s: SessionState) => [MAIN_LANE, ...s.lanes.map((l) => l.id)].fi
 const kindOf = (s: SessionState) => (s.options.team ? "crew" : s.options.work ? "work" : "code");
 const out = (v: unknown): OutsideResult => ({ output: JSON.stringify(v, null, 2) });
 const fail = (output: string): OutsideResult => ({ output, isError: true });
+/** Said back to the agent that sent too much, rather than the end of it cut off without a word (queue-send-2). */
+const tooLong = (n: number): string => `That is ${n.toLocaleString("en-US")} characters, and a message holds ${MAX_TEXT.toLocaleString("en-US")}. Nothing was sent. Say it shorter, or put the details in a file in the project and say where it is.`;
 
 /** A session's name from its task: the first line, cut at a word. */
 export function titleOf(text: string, max = 60): string {
@@ -332,7 +334,8 @@ export class OutsideAgents {
     }
 
     if (name === "start_session") {
-      const prompt = arg("prompt").slice(0, MAX_TEXT);
+      const prompt = arg("prompt");
+      if (prompt.length > MAX_TEXT) return fail(tooLong(prompt.length));
       if (!prompt) return fail("Give the task in prompt.");
       const work = arg("kind") === "work";
       if (work && !this.d.work) return fail("This Friday has no Work sessions. Start a Code session instead.");
@@ -379,7 +382,8 @@ export class OutsideAgents {
       if (typeof lane !== "string") return fail(lane.error);
       if (await this.limited(`msgs:${me.id}`, MESSAGES_PER_MINUTE, 60)) return fail(`That's ${MESSAGES_PER_MINUTE} messages in a minute. Wait for the agents, then go on.`);
       if (name === "send_message") {
-        const text = arg("text").slice(0, MAX_TEXT);
+        const text = arg("text");
+      if (text.length > MAX_TEXT) return fail(tooLong(text.length));
         if (!text) return fail("Say something in text.");
         const people = arg("to") === "people";
         const r = await this.d.handle(s.id, as, people ? { type: "say", text } : { type: "instruct", text, lane });
@@ -396,7 +400,8 @@ export class OutsideAgents {
         const r = await this.d.handle(s.id, as, { type: "approval.answer", lane: on, id: ask.id, approve: args.approve });
         return r.ok ? out({ seq: r.seq, agent: laneName(s, on), approved: args.approve }) : fail(r.error);
       }
-      const text = arg("text").slice(0, MAX_TEXT);
+      const text = arg("text");
+      if (text.length > MAX_TEXT) return fail(tooLong(text.length));
       if (!text) return fail("Give approve (true or false) for a permission request, or text for a question.");
       const r = await this.d.handle(s.id, as, { type: "instruct", text, lane: on });
       return r.ok ? out({ seq: r.seq, agent: laneName(s, on), answered: true }) : fail(r.error);
@@ -431,7 +436,8 @@ export class OutsideAgents {
       const want = arg("name").toLowerCase();
       const mate = crew.mates.find((m) => m.name.toLowerCase() === want) ?? (crew.mates.filter((m) => m.name.toLowerCase().includes(want)).length === 1 ? crew.mates.find((m) => m.name.toLowerCase().includes(want)) : undefined);
       if (!want || !mate) return fail(`No teammate called "${arg("name")}". The Crew: ${crew.mates.map((m) => m.name).join(", ")}.`);
-      const text = arg("text").slice(0, MAX_TEXT);
+      const text = arg("text");
+      if (text.length > MAX_TEXT) return fail(tooLong(text.length));
       if (!text) return fail("Say something in text.");
       if (await this.limited(`msgs:${me.id}`, MESSAGES_PER_MINUTE, 60)) return fail(`That's ${MESSAGES_PER_MINUTE} messages in a minute. Wait for the agents, then go on.`);
       const r = await this.d.handle(crew.sid, as, { type: "instruct", text, lane: mate.lane });

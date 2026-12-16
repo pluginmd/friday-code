@@ -18,7 +18,7 @@ import {
   type GateResult,
 } from "../release-gates.js";
 import { testCounts } from "../test-proof.js";
-import { git } from "./land.js";
+import { git } from "./git-exec.js";
 import { runStep, type StepRun } from "./step-run.js";
 
 /**

@@ -5,7 +5,6 @@
 .chr-steps b { font-weight: 500; color: var(--ink); font-size: 13px; }
 .chr-steps p { margin: 3px 0 0; color: var(--text-muted); font-size: 13px; line-height: 1.5; }
 .chr-steps code { font-family: var(--mono); font-size: 12px; padding: 1px 5px; border-radius: var(--r-sm); background: var(--hover); color: var(--ink-2); }
-.chr-steps code.chr-path { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
 .chr-n { display: grid; place-items: center; width: 18px; height: 18px; margin-top: 1px; border-radius: 50%; background: var(--hover-strong); color: var(--ink-2); font-size: 10.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .chr-acts { display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex-wrap: wrap; }
 .chr-code { display: inline-flex; align-items: center; height: 32px; padding: 0 12px; border-radius: var(--r-md); background: var(--hover); color: var(--ink); font-family: var(--mono); font-size: 14px; font-weight: 600; letter-spacing: .12em; font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -20,7 +19,6 @@
 .chr-folder-words span { font-family: var(--mono); font-size: 12px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chr-folder-grip { flex: none; font-size: 12px; color: var(--faint); }
 .chr-apps { margin-top: 8px; }
-.chr-muted { color: var(--faint); font-size: 12px; white-space: nowrap; }
 .chr-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--faint); flex: none; margin-right: 4px; }
 .chr-dot[data-on] { background: var(--green); }
 .chr-fine { margin: 0; color: var(--text-muted); line-height: 1.5; }

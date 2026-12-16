@@ -85,3 +85,30 @@ export function liveFrom(e: Record<string, unknown>): { state: LiveState; step?:
       return null;
   }
 }
+
+/**
+ * Claude Code's `--settings` for a turn in a Friday stream (spec 32): a PreToolUse hook on writes and commands that waits for the
+ * runner's answer (friday-mcp.ts GUARD_SHIM). Only given where there is something to guard: a worktree shared with other linked
+ * threads (file claims), or one whose dependencies are a link to the person's own folder.
+ */
+export function guardSettings(t: { node: string; script: string; urlFile: string }): string {
+  return JSON.stringify({ hooks: { PreToolUse: [{ matcher: "Edit|Write|MultiEdit|NotebookEdit|Bash", hooks: [{ type: "command", command: `${word(t.node)} ${word(t.script)} ${word(t.urlFile)}`, timeout: 5 }] }] } });
+}
+
+/**
+ * The guard's answer to a PreToolUse event: deny a write to a file another thread holds. `holder` names that thread, or null. The
+ * reason is what the tool reads, so it says what to do instead.
+ */
+export function guardAnswer(holder: string | null, file: string): Record<string, unknown> | null {
+  if (!holder) return null;
+  return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: `"${holder}" has changed ${file} and not committed it yet; it shares this worktree. Don't write it now: work on another file, or wait and try again once "${holder}" commits.` } };
+}
+
+/** The file a write's PreToolUse event is about, or null for anything else. */
+export function guardedPath(e: Record<string, unknown>): string | null {
+  const name = typeof e.tool_name === "string" ? e.tool_name : "";
+  if (!/^(Edit|Write|MultiEdit|NotebookEdit)$/.test(name)) return null;
+  const input = (e.tool_input && typeof e.tool_input === "object" ? e.tool_input : {}) as Record<string, unknown>;
+  const p = [input.file_path, input.notebook_path, input.path].find((x): x is string => typeof x === "string" && !!x);
+  return p ?? null;
+}

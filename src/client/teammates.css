@@ -5,7 +5,6 @@
 /* A group (needs you, rooms, teammates): a label and its rows on the sidebar's own ground, no box (Arun, 2026-10-29: "so clean
    and beautiful really with a clear direction in design language"; DIRECTION.md §9.2). */
 .tm-tray { display: flex; flex-direction: column; gap: 0; padding: 0; border: 0; border-radius: 0; background: none; }
-.tm-side-head { display: flex; align-items: center; justify-content: space-between; height: 30px; padding: 0 6px 0 8px; color: var(--text-muted); font-size: 12px; font-weight: 500; }
 .tm-count { margin-left: 4px; color: var(--faint); font-weight: 400; font-variant-numeric: tabular-nums; }
 .tm-side-fold { display: inline-flex; align-items: center; gap: 4px; height: 26px; margin-left: -4px; padding: 0 6px 0 4px; border: 0; border-radius: var(--r-md); background: none; color: inherit; font: inherit; cursor: pointer; }
 .tm-side-fold:hover { color: var(--ink); }
@@ -23,17 +22,7 @@
 .tm-row[data-active="true"] { background: var(--hover-strong); }
 /* The face in the same 24px column a session's mark has, so names line up across Code, Work and Crew (final pass, 2026-10-29). */
 .tm-row > .pr { margin: 0; }
-/* How long it has been at it, right-aligned, in tabular figures. */
-.tm-elapsed { flex: none; color: var(--text-muted); font-size: 12px; line-height: 16px; font-variant-numeric: tabular-nums; }
-.tm-row-wrap:hover .tm-elapsed, .tm-row-wrap:focus-within .tm-elapsed { visibility: hidden; }
-/* "New room": a quiet + row, there on hover or focus of its group. */
-.tm-add-row { height: 0; min-height: 0; padding-block: 0; gap: 12px; padding-left: 12px; overflow: hidden; color: var(--text-muted); opacity: 0; transition: height var(--t-open) var(--ease-out), opacity var(--t-open) var(--ease-out), background-color var(--t-hover) var(--ease-out); }
-.tm-add-row .tm-name { color: inherit; font-weight: 400; }
-.tm-tray:hover .tm-add-row, .tm-add-row:focus-visible { height: 32px; opacity: 1; }
-.tm-add-row:hover { color: var(--ink); }
-@media (hover: none) { .tm-add-row { height: 32px; opacity: 1; } }
-@media (prefers-reduced-motion: reduce) { .tm-add-row { transition: none; } }
-.tm-face-none { display: block; width: 100%; height: 100%; border-radius: 50%; background: var(--hover-strong); }
+
 .tm-text { display: flex; flex-direction: column; gap: 1px; flex: 1 1 auto; min-width: 0; }
 .tm-name { overflow: hidden; color: var(--ink); font-size: 13px; font-weight: 500; line-height: 18px; text-overflow: ellipsis; white-space: nowrap; }
 .tm-sub { overflow: hidden; color: var(--text-muted); font-size: 12px; line-height: 16px; text-overflow: ellipsis; white-space: nowrap; }
@@ -64,23 +53,14 @@
 .tm-dot[data-state="stopped"] { background: var(--mate-stopped); }
 .tm-queued { flex: none; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--hover-strong); color: var(--ink-2); font-size: 12px; font-weight: 600; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; }
 
-.tm-mark-img { display: block; user-select: none; }
-
 /* A room: Friday's mark, each face in one of its members' colours (teammate-block.tsx RoomBlock). */
 .tm-room-mark { display: grid; place-items: center; flex: none; width: 30px; height: 30px; }
-
-
-/* No teammates yet: a quiet line to add one, not a dashed card (DIRECTION.md §9.2). */
-.tm-empty { margin: 0; padding: 6px 8px 6px 12px; border: 0; border-radius: var(--r-md); background: none; color: var(--text-muted); font: inherit; font-size: 12px; line-height: 16px; text-align: left; cursor: pointer; transition: background-color var(--t-hover) var(--ease-out), color var(--t-hover) var(--ease-out); }
-.tm-empty:hover { background: var(--hover); color: var(--ink); }
 
 /* The top of a teammate's own chat: its mark, name and tool, its role in the person's words, and its folder. */
 .tm-head { display: flex; gap: 16px; align-items: center; padding: 6px 0 18px; border-bottom: 1px solid var(--border); }
 .tm-head-text { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .tm-head-name { display: flex; align-items: baseline; gap: 8px; margin: 0; color: var(--ink); font-size: 16px; font-weight: 600; line-height: 24px; }
-.tm-head-tool { color: var(--text-muted); font-size: 12px; font-weight: 500; }
 .tm-head-role { margin: 0; color: var(--ink-2); font-size: 14px; line-height: 1.5; white-space: pre-line; text-wrap: pretty; }
-.tm-head-where { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
 /* A folder a teammate works in: its own (plain), the others with a repo mark and an x, and one to add another. */
 .tm-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .tm-chip { display: inline-flex; align-items: center; gap: 5px; max-width: 280px; height: 24px; padding: 0 4px 0 8px; overflow: hidden; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--hover); color: var(--ink-2); font: inherit; font-size: 12px; white-space: nowrap; text-overflow: ellipsis; }
@@ -98,13 +78,6 @@
 .tm-field { display: flex; flex-direction: column; gap: 7px; min-width: 0; }
 .tm-field > span { color: var(--ink-2); font-size: 13px; font-weight: 500; }
 .tm-field > small { color: var(--text-muted); font-size: 12px; line-height: 1.4; }
-.tm-tools { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-.tm-tool { position: relative; display: flex; align-items: center; gap: 9px; min-width: 0; height: 40px; padding: 0 30px 0 12px; border: 1px solid var(--border-strong); border-radius: var(--r-md); background: transparent; color: var(--ink-2); font: inherit; font-size: 13px; text-align: left; cursor: pointer; transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease; }
-.tm-tool > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tm-tool:hover { color: var(--ink); background: var(--hover); }
-.tm-tool[aria-checked="true"] { border-color: var(--border-strong); color: var(--ink); background: var(--hover-strong); box-shadow: none; }
-.tm-tool-check { position: absolute; right: 10px; color: var(--ink); }
-.tm-tool:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 .tm-note { display: flex; align-items: flex-start; gap: 8px; margin: 2px 0 0; padding: 9px 11px; border-radius: var(--r-md); background: color-mix(in srgb, var(--amber) 12%, transparent); color: color-mix(in srgb, var(--amber) 80%, var(--ink)); font-size: 13px; line-height: 1.45; }
 .tm-note svg { flex: none; margin-top: 1px; }
 .tm-where { display: flex; flex-direction: column; gap: 14px; min-width: 0; margin: 0; padding: 18px 0 0; border: 0; border-top: 1px solid var(--border); }
@@ -117,9 +90,6 @@
 .tm-row-input > .tm-select { flex: none; width: 100%; max-width: 320px; }
 .tm-row-input > small { color: var(--text-muted); font-size: 12px; line-height: 1.4; }
 .tm-path { display: flex; align-items: center; height: 36px; padding: 0 12px; overflow: hidden; border-radius: var(--r-md); background: var(--hover); color: var(--ink-2); font-size: 14px; text-overflow: ellipsis; white-space: nowrap; }
-.tm-backup { display: flex; align-items: center; gap: 10px; margin-top: 2px; color: var(--text-muted); font-size: 13px; }
-.tm-backup .tm-select { flex: 0 1 220px; height: 32px; }
-.tm-switched { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: var(--r-sm, 6px); background: color-mix(in srgb, var(--amber) 14%, transparent); color: color-mix(in srgb, var(--amber) 75%, var(--ink)); font-size: 12px; font-weight: 500; }
 .tm-checkins { display: flex; flex-direction: column; gap: 10px; }
 .tm-checkin { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px solid var(--border); border-radius: var(--r-lg); }
 .tm-checkin-when { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
@@ -145,10 +115,8 @@ html.dark .tm-time { color-scheme: dark; }
 .tm-faces-one:hover, .tm-faces-one[data-on="true"] { background: var(--hover); }
 .tm-faces-one:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
 .tm-memory { min-height: 220px; font-family: var(--font-mono, ui-monospace, monospace); font-size: 13px; line-height: 1.55; }
-.tm-need .tm-name { display: flex; align-items: baseline; gap: 0; }
-.tm-where-tag { color: var(--text-muted); font-weight: 400; }
 .tm-err { margin: 0; color: var(--red); font-size: 13px; }
-@media (max-width: 560px) { .tm-tools { grid-template-columns: repeat(2, minmax(0, 1fr)); } .tm-row-field { grid-template-columns: 1fr; row-gap: 6px; } .tm-row-label { padding-top: 0; } }
+@media (max-width: 560px) { .tm-row-field { grid-template-columns: 1fr; row-gap: 6px; } .tm-row-label { padding-top: 0; } }
 
 /* A teammate in the box's "@" list: its robot, its name in the app's own type (commands and files keep theirs). */
 .tm-pick-img { display: inline-grid; place-items: center; flex: none; width: 20px; height: 20px; }
@@ -162,7 +130,6 @@ html.dark .tm-time { color-scheme: dark; }
   .tm-form { gap: 14px; }
   .tm-id { padding: 10px 12px; gap: 14px; }
   .tm-form textarea { min-height: 56px; }
-  .tm-tool { height: 36px; }
   .tm-where { padding-top: 12px; gap: 10px; }
   .tm-dialog .tm-field > small, .tm-dialog .tm-row-input > small { display: none; }
 }
@@ -188,13 +155,6 @@ html.dark .tm-time { color-scheme: dark; }
 .tm-recipient { display: inline-flex; align-items: center; gap: 5px; color: var(--ink); font-weight: 500; }
 .tm-recipient + .tm-recipient::before { content: ""; width: 3px; height: 3px; margin-right: 1px; border-radius: var(--r-md); background: var(--faint); }
 
-/* The dialog's Model: Smart routing as one press, or a model of the tool's own when it is off. */
-.tm-model { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.tm-route { display: inline-flex; align-items: center; gap: 7px; height: 36px; padding: 0 8px 0 12px; border: 1px solid var(--border-strong); border-radius: var(--r-md); background: transparent; color: var(--ink-2); font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease; }
-.tm-route:hover { color: var(--ink); background: var(--hover); }
-.tm-route > em { padding: 1px 7px; border-radius: var(--r-sm, 6px); background: var(--hover-strong); color: var(--text-muted); font-size: 12px; font-style: normal; font-weight: 600; }
-.tm-route.on { border-color: var(--border-strong); color: var(--ink); background: var(--hover-strong); box-shadow: none; }
-.tm-route.on > em { background: var(--ink); color: var(--bg); }
 .tm-route:focus-visible, .tm-select:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 .tm-select { flex: 1 1 200px; min-width: 0; height: 36px; padding: 0 32px 0 12px; border: 1px solid var(--border-strong); border-radius: var(--r-md); background: var(--card) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' fill='none' stroke='%23888' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m3 4.5 3 3 3-3'/%3E%3C/svg%3E") no-repeat right 12px center; color: var(--ink); font: inherit; font-size: 13px; appearance: none; cursor: pointer; }
 
@@ -206,9 +166,6 @@ html.dark .tm-time { color-scheme: dark; }
 .tm-pick-check { display: grid; place-items: center; flex: none; width: 20px; height: 20px; margin-left: auto; border: 1px solid var(--border-strong); border-radius: var(--r-sm); color: var(--bg); }
 .tm-pick-row[aria-pressed="true"] .tm-pick-check { border-color: var(--ink); background: var(--ink); }
 .tm-pick-row:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
-.tm-add { display: grid; place-items: center; width: 22px; height: 22px; margin-right: -4px; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--text-muted); cursor: pointer; }
-.tm-add:hover { background: var(--hover); color: var(--ink); }
-
 
 /* Teammates talking to each other in a team, as a group chat (TeamTalk): the sender's mascot, its name in its colour and what it
    did, its words in a bubble, an answer threaded under it, where it stands in a line. */
@@ -313,30 +270,6 @@ body[style*="pointer-events: none"] > .amp { pointer-events: auto; }
 .tm-pick-all > .pr { --pr-ground: var(--surface); }
 .on > .tm-pick-all > .pr, :hover > .tm-pick-all > .pr { --pr-ground: var(--surface-hover); }
 
-/* At the top of the Team room: each room as a card, its faces, state, who is on what, and its last words (RoomsNow). */
-.tm-rooms-now { display: flex; flex-direction: column; gap: 4px; padding: 2px 0 12px; border-bottom: 1px solid var(--border); }
-.tm-rooms-head { display: flex; align-items: center; justify-content: space-between; height: 24px; padding: 0 8px; color: var(--text-muted); font-size: 12px; font-weight: 400; }
-.tm-rooms-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 2px 8px; }
-/* Who is here and how each stands: rows on the page, not boxes (navigation never gets a card; DIRECTION.md §5). */
-.tm-room-card { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 8px; border: 0; border-radius: var(--r-md); background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; transition: background-color var(--t-hover) var(--ease-out); }
-.tm-room-card:hover { background: var(--hover); }
-.tm-room-card-top { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; }
-.tm-room-card-top b { overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
-.tm-room-card-state { margin-left: auto; flex: none; color: var(--text-muted); font-size: 12px; }
-.tm-room-card[data-state="working"] .tm-room-card-state { color: var(--ink-2); }
-.tm-room-card[data-state="waiting"] .tm-room-card-state { color: var(--amber); }
-.tm-room-card-line { overflow: hidden; color: var(--ink-2); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
-.tm-room-card-said { display: -webkit-box; overflow: hidden; color: var(--text-muted); font-size: 12px; line-height: 16px; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
-.tm-room-card-said b { color: var(--ink-2); font-weight: 500; }
-/* A teammate's card at the top of the Team room: its face and how it stands, opening its chat; where it is and Stop under. */
-.tm-mates-grid { grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); }
-.tm-mate-card { gap: 2px; padding: 8px; cursor: default; }
-.tm-mate-card:hover { background: none; }
-.tm-mate-open { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-.tm-mate-open:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; border-radius: var(--r-md); }
-.tm-mate-foot { display: flex; align-items: center; gap: 8px; min-width: 0; padding-left: 40px; color: var(--text-muted); font-size: 12px; }
-.tm-mate-where { flex: 1; overflow: hidden; color: var(--text-muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
-
 /* Something done from the Team tab that failed: said under its header for a few seconds. */
 .tm-side-err { margin: 0 4px 4px; padding: 7px 10px; border-radius: var(--r-md); background: color-mix(in srgb, var(--red) 12%, transparent); color: color-mix(in srgb, var(--red) 80%, var(--ink)); font-size: 12px; line-height: 1.4; }
 
@@ -387,23 +320,6 @@ body[style*="pointer-events: none"] > .amp { pointer-events: auto; }
 .tm-shuffle:hover { --tm-spin: rotate(-18deg); }
 .tm-shuffle:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 @media (max-width: 560px) { .tm-id { grid-template-columns: 64px minmax(0, 1fr); gap: 12px; } .tm-id-face { width: 64px; height: 64px; } }
-
-/* The dialog's Advanced: folded under "Runs on", its line saying what is set; open, model, effort and backup as labelled rows. */
-.tm-advanced { margin-top: 2px; border: 1px solid var(--border); border-radius: var(--r-lg); background: none; }
-.tm-advanced > summary { display: flex; align-items: center; gap: 10px; min-height: 38px; padding: 0 12px; color: var(--ink-2); font-size: 13px; font-weight: 500; cursor: pointer; list-style: none; }
-.tm-advanced > summary::-webkit-details-marker { display: none; }
-.tm-advanced > summary::before { content: ""; width: 6px; height: 6px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg); transition: transform 160ms ease; }
-.tm-advanced[open] > summary::before { transform: rotate(45deg); }
-.tm-advanced-now { overflow: hidden; margin-left: auto; color: var(--text-muted); font-weight: 400; font-size: 12px; white-space: nowrap; text-overflow: ellipsis; }
-/* Narrow, what takes over goes under the question rather than being cut ("Codex takes ov…"; QA, 2026-10-28). */
-@media (max-width: 480px) { .tm-advanced > summary { flex-wrap: wrap; row-gap: 2px; padding-top: 8px; padding-bottom: 8px; } .tm-advanced-now { flex-basis: 100%; margin-left: 16px; white-space: normal; } }
-.tm-advanced-body { display: flex; flex-direction: column; gap: 14px; margin: 0; padding: 12px 12px 14px; border-top: 1px solid var(--border); border-radius: 0; background: none; }
-.tm-effort { display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 2px; border-radius: var(--r-md); background: var(--hover); width: fit-content; }
-.tm-effort > button { height: 28px; padding: 0 10px; border: 0; border-radius: var(--r-md); background: transparent; color: var(--text-muted); font: inherit; font-size: 13px; cursor: pointer; }
-.tm-effort > button[aria-checked="true"] { background: var(--card); color: var(--ink); box-shadow: 0 0 0 1px var(--border); }
-.tm-effort > button:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
-.tm-advanced .tm-select { flex: none; width: 100%; max-width: 320px; height: 34px; }
-.tm-advanced .tm-row-label { padding-top: 7px; }
 
 /* Side threads (ThreadChip, ThreadPanel): a quiet line under a teammate's message, and the thread as a tray beside the room. */
 .tt-thread { display: inline-flex; align-items: center; gap: 6px; height: 24px; margin-top: 4px; padding: 0 8px 0 6px; border: 0; border-radius: var(--r-md); background: transparent; color: var(--text-muted); font: inherit; font-size: 12px; cursor: pointer; }
@@ -470,18 +386,37 @@ html .tm-row[data-active="true"] { background: var(--sel-bg, var(--hover-strong)
 .crew-work-go { display: inline-flex; flex: none; align-items: center; gap: 2px; margin-left: auto; }
 .crew-work-go svg { width: 13px; height: 13px; }
 
-/* A system line (DIRECTION.md §5): 12px --ink-3, the faces inline, one quiet line that opens. */
-.talk-group-head { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 28px; padding: 2px 8px 2px 6px; border: 0; border-radius: var(--r-md); background: transparent; color: var(--text-muted); font: inherit; font-size: 12px; text-align: left; cursor: pointer; transition: background-color var(--t-hover) var(--ease-out); }
-.talk-group-head:hover { background: var(--tray-hover, var(--hover)); color: var(--ink-2); }
-.talk-group-faces { display: inline-flex; flex: none; }
+/* The agents' talk as one affectUI card (Arun, 2026-12-15, mock A: result first): who said it as a small tile (a face, or the coding
+   tool's own mark), what kind of message it is, the thread it is about as a chip, how it came out as a badge; opened, each message in
+   it, whole. Sized by its own width, not the window's: the chat column is narrow beside the side panel. */
+.talk-group.ui-crdc { --ui-crdc-pad: 0; overflow: hidden; container-type: inline-size; }
+.talk-group-head { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; min-height: 40px; padding: 7px 10px 7px 8px; border: 0; background: transparent; color: var(--text-muted); font: inherit; font-size: 12.5px; line-height: 18px; text-align: left; cursor: pointer; transition: background-color var(--t-hover) var(--ease-out); }
+.talk-group-head:hover { background: var(--tray-hover, var(--hover)); }
+.talk-group-head:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.talk-group-faces { display: inline-flex; flex: none; align-items: center; justify-content: center; min-width: 24px; height: 24px; padding: 0 3px; border-radius: 7px; background: color-mix(in srgb, var(--ink) 4%, transparent); box-shadow: inset 0 0 0 var(--hair, 1px) var(--border); color: var(--ink-2); }
+.talk-group-faces > svg { display: block; }
 .talk-group-faces > span + span { margin-left: -4px; }
 .talk-group-faces > span + span .tm-face-wrap::before { content: ""; position: absolute; inset: -1.5px; border-radius: 50%; background: var(--bg); }
-.talk-group-what { flex: none; color: var(--ink-2); font-weight: 400; }
-.talk-group-last { overflow: hidden; min-width: 0; color: var(--text-muted); white-space: nowrap; text-overflow: ellipsis; }
-.talk-group-chev { flex: none; margin-left: auto; transition: transform 140ms ease; }
-.talk-group-body { display: flex; flex-direction: column; gap: 12px; margin: 6px 0 4px 15px; padding: 4px 0 4px 16px; border: 0; border-left: 1px solid var(--border); border-radius: 0; background: none; }
+.talk-group-kind { flex: none; color: var(--ink); font-weight: 550; white-space: nowrap; }
+.talk-group-about { display: inline-flex; flex: 0 1 auto; align-items: center; gap: 4px; min-width: 44px; height: 20px; padding: 0 7px 0 5px; border-radius: 6px; box-shadow: inset 0 0 0 var(--hair, 1px) var(--border); color: var(--ink-2); font-size: 11.5px; white-space: nowrap; }
+.talk-group-about > svg { flex: none; color: var(--text-muted); }
+.talk-group-about > span { overflow: hidden; min-width: 0; text-overflow: ellipsis; }
+.talk-group-last { overflow: hidden; flex: 1 1 0; min-width: 0; color: var(--text-muted); white-space: nowrap; text-overflow: ellipsis; }
+.talk-group-head > .ui-bdgc { flex: none; margin-left: auto; }
+.talk-group-meta { flex: none; color: var(--text-muted); font-size: 11.5px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.talk-group-chev { flex: none; color: var(--text-muted); transition: transform 140ms ease; }
+.talk-group[data-open] .talk-group-head { background: color-mix(in srgb, var(--ink) 2.5%, transparent); }
+.talk-group[data-open] .talk-group-head:hover { background: var(--tray-hover, var(--hover)); }
+.talk-group-body { display: flex; flex-direction: column; gap: 12px; padding: 6px 12px 12px; border-top: var(--hair, 1px) solid var(--border); }
+/* Inside the card a message needs no card of its own. */
+.talk-group-body .peer-row, .talk-group-body .peer-row.opened { margin: 0; padding: 0; border: 0; background: none; box-shadow: none; }
+.talk-group-body .peer-row-line { height: 28px; font-size: 12.5px; }
+.talk-group-body .peer-row-src { font-size: 12.5px; }
+.talk-group-body .peer-row-text { font-size: 13px; }
+/* Narrow: the count gives way first. */
+@container (max-width: 400px) { .talk-group-meta { display: none; } }
 /* A folded line keeps a folded line's room off screen (the feed's placeholder is a whole turn's 160px). */
-.feed-item:has(> .talk-group) { contain-intrinsic-size: auto 30px; }
+.feed-item:has(> .talk-group) { contain-intrinsic-size: auto 42px; }
 
 /* Home with the Team tab on and no team yet (TeamHome): what a teammate is, and the one button to add the first. */
 /* The first run: the home prompt's voice (28/500), the starter crew's faces over it, two ways in (DIRECTION.md §3, §9.5). */
@@ -547,12 +482,6 @@ html .tm-row[data-active="true"] { background: var(--sel-bg, var(--hover-strong)
    Built from the app's own pieces: trays (--tray*) for groups, inset rows, the --mate-* status colours, the sidebar's 13/12px
    type, and the header's 28px icon buttons. */
 
-/* The header's team controls: Threads and Board as the header's own icon buttons with a count, Stop all while anyone works, and
-   the Away / Pause switch as a quiet pill that says its state. */
-/* Stop all, in the room's header while anyone works (TeamControls.tsx): a stop, said in red but quiet until pointed at. */
-.tm-stop-all { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px 0 9px; border: 1px solid color-mix(in srgb, var(--red) 34%, transparent); border-radius: var(--r-md, 8px); background: color-mix(in srgb, var(--red) 8%, transparent); color: var(--red); font: 500 13px/1 var(--font); white-space: nowrap; cursor: pointer; transition: background-color .15s ease, border-color .15s ease; }
-.tm-stop-all:hover { background: color-mix(in srgb, var(--red) 16%, transparent); border-color: color-mix(in srgb, var(--red) 52%, transparent); }
-.tm-stop-n { min-width: 16px; padding: 0 4px; border-radius: 999px; background: color-mix(in srgb, var(--red) 18%, transparent); font-size: 12px; font-weight: 600; line-height: 16px; text-align: center; font-variant-numeric: tabular-nums; }
 .tm-hd-btn { position: relative; }
 /* The count beside the icon, not over its corner (Arun, 2026-10-28: "fix placement of numbers it is covering the icons"): the
    button widens to hold it. */
@@ -564,8 +493,6 @@ html .tm-row[data-active="true"] { background: var(--sel-bg, var(--hover-strong)
 /* The overflow (Away and Pause): an icon button like the header's others; its mark is the moon or the pause while one is on. */
 .tm-more-btn[data-on] { color: var(--ink); }
 .tm-more-btn[aria-expanded="true"] { background: var(--hover); color: var(--ink); }
-@container (max-width: 760px) { .tm-stop-all-label { display: none; } }
-@media (max-width: 760px) { .tm-stop-all-label { display: none; } .tm-stop-all { padding: 0 8px; } }
 
 /* Popovers from the header: a tray, its title on the tray, its list inset. */
 /* What floats from the header: --surface, a hairline and the one shadow (DIRECTION.md §5); its list on it, not inset. */
@@ -586,9 +513,6 @@ html .tm-row[data-active="true"] { background: var(--sel-bg, var(--hover-strong)
 .tm-selfrun-budget label { display: grid; gap: 4px; color: var(--text-muted); font-size: 12px; }
 /* A teammate's budget and hours. */
 .tm-budget .tm-checkin-when { flex-wrap: wrap; align-items: center; }
-.tm-budget-usd { max-width: 120px; }
-.tm-away-time { display: flex; align-items: center; gap: 10px; color: var(--ink-2); font-size: 13px; font-weight: 500; }
-.tm-away-time input { width: 132px; height: 34px; font-variant-numeric: tabular-nums; }
 .tm-away-body > button { align-self: flex-start; }
 .tm-pause-row { display: flex; align-items: center; gap: 12px; margin: 0 -4px -4px; padding: 12px 14px 12px; border-top: 1px solid var(--border); cursor: pointer; }
 .tm-pause-row .tm-sub { white-space: normal; line-height: 1.4; }
@@ -608,51 +532,15 @@ html .tm-row[data-active="true"] { background: var(--sel-bg, var(--hover-strong)
    2026-10-29: "so clean and beautiful…"; DIRECTION.md §9.4): rows told apart by a hairline, no box round a row or a cell, column
    heads a word and a count, cards the only things with an edge. An empty cell is just space. */
 .tm-board-dialog { display: flex; flex-direction: column; gap: 14px; }
-.tm-kb { display: flex; flex-direction: column; gap: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 0 2px 2px; }
-.tm-kb-row { display: grid; grid-template-columns: 180px repeat(4, minmax(170px, 1fr)); gap: 8px; padding: 10px 0; border-top: 1px solid var(--border); border-radius: 0; transition: background-color var(--t-hover) var(--ease-out); }
-.tm-kb-row[data-over="true"] { background: var(--hover); border-radius: var(--r-md); }
-/* The column heads stay put over the rows as they scroll, on the dialog's own colour (Arun, 2026-10-28: "fix the scroll thing too"). */
-.tm-board-dialog .tm-kb { background-color: inherit; }
-.tm-kb-head { position: sticky; top: 0; z-index: 2; padding-block: 0; border-top: 0; background-color: inherit; box-shadow: 0 1px 0 var(--border); }
-.tm-kb-head + .tm-kb-row { border-top: 0; }
-.tm-kb-colhead { display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 2px; color: var(--text-muted); font-size: 12px; font-weight: 500; }
-.tm-kb-colhead b { color: var(--text-muted); font-weight: 400; font-variant-numeric: tabular-nums; }
-.tm-kb-who { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 4px 4px 4px 2px; align-self: start; }
-.tm-kb-who > .pr { margin: 3px; }
 .tm-kb-nobody { width: 24px; height: 24px; flex: none; margin: 3px; border: 1.5px dashed var(--border-strong); border-radius: 50%; }
-.tm-kb-cell { display: flex; flex-direction: column; gap: 6px; min-width: 0; min-height: 0; padding: 0; border-radius: 0; background: none; }
-.tm-kb-card { display: flex; flex-direction: column; gap: 3px; padding: 9px 10px 8px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--card); cursor: grab; transition: border-color var(--t-hover) var(--ease-out), opacity var(--t-open) var(--ease-out); }
-.tm-kb-card:hover { border-color: var(--border-strong); }
-.tm-kb-card[data-status="done"] { cursor: default; }
-.tm-kb-card[data-dragging="true"] { opacity: 0.45; }
-/* A card arriving in its column comes in as new things do: a 4px rise and a fade, in 240ms (DIRECTION.md §7). */
-.tm-kb-card { animation: tm-rise var(--t-move) var(--ease-out) both; }
-@media (prefers-reduced-motion: reduce) { .tm-kb-card { animation: none; } }
-.tm-kb-title { color: var(--ink); font-size: 13px; font-weight: 500; line-height: 18px; text-wrap: pretty; }
-.tm-kb-card[data-status="done"] .tm-kb-title { color: var(--ink-2); }
-.tm-kb-line { display: -webkit-box; overflow: hidden; color: var(--text-muted); font-size: 12px; line-height: 16px; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
-.tm-kb-card[data-status="blocked"] .tm-kb-line { color: var(--ink-2); }
-.tm-kb-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 20px; margin-top: 2px; }
+
 .tm-kb-check { color: var(--text-muted); font-size: 12px; line-height: 16px; }
 .tm-kb-check.ok { color: var(--green); }
 .tm-kb-check.bad { color: var(--red); }
-.tm-kb-link { padding: 0; border: 0; background: none; color: var(--text-muted); font: inherit; font-size: 12px; font-weight: 500; cursor: pointer; transition: color var(--t-hover) var(--ease-out); }
-.tm-kb-link:hover { color: var(--ink); }
-.tm-kb-time { margin-left: auto; color: var(--text-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .tm-kb-more { display: grid; flex: none; place-items: center; width: 22px; height: 22px; margin: -3px -5px 0 auto; border: 0; border-radius: var(--r-sm); background: none; color: var(--text-muted); cursor: pointer; opacity: 0; transition: opacity var(--t-hover) var(--ease-out); }
 .tm-kb-card:is(:hover, :focus-within) .tm-kb-more, .tm-kb-more:focus-visible { opacity: 1; }
 @media (hover: none) { .tm-kb-more { opacity: 1; } }
-.tm-kb-top { display: flex; align-items: flex-start; gap: 6px; }
-.tm-kb-top .tm-kb-title { flex: 1; min-width: 0; }
-.tm-kb-foot:empty { display: none; }
 .tm-kb-more:hover { background: var(--hover); color: var(--ink); }
-/* Narrow: no swimlanes across, each teammate's stages one under another. */
-@media (max-width: 860px) {
-  .tm-kb-row.tm-kb-head { display: none; }
-  .tm-kb-row { grid-template-columns: 1fr; }
-  .tm-kb-cell:empty { display: none; }
-  .tm-kb-cell::before { content: attr(aria-label); padding: 2px 2px 0; color: var(--text-muted); font-size: 12px; font-weight: 500; }
-}
 
 /* The morning brief and "Since you left": a tray, a teammate a row, each line a press from where it was said. */
 /* The brief and "Since you left": a work product, so a card (--surface, a hairline, 12px), its teammates as rows on it. */
@@ -708,8 +596,6 @@ html .tm-row[data-active="true"] { background: var(--sel-bg, var(--hover-strong)
 .tm-proposed-text b { color: var(--ink); font-weight: 600; }
 .tm-proposed-acts { display: flex; gap: 6px; }
 
-/* The dialog's roles to start from, and its Access choices. */
-.tm-templates { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .tm-templates-label { margin-right: 2px; color: var(--text-muted); font-size: 12px; }
 .tm-template { height: 26px; padding: 0 10px; border: 1px solid var(--border); border-radius: var(--r-sm, 6px); background: none; color: var(--ink-2); font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; transition: background-color 120ms ease, border-color 120ms ease; }
 .tm-template:hover { background: var(--hover); color: var(--ink); }
@@ -751,26 +637,7 @@ html .tm-row[data-active="true"] { background: var(--sel-bg, var(--hover-strong)
 .tm-page .tm-head-role { max-width: 64ch; margin-top: 2px; }
 .tm-head-role.clamped { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; }
 .tm-head-more, .tm-link { display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; padding: 0; border: 0; background: none; color: var(--ink); font: inherit; font-size: 13px; font-weight: 600; text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--ink) 35%, transparent); text-underline-offset: 3px; cursor: pointer; }
-/* The properties: one quiet row of "label value" pairs in meta size (Arun, 2026-10-29: "so clean and beautiful…"; DIRECTION.md
-   §9.3, after Linear's agent properties). The provider glyph is said here, once. Access is a press to Settings, drawn as text. */
-.tm-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 20px; margin: 10px 0 0; }
-.tm-facts > div { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.tm-facts dt { color: var(--text-muted); font-size: 12px; font-weight: 400; line-height: 20px; }
-.tm-facts dd { display: inline-flex; align-items: center; gap: 5px; margin: 0; color: var(--ink-2); font-size: 12px; line-height: 20px; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.tm-fact-btn { display: inline-flex; align-items: center; gap: 4px; height: 20px; margin: 0 -4px; padding: 0 4px; border: 0; border-radius: var(--r-sm); background: none; color: var(--ink-2); font: inherit; font-size: 12px; font-weight: 400; cursor: pointer; transition: background-color var(--t-hover) var(--ease-out), color var(--t-hover) var(--ease-out); }
-.tm-fact-btn:hover { background: var(--hover); color: var(--ink); }
-.tm-fact-btn svg { color: var(--text-muted); }
 .tm-head-held { margin: 6px 0 0; color: var(--mate-limited); font-size: 13px; }
-.tm-page .tm-head-where { align-items: center; gap: 4px 6px; margin-top: 6px; }
-.tm-where-label { margin-right: 0; color: var(--text-muted); font-size: 12px; font-weight: 400; }
-/* What is a place (a folder) reads as text with a mark; what does something (add) is a dashed button. */
-/* Where they work, in the same meta row's voice: a folder is text with its mark, its × there on hover; adding one is a quiet +. */
-.tm-page .tm-head-where .tm-chip { height: 22px; padding: 0 4px; border: 0; border-radius: var(--r-sm); background: none; color: var(--ink-2); }
-.tm-page .tm-head-where .tm-chip > b { color: var(--ink-2); font-weight: 400; }
-.tm-page .tm-head-where .tm-chip > button { opacity: var(--tm-chip-x, 0); transition: opacity var(--t-hover) var(--ease-out); }
-.tm-page .tm-head-where .tm-chip:is(:hover, :focus-within) { --tm-chip-x: 1; }
-.tm-page .tm-head-where .tm-chip.add { padding: 0 6px 0 4px; color: var(--text-muted); }
-.tm-page .tm-head-where .tm-chip.add:hover { background: var(--hover); color: var(--ink); }
 .tm-page .tm-chip.own { gap: 5px; color: var(--ink-2); }
 .tm-chip.own small { color: var(--text-muted); font-size: 12px; }
 /* Plain text tabs, the one you are on underlined (DIRECTION.md §9.3). */
@@ -807,11 +674,8 @@ html .tm-row[data-active="true"] { background: var(--sel-bg, var(--hover-strong)
 .tm-memory-head p { flex: 1; margin: 0; color: var(--ink-2); font-size: 13px; line-height: 1.5; text-wrap: pretty; }
 .tm-memory-head .tm-sub { flex: none; }
 .tm-note .tm-link { margin-left: auto; }
-/* Loading: quiet bars in the tray's colour, still for reduced motion. */
-.tm-skel { display: flex; flex-direction: column; gap: 10px; padding: 14px 6px; }
-.tm-skel span { display: block; height: 12px; border-radius: var(--r-sm); background: linear-gradient(90deg, var(--hover) 0%, var(--hover-strong, var(--hover)) 50%, var(--hover) 100%); background-size: 200% 100%; animation: tm-skel 1.4s ease-in-out infinite; }
 @keyframes tm-skel { from { background-position: 100% 0; } to { background-position: -100% 0; } }
-@media (prefers-reduced-motion: reduce) { .tm-skel span { animation: none; } }
+
 @media (max-width: 600px) {
   .tm-page .tm-head { gap: 12px; }
   .tm-memory-head { flex-direction: column; align-items: flex-start; gap: 4px; }
@@ -826,7 +690,6 @@ html .tm-row[data-active="true"] { background: var(--sel-bg, var(--hover-strong)
 .tm-queued-acts .link-btn { font-size: 12px; }
 .tm-home-acts { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 .tm-home-acts .tm-starter { margin: 0; }
-.tm-home p.tm-home-note { margin-top: 4px; color: var(--text-muted); font-size: 12px; line-height: 16px; text-wrap: balance; }
 
 /* Before anything is said in the Team room: who leads, and a first goal to start from. */
 .tm-first { display: flex; flex-direction: column; gap: 10px; padding: 0; border: 0; border-radius: 0; }
@@ -840,7 +703,6 @@ html .tm-row[data-active="true"] { background: var(--sel-bg, var(--hover-strong)
 .tm-daybreak::before, .tm-daybreak::after { content: ""; flex: 1; height: 1px; background: var(--border); }
 .tm-brief-room { color: var(--faint); }
 .tm-brief-why { color: var(--text-muted); }
-.tm-kb-from { color: var(--faint); font-size: 12px; }
 
 /* The thread docks at the right as a side panel: under any dialog (z 50), and never pushing another panel aside. With the
    session's side panel open it takes that panel's place on top of it, rather than shoving it and the chat left (Arun, 2026-10-28:
@@ -928,10 +790,6 @@ html .tm-row[data-active="true"] { background: var(--sel-bg, var(--hover-strong)
 .tm-room-intro-who { color: var(--ink); font-size: 16px; font-weight: 600; line-height: 22px; letter-spacing: -.01em; }
 .tm-room-intro-for { margin: 0; color: var(--ink-2); font-size: 14px; line-height: 22px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .tm-room-intro-for.muted { color: var(--text-muted); }
-.tm-board-empty { width: 280px; }
-.tm-board-empty-text { margin: 0; padding: 2px 10px 10px; color: var(--ink-2); font-size: 13px; line-height: 1.5; text-wrap: pretty; }
-/* "3 working" after the header's faces: meta, tabular (2026-10-29 direction §8). */
-.tm-faces-n { margin-left: 6px; color: var(--text-muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* A room's row: up to three of its teammates' faces packed in one fixed 28px slot, the size of a teammate's face, so its title
    lines up with theirs and nothing moves as the crew grows (audit CREW-27, 2026-11-04). Each later face sits on a collar of the
    ground, so it reads cleanly over the one before it. */
@@ -947,7 +805,6 @@ html .tm-row[data-active="true"] { background: var(--sel-bg, var(--hover-strong)
 .tm-row:hover .tm-room-face .pr { --pr-ground: var(--hover); }
 .tm-row[data-active="true"] .tm-room-face .pr { --pr-ground: var(--hover-strong); }
 .sb-new > .dass-kbd, .sb-new .dass-kbd { flex: none; }
-.tm-tray-needs .tm-count { color: var(--amber); font-weight: 500; }
 
 /* ══ Crew, redesigned (Arun, 2026-10-29: "so clean and beautiful really with a clear direction in design language"; DIRECTION.md
    §8 and §9.1, 9.3, 9.4, 9.9) ══════════════════════════════════════════════════════════════════════════════════════════════════
@@ -1044,7 +901,6 @@ html .tm-row[data-active="true"] { background: var(--sel-bg, var(--hover-strong)
 .tt-gist { margin: 0; color: var(--ink); font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; }
 .tt-gist > .tt-more { margin: 0 0 0 2px; }
 .tt-body > .tt-more { align-self: flex-start; }
-
 
 /* Budget and hours (TeammateBudget.tsx): a label column wide enough never to wrap, Friday's own controls on one line each. */
 .tm-budget .tb-row { display: grid; grid-template-columns: 112px minmax(0, 1fr); column-gap: 14px; row-gap: 6px; align-items: center; padding: 6px 0; }
@@ -1251,11 +1107,6 @@ html.dark .tm-budget .tb-seg button.on { background: color-mix(in srgb, var(--in
 .tp-text { display: flex; flex: 1; flex-direction: column; gap: 2px; min-width: 0; }
 .tp-text b { font-size: 13px; font-weight: 500; line-height: 18px; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .tp-card[data-open] .tp-text b { display: block; -webkit-line-clamp: unset; }
-.tp-word { color: var(--text-muted); font-size: 13px; line-height: 18px; }
-.tp-card[data-tone="done"] .tp-word { color: var(--green); }
-.tp-card[data-tone="reported"] .tp-word { color: var(--text-muted); }
-.tp-card[data-tone="needs"] .tp-word { color: var(--amber); }
-.tp-card[data-tone="work"] .tp-word { color: var(--ink-2); }
 .tp-chev { flex: none; width: 15px; height: 15px; margin-top: 2px; color: var(--text-muted); }
 .tp-more { display: flex; flex-direction: column; gap: 10px; padding: 2px 12px 12px 46px; }
 .tp-ask { margin: 0; color: var(--ink-2); font-size: 13px; line-height: 18px; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -1396,11 +1247,8 @@ html.dark .tm-budget .tb-seg button.on { background: color-mix(in srgb, var(--in
 .msd-look .nag-shapes { flex-wrap: wrap; justify-content: center; max-width: 100%; margin: 2px 0; }
 
 .msd { display: flex; flex-direction: column; gap: 12px; }
-.msd-card { overflow: visible; }
-.msd-card .tp-card-head { align-items: center; }
 /* What a category is set to now, one quiet line under its name (the plan card's own, TeamPlan in Friday Teams). */
 .tp-now { overflow: hidden; color: var(--text-muted); font-size: 12px; line-height: 17px; text-overflow: ellipsis; white-space: nowrap; }
-.msd-card .tp-now { white-space: nowrap; }
 /* Just "Back", its highlight its own size (Arun, 2026-11-13: "the hover highlight shouldnt be full width ... say back"). */
 .msd-back { display: inline-flex; align-items: center; gap: 4px; min-width: 0; margin-left: -6px; padding: 2px 6px 2px 2px; border: 0; border-radius: var(--r-sm); background: none; color: var(--ink); cursor: pointer; }
 .msd-back:hover { background: var(--hover); }
@@ -1463,9 +1311,6 @@ html.dark .tm-budget .tb-seg button.on { background: color-mix(in srgb, var(--in
 .nag-card > span { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .nag-card b { font-size: 14px; font-weight: 600; }
 .nag-card small { display: -webkit-box; overflow: hidden; color: var(--text-muted); font-size: 13px; line-height: 1.45; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
-/* The starter crew's button under its words. */
-.nag-card-crew { flex-direction: column; align-items: flex-start; justify-content: space-between; gap: 10px; cursor: default; }
-.nag-card-crew:hover { background: var(--card, var(--bg)); }
 @media (max-width: 640px) { .nag-shapes { flex-wrap: wrap; margin-left: 0; margin-right: 0; } }
 @media (max-width: 480px) { .nag-colours { grid-template-columns: repeat(8, 20px); gap: 10px; } .nag-colour { width: 20px; height: 20px; } }
 
@@ -1498,34 +1343,8 @@ html.dark .tm-budget .tb-seg button.on { background: color-mix(in srgb, var(--in
 .tp-dots-more { color: var(--text-muted); font-size: 10px; }
 @media (prefers-reduced-motion: reduce) { .tp-state[data-tone="work"] i, .tp-dot-face[data-tone="work"] { animation: none; } }
 
-/* A crew mate's threads under its name (TeammatePage.tsx MateThreads): Main, its newest threads, New thread. Selection is a fill,
-   as the sidebar's is; a thread at work has a green dot. */
-.tm-threads { display: flex; align-items: center; gap: 4px; margin: 10px 0 0; overflow-x: auto; scrollbar-width: none; }
-.tm-threads::-webkit-scrollbar { display: none; }
-.tm-thread { display: inline-flex; flex: none; align-items: center; gap: 6px; height: 28px; max-width: 200px; padding: 0 10px; border: 0; border-radius: var(--r-md); background: none; color: var(--text-muted); font: 13px/16px var(--font); cursor: pointer; transition: background-color var(--t-hover) var(--ease-out), color var(--t-hover) var(--ease-out); }
-.tm-thread:hover { background: var(--hover); color: var(--ink-2); }
-.tm-thread:focus-visible { outline: 2px solid var(--ink-2); outline-offset: -2px; }
-.tm-thread[aria-current="page"] { background: var(--surface-selected, var(--hover-strong)); color: var(--ink); font-weight: 500; cursor: default; }
-.tm-thread-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tm-thread-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--green); }
-.tm-thread-more { color: var(--text-muted); }
-.tm-thread-new { gap: 4px; padding: 0 9px 0 7px; color: var(--ink-2); }
-.tm-thread-new svg { width: 14px; height: 14px; }
-.tm-thread-new[aria-busy] { opacity: 0.6; cursor: progress; }
-
-
 /* A crew mate's chat's title in the window's header (TeammatePage.tsx MateTitle): face, name, and the thread as a menu. */
 .mt-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.mt-face { display: inline-flex; flex: none; line-height: 0; }
-.mt-title .mt-name { flex: none; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mt-sep { flex: none; width: 14px; height: 14px; margin: 0 -3px; color: var(--text-muted); }
-.mt-thread { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 320px; height: 28px; padding: 0 6px 0 8px; border: 0; border-radius: var(--r-md); background: none; color: var(--ink-2); font: 500 14px/18px var(--font); cursor: pointer; -webkit-app-region: no-drag; transition: background-color var(--t-hover) var(--ease-out), color var(--t-hover) var(--ease-out); }
-.mt-thread:hover, .mt-thread.on { background: var(--hover); color: var(--ink); }
-.mt-thread:focus-visible { outline: 2px solid var(--ink-2); outline-offset: -2px; }
-.mt-thread-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mt-thread-caret { flex: none; width: 14px; height: 14px; color: var(--text-muted); }
-.mt-new svg { width: 17px; height: 17px; }
-.mt-new[aria-busy] { opacity: 0.6; cursor: progress; }
 
 /* An empty crew mate chat: who you're talking to and how to begin (MateHello). */
 .mt-hello { display: flex; flex-direction: column; align-items: center; gap: 6px; margin: 12vh auto 0; max-width: 420px; text-align: center; }
@@ -1604,6 +1423,9 @@ button.mt-tab { padding: 0 10px; border: 0; background: none; cursor: pointer; }
 .rt { display: flex; flex-direction: column; gap: 14px; }
 .rt-head { display: flex; align-items: center; gap: 10px; }
 .rt-head p { flex: 1; margin: 0; color: var(--ink-2); font-size: 13px; line-height: 19px; }
+/* Teach and New routine beside the line would squeeze it to a few words a row: the buttons drop under it, to the right, when they don't fit. */
+.rt > .rt-head { flex-wrap: wrap; justify-content: flex-end; }
+.rt > .rt-head p { flex: 1 1 320px; }
 .rt-list { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .rt-card { display: flex; align-items: center; gap: 8px; padding: 4px 10px 4px 4px; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--card); transition: border-color var(--t-hover) var(--ease-out); }
 .rt-card:hover { border-color: var(--border-strong); }
@@ -1643,18 +1465,6 @@ button.mt-tab { padding: 0 10px; border: 0; background: none; cursor: pointer; }
 .rt-chip:hover { border-color: var(--border-strong); color: var(--ink); }
 .rt-chip[aria-checked="true"], .rt-chip[aria-pressed="true"] { border-color: var(--ink); background: var(--ink); color: var(--bg); }
 .rt-day { width: 34px; min-width: 34px; padding: 0; }
-.rt-time { display: inline-flex; align-self: flex-start; align-items: center; gap: 4px; padding: 4px 6px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--card); }
-.rt-spin { display: inline-flex; flex-direction: column; align-items: center; }
-.rt-spin-btn { display: grid; place-items: center; width: 34px; height: 16px; padding: 0; border: 0; border-radius: var(--r-sm); background: none; color: var(--text-muted); cursor: pointer; }
-.rt-spin-btn:hover { background: var(--hover); color: var(--ink); }
-.rt-spin-btn svg { width: 13px; height: 13px; }
-.rt-spin-v { display: grid; place-items: center; width: 34px; height: 26px; border-radius: var(--r-sm); color: var(--ink); font: 600 16px/1 var(--font); font-variant-numeric: tabular-nums; cursor: ns-resize; outline: none; }
-.rt-spin-v:focus-visible { background: var(--hover); box-shadow: 0 0 0 2px var(--ink-2); }
-.rt-colon { color: var(--text-muted); font: 600 16px/1 var(--font); }
-.rt-ampm { display: inline-flex; flex-direction: column; gap: 2px; margin-left: 6px; padding: 2px; border-radius: var(--r-md); background: var(--hover); }
-.rt-ampm-opt { height: 20px; padding: 0 8px; border: 0; border-radius: var(--r-sm); background: none; color: var(--text-muted); font: 600 12px var(--font); cursor: pointer; }
-.rt-ampm-opt[aria-checked="true"] { background: var(--card); color: var(--ink); box-shadow: 0 0 0 1px var(--border); }
-.rt-next { color: var(--text-muted); font-size: 12px; line-height: 16px; }
 .rt-toggle { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--card); }
 .rt-toggle > span { display: flex; flex: 1; flex-direction: column; gap: 2px; min-width: 0; }
 .rt-toggle b { color: var(--ink); font-size: 13px; font-weight: 500; }
@@ -1669,8 +1479,6 @@ button.mt-tab { padding: 0 10px; border: 0; background: none; cursor: pointer; }
 .topbar[data-mate] .tb-left, .topbar[data-mate] .tb-title { overflow: visible; }
 .topbar[data-mate] .tb-right { align-self: center; }
 .topbar[data-mate] .mt-title { align-self: stretch; align-items: flex-end; gap: 8px; }
-.topbar[data-mate] .mt-face { margin-bottom: 6px; }
-.topbar[data-mate] .mt-title .mt-name { margin-bottom: 7px; padding: 0; line-height: 20px; }
 .topbar[data-mate] .mt-tabs { align-self: stretch; align-items: flex-end; gap: 0; margin-left: 10px; overflow: visible; min-width: 0; }
 .topbar[data-mate] .mt-tab { position: relative; flex: 0 1 auto; min-width: 64px; max-width: 180px; height: 34px; margin-bottom: -1px; border: 1px solid transparent; border-bottom: 0; border-radius: 9px 9px 0 0; background: none; color: var(--text-muted); font-weight: 400; }
 .topbar[data-mate] button.mt-tab { padding: 0 12px; }
@@ -1700,11 +1508,10 @@ button.mt-tab { padding: 0 10px; border: 0; background: none; cursor: pointer; }
 .nag-crumb { height: 26px; padding: 0 6px; margin-left: -6px; border: 0; border-radius: var(--r-sm); background: none; color: var(--text-muted); font: 500 14px var(--font); letter-spacing: -0.01em; cursor: pointer; transition: color var(--t-hover) var(--ease-out), background-color var(--t-hover) var(--ease-out); }
 .nag-crumb:hover { color: var(--ink); background: var(--hover); }
 .nag-crumb-sep { flex: none; width: 14px; height: 14px; color: var(--ink-3); }
-.nag-head-sub { overflow: hidden; margin-left: 4px; color: var(--text-muted); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
 .nag-cancel { display: inline-flex; flex: none; align-items: center; gap: 6px; height: 28px; margin-left: auto; padding: 0 11px 0 9px; border: 1px solid var(--border-strong); border-radius: var(--r-md); background: transparent; color: var(--ink); font: 500 13px var(--font); cursor: pointer; transition: background-color var(--t-hover) var(--ease-out); }
 .nag-cancel svg { width: 13px; height: 13px; color: var(--ink-3); }
 .nag-cancel:hover { background: var(--hover); }
-@media (max-width: 640px) { .nag-head { margin: 0 -16px 20px; padding: 0 14px; } .nag-head-sub { display: none; } }
+@media (max-width: 640px) { .nag-head { margin: 0 -16px 20px; padding: 0 14px; } }
 .nag-acts { margin-top: 8px; }
 .nag-acts button { min-width: 132px; }
 
@@ -1806,7 +1613,6 @@ button.mt-tab { padding: 0 10px; border: 0; background: none; cursor: pointer; }
 .cw-dots i:nth-child(3) { animation-delay: .3s; }
 @keyframes cw-bounce { 0%, 60%, 100% { transform: translateY(0); opacity: .5; } 30% { transform: translateY(-3px); opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .cw-dots i { animation: none; } }
-.cw-body { display: flex; flex-direction: column; gap: 12px; padding: 6px 12px 10px; border-top: 1px solid var(--border); }
 .cw-go { display: inline-flex; align-items: center; gap: 2px; align-self: stretch; height: 32px; padding: 0 12px; border: 0; border-top: 1px solid var(--border); background: none; color: var(--text-muted); font: 500 12px var(--font); text-align: left; cursor: pointer; }
 .cw-go:hover { background: var(--hover); color: var(--ink); }
 .cw-go svg { width: 13px; height: 13px; }
@@ -2043,13 +1849,8 @@ html.reduce-motion :is(.tm-face.tm-dozing, .tm-zz i) { animation: none !importan
 /* A crew mate typing (Teammates.tsx TypingRow): its face, its name, and a bubble of three dots rising in turn, in its own colour. */
 .ct-face { padding: 0; border: 0; cursor: pointer; }
 .ct-face:focus-visible { outline: 2px solid var(--ink-2); outline-offset: 2px; border-radius: 50%; }
-.ct-bubble { display: inline-flex; align-self: flex-start; align-items: center; gap: 4px; height: 34px; padding: 0 14px; border-radius: 4px 16px 16px 16px; background: var(--hover); box-shadow: inset 0 0 0 1px var(--border); }
-.ct-bubble > i { width: 6px; height: 6px; border-radius: 50%; background: color-mix(in srgb, var(--who, var(--ink-3)) 70%, var(--ink-3)); animation: ct-dot 1.2s ease-in-out infinite; }
-.ct-bubble > i:nth-child(2) { animation-delay: 0.15s; }
-.ct-bubble > i:nth-child(3) { animation-delay: 0.3s; }
 @keyframes ct-dot { 0%, 60%, 100% { transform: translateY(0); opacity: 0.45; } 30% { transform: translateY(-3px); opacity: 1; } }
 @media (prefers-reduced-motion: reduce) {
-  .ct-bubble > i { animation: ct-fade 1.6s ease-in-out infinite; }
   @keyframes ct-fade { 0%, 100% { opacity: 0.4; } 50% { opacity: 1; } }
 }
 
@@ -2157,7 +1958,6 @@ html.reduce-motion :is(.tm-face.tm-dozing, .tm-zz i) { animation: none !importan
 html.dark :is(.nag-page, .tm-room-dialog) { --nag-ring: var(--aui-shadow-card, 0 0 0 1px var(--border)), 0 1px 2px rgb(0 0 0 / .4); --nag-ring-hover: 0 0 0 1px var(--border-strong), 0 2px 6px -2px rgb(0 0 0 / .5); }
 .nag-head h1 { font-size: 16px; font-weight: 500; line-height: 24px; letter-spacing: 0; }
 .nag-crumb { font-weight: 400; letter-spacing: 0; }
-.nag-head-sub { font-size: 12px; line-height: 16px; color: var(--faint, var(--text-muted)); }
 .nag-cancel { height: 28px; padding: 0 10px 0 8px; border: 0; border-radius: var(--r-sm); background: var(--card); box-shadow: var(--nag-ring); font-size: 13px; font-weight: 500; transition: background-color .15s ease; }
 .nag-cancel svg { width: 16px; height: 16px; }
 .nag-field, .tm-room-dialog .tm-field > span { font-size: 13px; font-weight: 500; line-height: 20px; }
@@ -2194,6 +1994,124 @@ html.glass :is(.nag-card, .nag-row) { background: var(--glass-float, var(--card)
 .tm-room-dialog .tm-field > small { font-size: 12px; line-height: 16px; color: var(--faint, var(--text-muted)); }
 
 /* A page, drawing or diagram a crew mate shows (LiveBlock) takes the reply's measure, not its words' width: in a bubble that hugs its
-   words it shrank to a frame's default 300px and stacked its tiles (2026-11-30). The bubble steps back around it. */
-.tm-rsp :is(.rsp-say, .rsp-answer):has(.live-block) { width: min(660px, 100%); }
-.tm-rsp :is(.rsp-say, .rsp-answer):has(> .live-block:only-child, > div > .live-block:only-child) { padding: 0; background: none; box-shadow: none; }
+   words it shrank to a frame's default 300px and stacked its tiles (2026-11-30). The bubble steps back around it. LiveBlock.tsx
+   (markBubble) marks the bubble, in place of ":has(.live-block)" and ":has(> .live-block:only-child, > div > .live-block:only-child)":
+   a :has() on every crew bubble was re-checked on each streamed word. The second rule keeps the old one's weight (0,4,1), so it still
+   wins over crew-talk.css's room bubble (0,4,0). */
+.tm-rsp :is(.rsp-say, .rsp-answer)[data-live] { width: min(660px, 100%); }
+.tm-rsp div:is(.rsp-say, .rsp-answer)[data-live][data-live="only"] { padding: 0; background: none; box-shadow: none; }
+
+/* A crew mate's pill over its chat (Teammates.tsx MatePill; Arun, 2026-12-12): its face, name and how it stands; it opens its profile. */
+.mate-pill { position: absolute; z-index: 20; top: 10px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 7px; height: 34px; padding: 0 12px 0 6px; border: 1px solid var(--border); border-radius: 999px; background: var(--panel); color: var(--ink); font: 500 13.5px/1 var(--font); box-shadow: 0 1px 2px rgb(0 0 0 / .05), 0 4px 12px rgb(0 0 0 / .05); cursor: pointer; transition: background-color var(--t-hover) var(--ease-out); }
+.mate-pill:hover, .mate-pill[aria-pressed="true"] { background: var(--hover); }
+.mate-pill:focus-visible { outline: 2px solid var(--ring, var(--accent)); outline-offset: 2px; }
+.mate-pill-name { font-weight: 600; }
+.mate-pill-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--green); }
+.mate-pill[data-status="working"] .mate-pill-dot { background: var(--accent); }
+.mate-pill[data-status="waiting"] .mate-pill-dot, .mate-pill[data-status="limited"] .mate-pill-dot { background: var(--mate-waiting, var(--amber)); }
+.mate-pill[data-status="offline"] .mate-pill-dot, .mate-pill[data-status="stopped"] .mate-pill-dot { background: var(--ink-4, #b0b0ac); }
+.mate-pill[aria-pressed="true"] .mate-pill .tm-face { flex: none; }
+/* The chat starts below it. */
+.sv-main.with-mate-pill [data-slot="session.feed"] [data-scroll-root] > div { padding-top: 56px; }
+/* What scrolls under the pill fades out before it reaches it, rather than running under it (2026-12-12 sweep). */
+.sv-main.with-mate-pill [data-slot="session.feed"] [data-scroll-root] { -webkit-mask-image: linear-gradient(to bottom, transparent 0, transparent 26px, #000 54px); mask-image: linear-gradient(to bottom, transparent 0, transparent 26px, #000 54px); }
+
+/* The top of a mate's profile (TeammatePage.tsx MateHomeTop; Arun, 2026-12-12): its actions, how far it goes, its week. */
+.mate-pill[data-status="working"] .mate-pill-dot { animation: mate-pill-pulse 1.6s ease-in-out infinite; }
+@keyframes mate-pill-pulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .mate-pill[data-status="working"] .mate-pill-dot { animation: none; } }
+.msd-top { display: flex; flex-direction: column; gap: 10px; }
+.msd-access.segmented { display: flex; width: 100%; }
+.msd-access.segmented > button { flex: 1; }
+.msd-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; padding: 0; border: 0; background: none; cursor: pointer; text-align: left; }
+.msd-stat { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--card); transition: background-color var(--t-hover) var(--ease-out); }
+.msd-stats:hover .msd-stat { background: var(--hover); }
+.msd-stat b { color: var(--ink); font: 600 17px/20px var(--font); }
+.msd-stat i { color: var(--text-muted); font: 400 12px/16px var(--font); font-style: normal; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.msd-switch-row { display: flex; align-items: center; gap: 10px; min-height: 38px; padding: 0 12px; font: 13px/18px var(--font); color: var(--ink); }
+.msd-switch-row .msd-row-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.msd-rows > li.msd-meter { height: 6px; margin: 0 12px 12px; border: 0; border-radius: 3px; background: var(--hover); overflow: hidden; }
+.msd-meter > span { display: block; height: 100%; border-radius: 3px; background: var(--green); }
+/* Its face and name centred at the top, as the approved mock (2026-12-12). */
+.msd-mate .msd-id { flex-direction: column; gap: 4px; padding: 14px 12px 12px; border: 0; background: none; text-align: center; }
+.msd-mate .msd-id-face { width: 76px; height: 76px; }
+.msd-mate .msd-id-text { align-items: center; width: 100%; }
+.msd-mate .msd-id-name { margin-left: 0; text-align: center; font-size: 18px; }
+.msd-mate .msd-id-line { justify-content: center; font-size: 13px; }
+/* In dark, the characters' near-black outline melts into the page: a faint light rim keeps their shape (2026-12-12 sweep). */
+/* Full access's rules under the switch (TeammatePage.tsx MateHomeTop; the approved "How it works" mock, 2026-12-12). */
+.msd-rules { display: flex; flex-direction: column; gap: 6px; }
+.msd-lock-row .msd-lock { width: 14px; height: 14px; flex: none; color: var(--ink); }
+.msd-lock-row[data-open] .msd-lock { color: var(--text-muted); }
+.msd-lock-row > button { margin-right: -6px; }
+/* Your rules, in the person's words (crew-access.ts; the approved modes mock): a row each, removed with its ×, added inline. */
+.msd-own-rule .msd-row-label { white-space: normal; }
+.msd-add-rule { color: var(--text-muted); }
+.msd-add-rule svg { width: 15px; height: 15px; flex: none; }
+.msd-rule-input { flex: 1; min-width: 0; height: 28px; padding: 0 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--ink); font: 13px/18px var(--font); }
+.msd-rule-input:focus { outline: none; border-color: var(--ink-3); }
+/* A room's head, as the v4 group chat mock: the faces stacked and overlapping before its name, the room's Auto / Full access at the end. */
+.tm-faces[data-stack] { order: -1; gap: 0; margin: 0 10px 0 0; }
+.tm-faces[data-stack] .tm-faces-one { width: 26px; height: 28px; }
+.tm-faces[data-stack] .tm-faces-one + .tm-faces-one { margin-left: -8px; }
+.tm-faces[data-stack] .tm-faces-one:hover, .tm-faces[data-stack] .tm-faces-one[data-on="true"] { z-index: 1; }
+.tm-room-access { margin-left: auto; flex: none; }
+/* A room's pill: its mates' faces stacked, overlapping, as in its head (RoomPill). */
+.room-pill-faces { display: flex; flex: none; }
+.room-pill-faces > * + * { margin-left: -7px; }
+
+/* A routine's state and its Run history (MateRoutines.tsx; spec 28, behaviour 6; mock 05). */
+.rt-card-next.rt-run { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.rt-card-next.rt-run > span:last-child { color: var(--text-muted); }
+.rt-card[data-open] { border-color: var(--border-strong); }
+.rt-st { display: inline-flex; align-items: center; height: 18px; padding: 0 6px; border-radius: 5px; background: var(--hover); color: var(--text-muted); font: 500 12px/16px var(--font); white-space: nowrap; }
+.rt-st.is-succeeded { background: color-mix(in srgb, var(--green) 14%, transparent); color: var(--green); }
+.rt-st.is-failed { background: color-mix(in srgb, var(--red) 14%, transparent); color: var(--red); }
+.rt-st.is-running { background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); }
+.rt-icon:disabled { opacity: .4; cursor: default; }
+.rt-hist { border: 1px solid var(--border); border-radius: calc(var(--r-md) + 2px); background: var(--card); overflow: hidden; }
+.rt-hist-head { display: flex; align-items: center; gap: 8px; padding: 10px 12px; }
+.rt-hist-head h4 { flex: 1; min-width: 0; margin: 0; overflow: hidden; color: var(--ink); font: 500 13px/20px var(--font); text-overflow: ellipsis; white-space: nowrap; }
+.rt-hist-list { margin: 0; padding: 0; border-top: 1px solid var(--border); list-style: none; max-height: 320px; overflow-y: auto; }
+.rt-hist-list > li { display: grid; grid-template-columns: 128px 92px minmax(0, 1fr); align-items: center; gap: 10px; min-height: 36px; padding: 8px 12px; }
+.rt-hist-list > li + li { border-top: 1px solid var(--border); }
+.rt-hist-list .rt-st { justify-self: start; }
+.rt-hist-when { color: var(--text-muted); font-size: 12px; line-height: 16px; }
+.rt-hist-what { color: var(--ink-2); font-size: 12px; line-height: 16px; overflow-wrap: anywhere; }
+.rt-hist-none { margin: 0; padding: 10px 12px 12px; border-top: 1px solid var(--border); color: var(--text-muted); font-size: 13px; }
+.rt-say { display: flex; flex-direction: column; gap: 8px; }
+.rt-say-in { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 10px; border-radius: var(--r-md); box-shadow: inset 0 0 0 1px var(--border-strong); background: var(--bg); color: var(--text-muted); }
+.rt-say-in:focus-within { box-shadow: inset 0 0 0 1.5px var(--accent); }
+.rt-say-in input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: 0; background: none; color: var(--ink); font: 13px var(--font); }
+.rt-say-out { display: flex; align-items: flex-start; gap: 6px; margin: 0; color: var(--ink-2); font-size: 12.5px; line-height: 18px; }
+.rt-say-out svg { margin-top: 2px; color: var(--green); }
+.rt-say-out.is-ask { color: var(--ink-2); }
+@media (max-width: 480px) { .rt-hist-list > li { grid-template-columns: minmax(0, 1fr) auto; } .rt-hist-what { grid-column: 1 / -1; } }
+
+/* What reaches the phone (MateSpeaks.tsx; mock 08): rows in the access options' own type, one switch at the foot. */
+.tm-phone { display: flex; flex-direction: column; gap: 8px; }
+.tm-phone-h { margin: 0; padding: 0 2px; font: 500 13px/18px var(--font); color: var(--ink); }
+.tm-phone-list { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; border-radius: calc(var(--r-md) + 2px); background: var(--card); box-shadow: inset 0 0 0 1px var(--border); overflow: hidden; }
+.tm-phone-row { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 8px 12px; }
+.tm-phone-row + .tm-phone-row { border-top: 1px solid var(--border); }
+.tm-phone-tile { display: grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: var(--r-md); background: var(--hover); box-shadow: inset 0 0 0 1px var(--border); color: var(--ink-2); }
+.tm-phone-tile svg { width: 15px; height: 15px; }
+.tm-phone-sw { display: flex; flex: 1; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; cursor: pointer; }
+
+/* New agent from one sentence (TeammateForm.tsx): the job's box first, what it gets from its words under it, then its face and
+   name as one line with More for the rest. */
+.nag-job textarea[data-slot="textarea"] { min-height: 84px; font-size: 14px; line-height: 21px; }
+.nag-job > span { color: var(--ink); font-size: 14px; }
+.nag-plan { display: flex; flex-wrap: wrap; gap: 6px; margin: -2px 0 0; }
+.nag-plan-item { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px 0 4px; border-radius: 999px; background: var(--card); box-shadow: var(--nag-ring); color: var(--ink-2); font-size: 12px; font-weight: 500; white-space: nowrap; }
+.nag-plan-item > svg { margin-left: 2px; color: var(--ink-3); }
+.nag-plan-item .mdir-mark { border-radius: 999px; }
+.nag-plan-item[data-off] { color: var(--text-muted); }
+.nag-who { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 6px 0 8px; border-radius: var(--r-md); box-shadow: var(--nag-ring); background: var(--card); }
+.nag-who-name { flex: 1; min-width: 0; overflow: hidden; color: var(--ink); font-size: 13px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.nag-more-btn { display: inline-flex; flex: none; align-items: center; gap: 4px; height: 28px; padding: 0 8px 0 10px; border: 0; border-radius: var(--r-sm); background: none; color: var(--text-muted); font: 500 13px var(--font); cursor: pointer; transition: background-color .15s ease, color .15s ease; }
+.nag-more-btn:hover { background: var(--hover); color: var(--ink); }
+.nag-more-btn svg { transition: transform .18s ease; }
+.nag-more-btn[aria-expanded="true"] svg { transform: rotate(180deg); }
+.nag-extra { display: flex; flex-direction: column; gap: 12px; padding-top: 2px; }
+.nag-plan-off { color: var(--ink-3); font-weight: 400; }

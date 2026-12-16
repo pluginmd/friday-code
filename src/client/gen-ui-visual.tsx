@@ -145,7 +145,7 @@ function DocBody({ text, abs, sid, invite, size }: { text: string; abs: string; 
     <div className={`vz-doc vz-${size}`}>
       <article className="work-prose">
         <DocCtx.Provider value={links}>
-          <Streamdown mode="static" parseIncompleteMarkdown={false} controls={false} components={DOC_PARTS}>
+          <Streamdown mode="static" parseIncompleteMarkdown={false} controls={false} tableMaxHeight="none" components={DOC_PARTS}>
             {size === "tile" ? text.slice(0, 1200) : text}
           </Streamdown>
         </DocCtx.Provider>

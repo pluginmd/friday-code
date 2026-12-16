@@ -1,6 +1,7 @@
 import type { MeshResult } from "./agent-mesh.js";
 import { MCP_CATALOG } from "./client/mcp-catalog.js";
-import { APP_ASKED, appsNote, APP_LEVELS, findApp, LEVEL_LABEL, toolLevel, within, type AppLevel, type MateApps, type ToolHint } from "./mate-apps.js";
+import { APP_ASKED, APP_MISSING, appsNote, APP_LEVELS, findApp, LEVEL_LABEL, toolLevel, within, type AppLevel, type MateApps, type ToolHint } from "./mate-apps.js";
+import { entryFor } from "./mate-setup.js";
 import { readStore, type Connection } from "./runner/connections.js";
 import type { Teammate } from "./teammates.js";
 
@@ -19,10 +20,15 @@ const catalogName = (id: string) => MCP_CATALOG.find((e) => e.id === id)?.name;
 export async function appsLineFor(apps: MateApps | undefined): Promise<string> {
   if (!apps) return "";
   const servers = (await readStore().catch(() => ({ servers: [] as Connection[] }))).servers;
-  return appsNote(apps, (id) => {
-    const c = servers.find((s) => s.id === id && s.enabled);
-    return c ? `${appLabel(c)} [as ${c.name}]` : null;
-  });
+  const here = servers.filter((s) => s.enabled && !apps[s.id]).map(appLabel);
+  return appsNote(
+    apps,
+    (id) => {
+      const c = servers.find((s) => s.id === id && s.enabled);
+      return c ? `${appLabel(c)} [as ${c.name}]` : null;
+    },
+    here,
+  );
 }
 
 /**
@@ -61,7 +67,11 @@ export async function requestApp(t: Teammate | null, args: Record<string, unknow
   const c = findApp(servers, asked, catalogName);
   if (!c) {
     const here = servers.map(appLabel);
-    return { output: `${asked} isn't connected on this computer${here.length ? ` (connected: ${here.join(", ")})` : ""}. Tell the person you need it and why: they connect it on the MCP servers page, then you can ask again.`, isError: true };
+    // One in the directory: a card in its chat with Connect, the sign-in opening in place (client/mate-apps.tsx). Given at the
+    // level asked once it's connected and the person allows it.
+    const entry = entryFor(MCP_CATALOG, asked);
+    if (entry) return { output: `${APP_MISSING} ${entry.name} isn't connected on this computer yet. The person sees a card in your chat to connect it. End your turn now: their answer comes as your next message.` };
+    return { output: `${asked} isn't connected on this computer${here.length ? ` (connected: ${here.join(", ")})` : ""}. Tell the person you need it and why: they connect it on the Plugins page, then you can ask again.`, isError: true };
   }
   const had = t.apps[c.id];
   if (had && within(level, had.level)) return { output: `You have ${appLabel(c)} at ${LEVEL_LABEL[had.level]} already. Use it.`, isError: true };

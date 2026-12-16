@@ -104,6 +104,10 @@ test("the quiet states: working, paused, offline (unless its computer is linked)
 
 test("plain words for a provider's errors, the short plain ones kept as they are", () => {
   assert.equal(plainError("The folder disconnected."), "the folder disconnected");
+  // A server error and a killed tool are worded from their cause, never as a usage limit (crew audit J-003).
+  assert.equal(plainError('API Error: 500 {"type":"error","error":{"type":"api_error","message":"Internal server error"}}'), "its model's service had a problem");
+  assert.equal(plainError("claude process exited with code 143 (SIGTERM)"), "its tool was shut down before it finished");
+  assert.notEqual(plainError("API Error: 500 Internal server error"), "out of usage");
   assert.equal(saysItAll("The folder disconnected."), true, "nothing more to show behind a toggle");
   assert.equal(plainError("node:internal/modules/cjs/loader:1228\n  throw err;\nError: Cannot find module 'x'"), "its tool didn't start");
   assert.equal(plainError("Error: 529 overloaded_error"), "its model's service had a problem");

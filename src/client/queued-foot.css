@@ -1,0 +1,15 @@
+/* A coding session's message waiting its turn, the chat's newest (plan-queue.tsx QueuedFoot; Arun, 2026-12-16): one quiet line under
+   it, Queued and what it waits for, then Send now and Edit / Take back. Waiting isn't "needs you": no amber, the muted line. */
+.delivery.queued.qd, .feed-item .delivery.queued.qd { flex-wrap: wrap; gap: 6px; min-height: 24px; color: var(--text-muted); }
+.delivery.qd .qd-ico { flex: none; }
+.delivery.qd .qd-words { min-width: 0; }
+.qd-send { flex: none; display: inline-flex; align-items: center; height: 22px; padding: 0 9px; border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); border-radius: var(--r-pill); background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--accent); font: 500 12px/1 var(--font); cursor: pointer; transition: background .12s, border-color .12s; }
+.qd-send:hover:not(:disabled) { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.qd-send:disabled { opacity: .6; cursor: default; }
+.qd-send:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.qd-tools { display: inline-flex; gap: 0; }
+.qd-tools .icon-btn.tiny { width: 22px; height: 22px; color: var(--text-muted); }
+.qd-tools .icon-btn.tiny:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
+/* The message itself waits: a touch quieter than what was read, so it reads as not yet in. */
+.feed-item:has(.delivery.qd) .msg-bubble { opacity: .78; }
+@media (prefers-reduced-motion: reduce) { .qd-send { transition: none; } }

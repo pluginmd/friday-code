@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { checkStateOf, fixFirstText } from "./check-state.js";
 import { ASK_AGAIN_MS, cleanMission, doneLine, MISSION_PR_TEXT, MISSION_ROUNDS, missionCheckText, missionLive, missionPlanText, missionReport, missionStarts, nextStage, overBudget, planLines, reportDue, REPORTS_KEEP, staged } from "./missions.js";
 import { atOnceOf, branchFor, crewRanked, crewRulesOf, draftOf, planMaxOf, rolePin, triesOf, twinsOn, type CaptainPrefs, type CrewRules } from "./captain-prefs.js";
-import { roleCanon, agentModel, withSpend, DIGEST_HOUR, LOOK_MS, UNSHIPPED_MS, WAITING_MS, dayOf, inQuiet, openAsks, type Notice, keepGoals, goalsAfter, goalLine, sayText, withChat, type Goal, awayLineFor, awayReport, BATCH_MAX, BATCH_MS, IDLE_MS, tidiesIdle, RETRY_MS, RETRY_WINDOW_MS, STUCK_MS, answerText, bigTask, splitsWork, checksWork, clearReady, withMisses, withReady, type ReadyItem, asksWake, batchText, crossoverOf, enqueue, offerOf, readReply, unfinishedOf, wakesLeft, withNotes, countWake, forYouLines, settleForYou, logged, managerBrief, mayWake, nextQueued, saidLine, stepsUp, wakeFor, wakeText, type Manager, type ManagerThread, type ManagerStore, type Wake, pickThreadTool, pickCrewTool, type RankedTool, autonomyOf, doneOf, editTasks, makePlan, newAgent, parsePlan, planSayText, planState, readyTasks, rosterAgent, saveAgent, stationMate, taskBrief, TASK_TRIES, withBlocked, withPlan, type CaptainAgent, type ChatCard, type Plan, type PlanTask, agentAskText, answerOf, captainNow, checkedOf, withReview, ROUNDS_MAX, criteriaOf, verdictOf, provenVerdict, proveText, withTwins, pickOf, pickTwin, withWin, judgeBrief, notesOf, withNotebook, criteriaChecksOf, criterionParts, type ShipHow, clip, liveStatus, planProgress, replanText, reportText, revisePlan, REVISIONS_MAX, toBring, withMerger, type AgentLive, planTurnHard, putAwayOld, retryTask, handTask, skipTask, taskTitle, editPlan } from "./managers.js";
+import { roleCanon, agentModel, withSpend, DIGEST_HOUR, LOOK_MS, UNSHIPPED_MS, WAITING_MS, dayOf, inQuiet, openAsks, type Notice, keepGoals, goalsAfter, goalLine, sayText, withChat, type Goal, awayLineFor, awayReport, BATCH_MAX, BATCH_MS, IDLE_MS, tidiesIdle, RETRY_MS, RETRY_WINDOW_MS, STUCK_MS, answerText, bigTask, splitsWork, checksWork, clearReady, withMisses, withReady, type ReadyItem, asksWake, batchText, crossoverOf, enqueue, offerOf, readReply, unfinishedOf, wakesLeft, withNotes, countWake, forYouLines, settleForYou, logged, managerBrief, mayWake, nextQueued, queuedBatch, queueSplit, saidLine, stepsUp, wakeFor, wakeText, type Manager, type ManagerTask, type ManagerThread, type ManagerStore, type Wake, pickThreadTool, pickCrewTool, type RankedTool, autonomyOf, doneOf, editTasks, makePlan, newAgent, parsePlan, planSayText, planState, readyTasks, rosterAgent, saveAgent, stationMate, taskBrief, TASK_TRIES, withBlocked, withPlan, type CaptainAgent, type ChatCard, type Plan, type PlanTask, agentAskText, answerOf, captainNow, checkedOf, withReview, ROUNDS_MAX, criteriaOf, verdictOf, provenVerdict, proveText, withTwins, pickOf, pickTwin, withWin, judgeBrief, notesOf, withNotebook, criteriaChecksOf, criterionParts, type ShipHow, clip, liveStatus, planProgress, replanText, reportText, revisePlan, REVISIONS_MAX, toBring, withMerger, type AgentLive, planTurnHard, putAwayOld, retryTask, handTask, skipTask, taskTitle, editPlan } from "./managers.js";
 import { isCheckStep } from "./line.js";
 import { intakeDue, intakeSources, takeIn, type IntakeFrom, type IntakeNew } from "./line-intake.js";
 import { editsOf } from "./thread-edits.js";
@@ -71,9 +71,10 @@ export interface Deps {
   /**
    * A big task split into parts (spec 14, Run): a session of the person's in its own copy of the project, its hub planned and
    * approved, its parts started. `split: false` when it couldn't be planned and runs as one thread there instead; null when it
-   * can't be split here at all (no git, say), so it starts as an ordinary thread.
+   * can't be split here at all (no git, say), so it starts as an ordinary thread. With `threads` (queued tasks, queueSplit), those
+   * are its linked threads as they are: nothing is planned.
    */
-  split?: (m: Manager, task: string, me: Me, pick?: { tool: EngineTool; model?: string; why: string; set?: true }) => Promise<{ sid: string; split: boolean; parts?: number; why?: string } | null>;
+  split?: (m: Manager, task: string, me: Me, pick?: { tool: EngineTool; model?: string; why: string; set?: true }, threads?: ReturnType<typeof queueSplit>["threads"]) => Promise<{ sid: string; split: boolean; parts?: number; why?: string } | null>;
   /** The person's Away, while it's on (teammates.ts away): its check-ins say so, and it decides what it can (spec 14: Away). */
   away?: () => Promise<{ until: number; since: number } | null>;
   /** Whether the person has the session open now: an idle thread in front of them is left alone. */
@@ -428,10 +429,52 @@ export function managersRun(d: Deps) {
     const first = plan.tasks.find((x) => x.id === task.judge?.[0]);
     return judgeBrief(m, task, agent, attempts, ask, first?.text ?? "", m.goals?.find((g) => g.id === plan.goal));
   };
+  /**
+   * Queued tasks started together: one session of the person's whose linked threads are the tasks (d.split with them as they are),
+   * its log saying which wait on which and over what file. Null when they can't start that way: they're back first in the queue.
+   */
+  const startTogether = async (m: Manager, batch: ManagerTask[], me: Me): Promise<string | null> => {
+    const pick = await choose(m, batch[0]!.text, me);
+    // Near the limit of the tool they'd run on, one at a time: side by side they'd spend it several times as fast.
+    if (d.nearLimit && pick && (await Promise.resolve(d.nearLimit(pick.tool)).catch(() => false))) return null;
+    // Taken off first, under its lock, so two ends at once never start them twice.
+    const ids = new Set<string>();
+    await d.managers.update(m.id, (cur) => {
+      const here = batch.filter((t) => cur.queue.some((q) => q.id === t.id));
+      if (here.length < 2) return null;
+      for (const t of here) ids.add(t.id);
+      return { ...cur, queue: cur.queue.filter((q) => !ids.has(q.id)) };
+    });
+    const took = batch.filter((t) => ids.has(t.id));
+    if (took.length < 2) return null;
+    const { threads, waits } = queueSplit(took);
+    const title = `${took.length} queued tasks: ${threads.map((t) => t.title).join(" · ")}`.slice(0, 80);
+    // The whole of it, should they have to run as one thread there (the split couldn't start).
+    const text = `${title}\n\nDo each of these:\n${took.map((t) => `- ${t.text}`).join("\n")}`;
+    const r = await d.split!(m, text, me, pick ?? undefined, threads).catch((e: Error) => (say(`[managers] queue split: ${e.message}`), null));
+    if (!r) {
+      await d.managers.update(m.id, (cur) => ({ ...cur, queue: [...took, ...cur.queue.filter((q) => !ids.has(q.id))] }));
+      return null;
+    }
+    for (const goal of new Set(took.flatMap((t) => (t.goal ? [t.goal] : [])))) await attachToGoal(m, { goal, text: took.filter((t) => t.goal === goal).map((t) => t.text).join("; ") }, r.sid);
+    const held = waits.map((w) => `"${w.title}" waits for "${w.after}" (both touch ${w.file})`);
+    const line = r.split ? `Started ${took.length} queued tasks together as linked threads${held.length ? `; ${held.join(", ")}` : ", side by side"}` : `Started ${took.length} queued tasks as one thread (couldn't link them: ${(r.why ?? "no split").slice(0, 120)})`;
+    await d.managers.update(m.id, (cur) => logged(cur, { at: now(), kind: "started", text: `${line}${pick?.tool ? ` on ${TOOL_LABEL[pick.tool] ?? pick.tool}` : ""}`, sid: r.sid }));
+    return r.sid;
+  };
   /** The next queued task started in a session of its own, when its rules allow; the session's id, or null. */
   const startQueued = async (m: Manager): Promise<string | null> => {
     const me = await d.me();
     const running = await runningIn(m, me);
+    // Several ready at once: started together as one group of linked threads, a task that touches a file an earlier one does
+    // waiting for it (queueSplit), brought together as one commit when they're done (Arun, 2026-12-16). One alone runs as before.
+    // A big one first is split into its own parts below, a big one later waits its turn, and Split work off keeps them one at a time.
+    const ready = d.split && splitsWork(m) ? queuedBatch(m, running, now()) : [];
+    const batch = ready[0] && !bigTask(ready[0].text) ? ready.filter((t) => !bigTask(t.text)) : [];
+    if (batch.length > 1) {
+      const sid = await startTogether(m, batch, me);
+      if (sid) return sid;
+    }
     const task = nextQueued(m, running, now());
     if (!task) return null;
     // Taken off first, under its lock, so two ends at once never start it twice.

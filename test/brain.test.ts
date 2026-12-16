@@ -48,6 +48,28 @@ test("the project brain: a briefing puts pinned first, then what the task's word
   assert.equal(briefText("x", [], 3), "");
 });
 
+test("the project brain: a later turn hears only lessons on its own task, a few at most, however often the rest were used", () => {
+  const e = (id: string, text: string, over: Partial<BrainEntry> = {}): BrainEntry => ({ id, key: id, text, kind: "fact", from: { tool: "claude", name: "Ann's Claude Code" }, at: Date.now(), uses: 20, ...over });
+  // The lessons that rode along on a research question (Arun, 2026-12-15): used often, recent, and about something else.
+  const all = [
+    e("load", "Concurrent full npm test and e2e runs across threads push load average to 60-114, so runner tests time out on load alone.", { kind: "pitfall" }),
+    e("pkill", "Runner tests that spawn sleep must not clean up with pkill -f; record a pid file and kill that pid.", { kind: "correction", seen: 3 }),
+    e("stale", "In the walk-e2e run, most failures were old specs that no longer match the product, so check whether a spec is stale first."),
+    e("nudge", "Friday's nudge labels live in nudge-label.ts; each new nudge text needs its own label there.", { uses: 0 }),
+    e("brief", "Later-turn briefings come from the brain and are added to the person's message by the hub.", { uses: 0 }),
+    e("pin", "Deploys go out from the deploy branch, never main.", { pinned: true, uses: 0 }),
+  ];
+  const research = pickBrief(all, "see if orca or paradev have nudges in their coding sessions, and how they manage the agents compared to friday", 2400, { onTopic: true });
+  assert.deepEqual(research.map((x) => x.id).sort(), ["nudge", "pin"], "the one about nudges (with a file's name), and the pinned one; not the often-used test lessons");
+  const tests = pickBrief(all, "the runner tests time out: is it load from other threads' e2e runs?", 2400, { onTopic: true });
+  assert.ok(tests.some((x) => x.id === "load"), "a task on the same thing still hears it");
+  assert.ok(!tests.some((x) => x.id === "brief"), "one shared common word isn't a topic");
+  assert.ok(pickBrief(all, "anything at all", 2400, { onTopic: true }).every((x) => x.id === "pin"), "nothing on topic: only what a person pinned");
+  const many = Array.from({ length: 8 }, (_, i) => e(`w${i}`, `The webhook retry queue drops jobs past ${i + 3} attempts.`));
+  assert.equal(pickBrief(many, "fix the webhook retry queue", 2400, { onTopic: true }).length, 3, "a few at most");
+  assert.equal(pickBrief(all, "anything at all").length, all.length, "a first turn is briefed as before, to the budget");
+});
+
 test("the project brain: a run's answer becomes lessons, and only in the shape asked for", () => {
   const got = parseLessons('Here you go: [{"key":"Retry Bug","kind":"pitfall","text":"Retrying inside the transaction deadlocked under load."},{"kind":"weird","text":"Config lives in config/app.toml, not .env."},{"text":"short"}]');
   assert.deepEqual(got, [

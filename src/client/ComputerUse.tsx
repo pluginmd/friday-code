@@ -24,6 +24,12 @@ export function ComputerUseRow({ identity, flush = false }: { identity: Identity
     return () => clearInterval(t);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   if (!s) return null;
+  const setFull = async (full: boolean) => {
+    setBusy(true);
+    setErr("");
+    await ask("computerUse.set", { on: true, full });
+    setBusy(false);
+  };
   const set = async (on: boolean) => {
     setBusy(true);
     setErr("");
@@ -34,12 +40,13 @@ export function ComputerUseRow({ identity, flush = false }: { identity: Identity
   };
   return (
     // Agents › Permissions (the Settings redesign, 2026-12-04): what it allows behind the "?", and only what the system still
-    // needs under it.
+    // needs under it. While on, whether each session asks first (Arun, 2026-12-15: "full access for computer use for the crew").
+    <>
     <SetRow
       className={flush ? undefined : "pl-11"}
       label="Let agents use the screen"
       setting="computer-use"
-      help={`Agents and your crew see the screen and use the mouse and keyboard on ${s.os}, for apps nothing else reaches. Each session asks you first, and a bar shows while one does, with Stop. Only your own agents, never a teammate's. Otherwise agents work only in the folders you give them.`}
+      help={`Agents and your crew see the screen and use the mouse and keyboard on ${s.os}, for apps nothing else reaches. Each session asks you first unless you turn on Full access below, and a bar shows while one does, with Stop. Only your own agents, never a teammate's. Otherwise agents work only in the folders you give them.`}
       sub={
         (s.on && s.needs.length > 0) || err ? (
           <>
@@ -68,5 +75,16 @@ export function ComputerUseRow({ identity, flush = false }: { identity: Identity
     >
       <Toggle aria-label="Let agents use this computer" checked={s.on} disabled={busy} onCheckedChange={(on) => void set(on)} />
     </SetRow>
+    {s.on && (
+      <SetRow
+        className={flush ? undefined : "pl-11"}
+        label="Full access to the screen"
+        setting="computer-use-full"
+        sub={s.full ? "Agents and your crew click and type without asking. Stop on the bar makes them ask again." : "Each session asks you once before it uses the screen."}
+      >
+        <Toggle aria-label="Let agents use the screen without asking" checked={s.full} disabled={busy} onCheckedChange={(full) => void setFull(full)} />
+      </SetRow>
+    )}
+    </>
   );
 }

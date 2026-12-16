@@ -254,6 +254,7 @@ export function CodeReview({
   const ctx: Ctx = { identity, onWork, onOpen, sessionFor, refresh, tools };
 
   const ready = linked && !!prs?.available;
+  const rateLimited = /\brate limit(?:ed|ing)?\b/i.test(prs?.reason ?? "");
   const empty =
     query || repo
       ? "No matches"
@@ -332,7 +333,12 @@ export function CodeReview({
           gh.status && !gh.status.connected ? (
             <NoGitHub identity={identity} recents={recents} gh={gh} onOpen={onOpen} onConnected={() => (void gh.read(), refresh())} />
           ) : (
-            <EmptyState tone="bad" title="GitHub isn't answering" body={prs.reason || "Your pull requests couldn't be read just now."} actions={<KitButton variant="secondary" onClick={refresh}>Try again</KitButton>} />
+            <EmptyState
+              tone="bad"
+              title={rateLimited ? "GitHub rate limit reached" : "GitHub isn't answering"}
+              body={rateLimited ? "Wait a few minutes before trying again." : prs.reason || "Your pull requests couldn't be read just now."}
+              actions={<KitButton variant="secondary" disabled={busy} onClick={refresh}>{busy ? "Checking…" : "Try again"}</KitButton>}
+            />
           )
         ) : !prs ? (
           <SkeletonRows rows={4} />
@@ -651,7 +657,7 @@ function NoGitHub({ identity, recents, gh, onOpen, onConnected }: { identity: Id
     return () => clearInterval(t);
   }, [pushing, look]);
 
-  const why = "See your pull requests here, have your own agents read each one first, and merge without leaving Friday.";
+  const why = "See your pull requests here, have your agents read them, and merge without leaving Friday.";
   if (cards !== null && !ready.length && !failed) return <GitHubConnect empty identity={identity} onChange={onConnected} why={why} />;
   return (
     <div className="rv-nogh mx-auto flex w-full max-w-[880px] flex-col gap-5 pt-4">
@@ -712,7 +718,12 @@ function NoGitHub({ identity, recents, gh, onOpen, onConnected }: { identity: Id
                         <span className="tabular-nums" title={`${size.files} file${size.files === 1 ? "" : "s"} changed`}>
                           {size.add !== undefined && (size.add || size.del) ? (
                             <>
-                              <span className="text-[var(--green)]">+{size.add}</span> <span className="text-[var(--red)]">−{size.del}</span> in {size.files} file{size.files === 1 ? "" : "s"}
+                              {/* Only the sides that moved, as the sidebar's rows say it: "+8 −0" was a word of nothing. */}
+                              <span className="inline-flex gap-1">
+                                {size.add > 0 && <span className="text-[var(--green)]">+{size.add}</span>}
+                                {(size.del ?? 0) > 0 && <span className="text-[var(--red)]">−{size.del}</span>}
+                              </span>{" "}
+                              in {size.files} file{size.files === 1 ? "" : "s"}
                             </>
                           ) : (
                             `${size.files} file${size.files === 1 ? "" : "s"}`
@@ -823,10 +834,11 @@ const TONE_TEXT: Record<DotState, string> = {
 
 /** Lines added and taken away: the one place green and red mean what they always mean in a diff. */
 function Diff({ add, del, className }: { add: number; del: number; className?: string }) {
+  // Only the sides that moved ("+8", not "+8 −0"); a file with neither, a rename, still says "+0".
   return (
     <span className={cn("rv-diff2", className)}>
-      <span className="text-[var(--green)]">+{add}</span>
-      <span className="text-[var(--red)]">−{del}</span>
+      {(add > 0 || !del) && <span className="text-[var(--green)]">+{add}</span>}
+      {del > 0 && <span className="text-[var(--red)]">−{del}</span>}
     </span>
   );
 }
@@ -976,7 +988,7 @@ function Pane({ pr, kind, ctx, cmd, risk }: { pr: PullRequest; kind: Kind; ctx: 
   const [busy, setBusy] = useState("");
   const [tour, setTour] = useState(false);
   const [tab, setTab] = useState<PrTab>("changes");
-  const { detail, error: detailError } = usePrDetail(ctx.identity, pr);
+  const { detail, error: detailError, retry: retryDetail } = usePrDetail(ctx.identity, pr);
   const [note, setNote] = useState<{ text: string; bad?: boolean } | null>(null);
   const [confirm, setConfirm] = useState<Confirmation | null>(null);
   const [asking, setAsking] = useState(false);
@@ -1093,7 +1105,8 @@ function Pane({ pr, kind, ctx, cmd, risk }: { pr: PullRequest; kind: Kind; ctx: 
     // Autopilot on it already: its own session sees it through (autopilot-ui.tsx), and a second one would race it.
     if (!session?.shepherd && !pilotLive)
       buttons.push(
-        <Tip key="t" label="A session fixes what's blocking it, then Friday keeps handing new red checks and review comments to the agent until it merges">
+        // What it does is said here once; the heading's line above only points at it.
+        <Tip key="t" label="Fixes what's blocking it, then keeps fixing new red checks and comments until it merges">
           <KitButton onClick={() => ctx.onWork(briefs.through(pr), { shepherd: true })}>
             See it through
           </KitButton>
@@ -1275,8 +1288,8 @@ function Pane({ pr, kind, ctx, cmd, risk }: { pr: PullRequest; kind: Kind; ctx: 
             )}
           </>
         )}
-        {tab === "summary" && <PrSummary pr={pr} detail={detail} error={detailError} looks={looks} />}
-        {tab === "commits" && <PrCommits pr={pr} detail={detail} error={detailError} />}
+        {tab === "summary" && <PrSummary pr={pr} detail={detail} error={detailError} onRetry={retryDetail} looks={looks} />}
+        {tab === "commits" && <PrCommits pr={pr} detail={detail} error={detailError} onRetry={retryDetail} />}
       </section>
       {confirm && <ConfirmDialog confirmation={confirm} onClose={() => setConfirm(null)} />}
     </div>
@@ -1288,9 +1301,11 @@ type PrDetail = { body: string; commits: PrCommit[] };
 
 /** Asked of GitHub once per pull request and head: what its author wrote and its commits. */
 const detailCache = new Map<string, PrDetail>();
-function usePrDetail(identity: Identity, pr: PullRequest): { detail: PrDetail | null; error: string } {
+function usePrDetail(identity: Identity, pr: PullRequest): { detail: PrDetail | null; error: string; retry: () => void } {
   const key = `${pr.url}@${pr.head ?? pr.updatedAt}`;
   const [got, setGot] = useState<{ key: string; detail: PrDetail | null; error: string }>(() => ({ key, detail: detailCache.get(key) ?? null, error: "" }));
+  // Asked again on Try again: a failed read used to stay failed until the pull request moved.
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     if (detailCache.has(key)) return setGot({ key, detail: detailCache.get(key)!, error: "" });
     let live = true;
@@ -1300,8 +1315,9 @@ function usePrDetail(identity: Identity, pr: PullRequest): { detail: PrDetail | 
       (e) => live && setGot({ key, detail: null, error: machineError(e) }),
     );
     return () => void (live = false);
-  }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
-  return got.key === key ? { detail: got.detail, error: got.error } : { detail: detailCache.get(key) ?? null, error: "" };
+  }, [key, attempt]); // eslint-disable-line react-hooks/exhaustive-deps
+  const retry = () => setAttempt((n) => n + 1);
+  return got.key === key ? { detail: got.detail, error: got.error, retry } : { detail: detailCache.get(key) ?? null, error: "", retry };
 }
 
 /** The diffs of a pull request's files, asked of GitHub the first time one is opened. */
@@ -1353,7 +1369,13 @@ function ChangedFiles({ identity, pr, files, risky }: { identity: Identity; pr: 
             {on && (
               <div className="rt-lines rv-file-diff" aria-label={`Diff of ${f.path}`}>
                 {error ? (
-                  <p className="rt-quiet rv-diff-msg">Couldn't read the diff: {error}</p>
+                  <p className="rt-quiet rv-diff-msg">
+                    Couldn't read the diff: {error}{" "}
+                    {/* Cleared, it is asked again (want): it used to stay failed until the pull request moved. */}
+                    <button type="button" className="link-btn" onClick={() => setError("")}>
+                      Try again
+                    </button>
+                  </p>
                 ) : !diffs ? (
                   <p className="rt-quiet rv-diff-msg">Reading the changes from GitHub…</p>
                 ) : !d?.patch ? (
@@ -1395,7 +1417,7 @@ function ChangedFiles({ identity, pr, files, risky }: { identity: Identity; pr: 
 }
 
 /** What its author wrote, as a page, with what makes it worth a careful look and who it waits on. */
-function PrSummary({ pr, detail, error, looks }: { pr: PullRequest; detail: PrDetail | null; error: string; looks: string[] }) {
+function PrSummary({ pr, detail, error, onRetry, looks }: { pr: PullRequest; detail: PrDetail | null; error: string; onRetry: () => void; looks: string[] }) {
   const facts: [string, ReactNode][] = [
     ["Opened", pr.createdAt ? `${relTime(Date.parse(pr.createdAt))}${pr.author ? ` by ${pr.author}` : ""}` : pr.author || ""],
     ["Into", pr.base ? <span className="font-mono text-[12px]">{pr.base}</span> : ""],
@@ -1407,7 +1429,12 @@ function PrSummary({ pr, detail, error, looks }: { pr: PullRequest; detail: PrDe
     <div className="flex flex-col gap-3">
       <div className="rv-box rv-sum">
         {error ? (
-          <p className="rv-quiet">Couldn't read its description: {error}</p>
+          <p className="rv-quiet">
+            Couldn't read its description: {error}{" "}
+            <button type="button" className="link-btn" onClick={onRetry}>
+              Try again
+            </button>
+          </p>
         ) : !detail ? (
           <SkeletonRows rows={3} />
         ) : detail.body.trim() ? (
@@ -1431,8 +1458,16 @@ function PrSummary({ pr, detail, error, looks }: { pr: PullRequest; detail: PrDe
 }
 
 /** Its commits, oldest first as GitHub lists them: the first line, who and when, its short id opening it on GitHub. */
-function PrCommits({ pr, detail, error }: { pr: PullRequest; detail: PrDetail | null; error: string }) {
-  if (error) return <p className="rv-quiet">Couldn't read its commits: {error}</p>;
+function PrCommits({ pr, detail, error, onRetry }: { pr: PullRequest; detail: PrDetail | null; error: string; onRetry: () => void }) {
+  if (error)
+    return (
+      <p className="rv-quiet">
+        Couldn't read its commits: {error}{" "}
+        <button type="button" className="link-btn" onClick={onRetry}>
+          Try again
+        </button>
+      </p>
+    );
   if (!detail) return <SkeletonRows rows={4} />;
   if (!detail.commits.length) return <p className="rv-quiet">No commits yet.</p>;
   return (
@@ -1468,7 +1503,7 @@ function nextStep(pr: PullRequest, kind: Kind): { title: string; body: string; t
   if (kind === "fix") {
     const f = fixesOf(pr);
     const n = ["One thing", "Two things", "Three things", "Four things"][f.length - 1] ?? `${f.length} things`;
-    return { title: `${n} before it can merge`, body: `Fix ${f.length > 1 ? "each" : "it"} below, or let Friday see it through: it keeps fixing new red checks and comments until it merges.`, tone: "bad" };
+    return { title: `${n} before it can merge`, body: `Fix ${f.length > 1 ? "each" : "it"} below, or let Friday see it through.`, tone: "bad" };
   }
   if (kind === "draft") return { title: "Still a draft", body: "Nobody is asked to review it yet. Mark it ready when it is.", tone: "muted" };
   if (kind === "merged") return { title: "Merged", body: `Went into ${pr.base || "its base branch"} ${relTime(Date.parse(pr.mergedAt ?? pr.updatedAt))}.`, tone: "muted" };

@@ -10,7 +10,7 @@ a.kn-chip:focus-visible { outline: 2px solid var(--ink-2); outline-offset: 1px; 
 
 .kn-learned { display: block; margin-top: 8px; color: var(--text-muted); font: 13px/19px var(--font); overflow-wrap: anywhere; }
 .kn-learned > svg { display: inline-block; width: 13px; height: 13px; margin-right: 6px; vertical-align: -2px; }
-.kn-learned-who { margin-right: 6px; white-space: nowrap; }
+.kn-learned-who { margin-right: 8px; white-space: nowrap; font-weight: 500; color: var(--ink-2); }
 .kn-learned-what { color: var(--ink-2); font-weight: 500; }
 .kn-learned.is-undone .kn-learned-what { color: var(--text-muted); font-weight: 400; text-decoration: line-through; text-decoration-color: color-mix(in srgb, currentColor 50%, transparent); }
 .kn-undo { margin-left: 8px; padding: 0 4px; border: 0; border-radius: 4px; background: none; color: var(--ink-2); font: 500 13px/19px var(--font); cursor: pointer; }
@@ -89,3 +89,9 @@ button.kn-src:hover { background: var(--hover); }
 .kn-diff-line.is-del > span { color: var(--red); }
 .kn-restore { align-self: flex-start; height: 30px; padding: 0 12px; border: 1px solid var(--border-strong); border-radius: var(--r-md); background: var(--card); color: var(--ink); font: 500 13px var(--font); cursor: pointer; }
 .kn-restore:hover { background: var(--hover); }
+
+/* "Ask before saving facts": one row under what it remembers, the choice beside its name. */
+.kn-ask { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 8px 4px 0; }
+.kn-ask > b { color: var(--ink); font: 500 13px/20px var(--font); }
+.kn-ask .kn-ask-seg { flex: none; }
+.kn-ask .kn-ask-seg button { height: 26px; padding: 0 10px; font-size: 12.5px; }

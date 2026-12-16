@@ -289,6 +289,58 @@ function Art({ art }: { art: BentoArt }) {
         <div className="wnb-add"><Icon name="plus" size={12} />Add agent</div>
       </>
     );
+  // 0.4.18 (2026-12-16): the "Split it up. Land it as one." cover's tiles (HQ release-covers/0.4.18): linked threads, the checks,
+  // the Pull request panel, Work in, the message box. Each row says what that part of the app says, in its words.
+  if (art === "linked")
+    return (
+      <div className="wnb-card wnb-rows wnb-agents wnb-linked">
+        <div className="wnb-row">{tick}<b>Cart totals</b><span className="wnb-tool"><EngineMark tool="claude" size={11} />Claude Code</span><span className="wnb-st"><span className="wnb-chip">Done</span></span></div>
+        <div className="wnb-row"><span className="wnb-mk live" aria-hidden="true" /><b>Tax rules</b><span className="wnb-tool"><EngineMark tool="codex" size={11} />Codex</span><span className="wnb-st"><span className="wnb-chip going">Checking</span></span></div>
+        <div className="wnb-row"><span className="wnb-mk todo" aria-hidden="true" /><b>Receipts</b><span className="wnb-tool"><EngineMark tool="claude" size={11} />Claude Code</span><span className="wnb-st"><span className="wnb-chip held">Waits on tax.ts</span></span></div>
+        <div className="wnb-foot"><b>3 linked threads</b><em>Lands as one commit</em></div>
+      </div>
+    );
+  if (art === "fastchecks")
+    return (
+      <div className="wnb-card wnb-rows wnb-sealed">
+        <div className="wnb-line">{tick}<span>Type check</span><em>4.1 s</em></div>
+        <div className="wnb-line">{tick}<span>Tests</span><em>12 of 412</em></div>
+        <div className="wnb-line"><span className="wnb-mk live" aria-hidden="true" /><span>Merged copy</span><em className="wnb-run">Checking</em></div>
+      </div>
+    );
+  if (art === "prpanel")
+    return (
+      <div className="wnb-card wnb-rows wnb-prp">
+        <div className="wnb-hd"><Icon name="gitPullRequest" size={12} /><b>#818 Cart rounding</b><em>Open</em></div>
+        <div className="wnb-line">{tick}<span>Checks</span><em>6 passed</em></div>
+        <div className="wnb-line">{tick}<span>Review</span><em>Approved</em></div>
+        <div className="wnb-btns wnb-pad"><i className="p">Squash and merge</i><i>Watch</i></div>
+      </div>
+    );
+  if (art === "workin")
+    return (
+      <div className="wnb-card wnb-menu">
+        <div className="wnb-hd"><b>Work in</b></div>
+        <div className="wnb-mi"><Icon name="folderOpen" size={13} />This folder</div>
+        <div className="wnb-mi on"><Icon name="gitBranch" size={13} />New worktree<Icon name="check" size={12} /></div>
+        <div className="wnb-mi"><Icon name="box" size={13} />Container</div>
+        <div className="wnb-mi"><Icon name="monitor" size={13} />Another computer</div>
+      </div>
+    );
+  if (art === "composer")
+    return (
+      <div className="wnb-cmp">
+        <div className="wnb-card wnb-note">
+          <div className="wnb-who">Queued<span>sends after this turn</span></div>
+          <b>Also update the README</b>
+          <div className="wnb-btns"><i>Send now</i><i>Take back</i></div>
+        </div>
+        <div className="wnb-card wnb-mbox">
+          <span className="wnb-plus"><Icon name="plus" size={12} /><i aria-hidden="true" /></span>
+          <span className="wnb-file"><b>Pasted text</b>900 lines</span>
+        </div>
+      </div>
+    );
   // 0.4.16 (2026-12-11): the "Your own personal software factory" cover's tiles.
   if (art === "steps")
     return (

@@ -5,7 +5,7 @@
  */
 import { MAIN_LANE, type SessionEvent } from "./types.js";
 import type { VerdictBody } from "./verdict.js";
-import { verdictOf, verdictWords } from "./verdict-read.js";
+import { STALE_MS, STOPPED_WHY, verdictOf, verdictWords } from "./verdict-read.js";
 
 type ProofEv = Extract<SessionEvent["body"], { type: "proof.tests" | "proof.status" | "proof.clip" }>;
 type TestsBody = Extract<SessionEvent["body"], { type: "proof.tests" }>;
@@ -49,8 +49,8 @@ function fromVerdict(v: VerdictBody): CheckState {
   return { phase: "couldnt", why: v.why ?? "Nothing could prove it.", v };
 }
 
-export function checkStateOf(events: readonly SessionEvent[], lane: string, endSeq: number): CheckState {
-  const v = verdictOf(events, lane, endSeq);
+export function checkStateOf(events: readonly SessionEvent[], lane: string, endSeq: number, now = Date.now()): CheckState {
+  const v = verdictOf(events, lane, endSeq, now);
   if (v) return fromVerdict(v);
   const on = (e: SessionEvent) => (e.lane ?? MAIN_LANE) === lane;
   const next = events.find((e) => e.seq > endSeq && on(e) && e.body.type === "run.started")?.seq ?? Number.MAX_SAFE_INTEGER;
@@ -65,8 +65,12 @@ export function checkStateOf(events: readonly SessionEvent[], lane: string, endS
     const b = bad[0]!;
     return { phase: "failed", failing: bad.reduce((n, r) => n + (r.failed || r.failing?.length || 0), 0), ...(b.failing?.[0] ? { first: b.failing[0] } : {}), command: b.command, tail: b.tail };
   }
-  const last = mine.at(-1)?.body as ProofEv | undefined;
+  const lastEv = mine.at(-1);
+  const last = lastEv?.body as ProofEv | undefined;
   if (!last) return { phase: "none" };
+  // A check that said nothing for STALE_MS was cut short (Friday closed mid-check, a runner that went): it reads as stopped, never
+  // as "Checking…" for good, as a verdict does (verdict-read.ts settled).
+  if (last.type === "proof.status" && last.stage !== "failed" && lastEv && now - lastEv.ts > STALE_MS) return { phase: "couldnt", why: STOPPED_WHY };
   if (last.type === "proof.clip") return { phase: "clip" };
   if (last.type === "proof.status" && last.stage === "failed") return { phase: "couldnt", why: last.why ?? "Friday couldn't run a check here." };
   return { phase: "checking", ...(last.type === "proof.status" && last.command ? { command: last.command } : {}) };
@@ -115,6 +119,8 @@ export function fixItText(st: CheckState): string | null {
   const real = v.review?.verdict === "issues" ? (v.review.issues ?? []).filter((i) => i.severity === "high" || i.severity === "medium") : [];
   if (real.length)
     return `${v.review!.name ?? "Another agent"} reviewed your change and found:\n${real.map((i) => `- ${i.file ? `${i.file}${i.line ? `:${i.line}` : ""} ` : ""}(${i.severity}) ${i.text}`).join("\n")}\n\nFix these, run the checks again, and say where it stands. Change only what fixes them.`;
+  if (v.weakened?.length) return `Your change weakened the checks themselves:\n${v.weakened.map((w) => `- ${w}`).join("\n")}\n\nPut them back as they were and fix the code instead, so the checks pass as written. If one really is wrong, say which and why, and leave it for me to decide.`;
+  if (v.noTests) return "This project has no tests, so nothing proved your change works. Add tests for what you just changed, using the usual test setup for this stack (add a light standard one if there is none, with a `test` script). Keep them small and real: they should fail without your change. Run them and say what they printed.";
   if (v.claim && !v.claim.backed) return "Nothing in your last turn ran the checks you said pass. Run them yourself now and say plainly where they stand. Don't say something passes unless you ran it.";
   return null;
 }

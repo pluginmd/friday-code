@@ -17,8 +17,9 @@ const parkedHere = (recents: RecentSession[], folder: string) => {
 import { AttachButton, AttachedRow, DropOverlay, PICK_FOLDER, attach, droppedFiles, pasteAttach, uploadAll, useFileDragging, type Attached } from "./Attach.js";
 import { Icon, type IconName } from "./icons.js";
 import { rememberAsk, walkAsks } from "./askHistory.js";
-import { NoMachine, connectThisComputer, hostApi, useMachine } from "./local.js";
-import { RunsOn } from "./Computers.js";
+import { NoMachine, connectThisComputer, hostApi, pickMachine, pickedMachine, useMachine } from "./local.js";
+import { AddComputerDialog } from "./Computers.js";
+import { keepWorkIn, keptWorkIn, workInParams, type WorkIn } from "./work-in.js";
 import { HeroTitle } from "./HeroTitle.js";
 import { HeroMascot, heroFor } from "./HeroMascot.js";
 import "./home.css";
@@ -34,8 +35,6 @@ import { EngineMark } from "./BrandMarks.js";
 import { savedCommands, useSavedCommands, useShortcuts } from "./Shortcuts.js";
 import { AgentModelPicker } from "./AgentModelPicker.js";
 import { keptMode, MODE_BLURB, MODE_ICON, MODE_KEY, MODE_NAME } from "./StartControls.js";
-/** The new-session box's last choice of where it runs (this computer or a sandbox), on this computer. */
-const WHERE_KEY = "friday.newSession.where";
 import { canRoute, saveSmartRouting, smartRoutingOn, useRouteHint } from "./RouteWhy.js";
 import type { AutoCtl } from "./ide/auto-tool.js";
 import type { Plan } from "../plan-types.js";
@@ -81,6 +80,8 @@ const AutoTool = lazy(() => import("./ide/auto-tool.js"));
 const GoalsCard = lazy(() => import("./Goals.js").then((m) => ({ default: m.GoalsCard })));
 // The sandbox's panel (Arun, 2026-11-30): only once Sandbox is on.
 const SandboxPanel = lazy(() => import("./SandboxPanel.js"));
+// The Work in picker (spec 32, work-in-picker.tsx): its menu loads after the first screen.
+const WorkInPicker = lazy(() => import("./work-in-picker.js"));
 const GettingStarted = lazy(() => import("./GettingStarted.js").then((m) => ({ default: m.GettingStarted })));
 const RunLater = lazy(() => import("./ide/RaceButton.js").then((m) => ({ default: m.RunLater })));
 const RaceButton = lazy(() => import("./ide/RaceButton.js").then((m) => ({ default: m.RaceButton })));
@@ -183,21 +184,16 @@ function useStarters(): typeof STARTERS {
 
 
 /**
- * The branch a new piece of work lands on.
- *
- * Dated, not derived from what you typed. It used to be a slug of the whole
- * prompt, so "help me fix bugs" became `friday/help-me-fix-bugs` and the
- * field rewrote itself on every keystroke — which is distracting to type
- * next to, and leaves real branches named after a sentence. A date and a
- * time is short, sorts, never collides with this morning's, and is the same
- * two seconds after you start typing as it was before.
- *
- * Anybody who wants the branch to say something types it; that is what the
- * field is for.
+ * The branch a new piece of work lands on, when its field is left empty: named for the thread, as a worktree's is (spec 32 section 3.2,
+ * workspace-model.ts branchForTitle), `friday/<title>-<4 hex>`. Worked out once, as it starts, from the thread's title, so the field
+ * never rewrites itself while somebody types (why it was a date and a time before; Arun, 2026-12-14: a parent's branch read
+ * `friday/2026-12-14-0618`, a date where its title belonged). Anybody who wants another name types it.
  */
-export function branchFor(now = new Date()): string {
-  const p = (n: number) => String(n).padStart(2, "0");
-  return `friday/${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}-${p(now.getHours())}${p(now.getMinutes())}`;
+export async function branchFor(title: string): Promise<string> {
+  const id = Array.from(crypto.getRandomValues(new Uint8Array(2)), (b) => b.toString(16).padStart(2, "0")).join("");
+  // Loaded as it starts, not with the first screen (the first-load budget, test/client-bundle.test.ts): the workspace sheet's own module.
+  const { branchForTitle } = await import("../workspace-model.js");
+  return branchForTitle(title, id, "work");
 }
 
 export function Code({
@@ -380,27 +376,26 @@ export function Code({
   useEffect(() => setAccount(""), [engine]);
   const effortLevels = (engine && EFFORT_LEVELS[engine]) || [];
   const [newBranch, setNewBranch] = useState(!inColumn);
-  // Where it runs: this computer, or a Docker sandbox with only its folders (runner/sandbox.ts; Arun, 2026-11-30, mock 1). Kept on
-  // this computer as the last choice, with its network switch.
-  const [where, setWhere] = useState<{ sandbox: boolean; network: boolean }>(() => {
-    try {
-      const kept = JSON.parse(localStorage.getItem(WHERE_KEY) ?? "null") as { sandbox?: unknown; network?: unknown } | null;
-      return { sandbox: kept?.sandbox === true, network: kept?.network !== false };
-    } catch {
-      return { sandbox: false, network: true };
-    }
-  });
+  // Where it works (spec 32 section 5.1, work-in.tsx): this folder, a new worktree, a container (Friday's Docker sandbox around a
+  // worktree), or another of your computers. One picker in place of the Sandbox pill, Runs on and the New branch switch; kept as the
+  // last choice on this computer.
+  const [workIn, setWorkIn] = useState<WorkIn>(keptWorkIn);
+  const where = { sandbox: workIn.kind === "container", network: workIn.kind === "container" ? workIn.network : true };
+  const setWhere = (f: (w: { sandbox: boolean; network: boolean }) => { sandbox: boolean; network: boolean }) => {
+    const next = f(where);
+    const w: WorkIn = next.sandbox ? { kind: "container", network: next.network } : workIn.kind === "container" ? { kind: "worktree" } : workIn;
+    keepWorkIn(w);
+    setWorkIn(w);
+  };
+  // The box is this computer's: a computer picked under the old Runs on goes back to this one (Another computer is a Work in choice now).
   useEffect(() => {
-    try {
-      localStorage.setItem(WHERE_KEY, JSON.stringify(where));
-    } catch {
-      // A preference: losing it costs a click.
-    }
-  }, [where]);
+    if (isLocal() && pickedMachine()) pickMachine("");
+  }, []);
   // Only the tools the sandbox's image has.
   // Any coding tool (Arun, 2026-12-01: tools picked in Sandbox › Set up); Friday Code and a custom ACP tool run here only.
   const sandboxable = !!engine && engine !== "acp";
   const sandboxed = where.sandbox && sandboxable;
+  const [adding, setAdding] = useState(false);
   // Carrying on from a conversation means carrying on where it was: the same folder, on the branch it was working on, not a new one. Whoever
   // wants a fresh branch turns that on again.
   useEffect(() => {
@@ -417,13 +412,17 @@ export function Code({
    */
   /** The link being read from GitHub just now, by kind: Send waits for it, so a link sent at once is not started as plain words. */
   const reading = useRef({ pr: "", issue: "" });
+  /** A read finished (each read's done): what a send waiting on it listens for. */
+  const [readDone, setReadDone] = useState(0);
+  /** Send was pressed, or an ask from the IDE sent, while a link was being read: sent as soon as the read is done. */
+  const [sendWhenRead, setSendWhenRead] = useState(false);
   const [issue, setIssue] = useState<Issue | null>(null);
   useEffect(() => {
     const ref = parseIssueUrl(goal);
     if (!ref) return void ((reading.current.issue = ""), setIssue(null));
     if (issue?.url === ref.url) return;
     reading.current.issue = ref.url;
-    const done = () => void (reading.current.issue === ref.url && (reading.current.issue = ""));
+    const done = () => void (reading.current.issue === ref.url && ((reading.current.issue = ""), setReadDone((n) => n + 1)));
     const t = setTimeout(() => {
       // The server reads it with the workspace's GitHub connection; a private repo it can't see, this computer's own login can.
       api<{ issue: Issue }>(identity, `/api/github/issue?url=${encodeURIComponent(ref.url)}`)
@@ -454,7 +453,7 @@ export function Code({
     }
     if (pr?.url === ref.url) return;
     reading.current.pr = ref.url;
-    const done = () => void (reading.current.pr === ref.url && (reading.current.pr = ""));
+    const done = () => void (reading.current.pr === ref.url && ((reading.current.pr = ""), setReadDone((n) => n + 1)));
     const t = setTimeout(() => {
       api<{ pr: Pr }>(identity, `/api/github/pr?url=${encodeURIComponent(ref.url)}`)
         .catch(() => hostApi<{ pr: Pr }>(identity, `/api/runner/github.item?url=${encodeURIComponent(ref.url)}`))
@@ -469,7 +468,9 @@ export function Code({
    * Recomputing it on every render would tick the minute over while somebody
    * is mid-sentence, so the name they were shown is not the name they get.
    */
-  const branchSuggestion = useMemo(() => (issue ? issueBranch(issue) : branchFor()), [issue?.url]); // eslint-disable-line react-hooks/exhaustive-deps
+  // An issue names its branch; otherwise the thread's title does, as it starts (branchFor), and the field says so.
+  const branchSuggestion = useMemo(() => (issue ? issueBranch(issue) : ""), [issue?.url]); // eslint-disable-line react-hooks/exhaustive-deps
+  const branchHint = branchSuggestion || "Named for the thread";
   const { state: machine, refresh } = useMachine(identity);
   useEffect(() => {
     if (chose.current) return;
@@ -543,6 +544,8 @@ export function Code({
     ENGINE_TOOLS.filter((t) => machine.tools.some((x) => x.tool === t && x.path && x.loggedIn !== false && !x.unavailable)),
   );
   const folder = picked?.folder ?? null;
+  /** Its own workspace (a worktree, a container, another computer): the New branch switch is the folder's only. */
+  const ownWorkspace = !!folder?.isRepo && workIn.kind !== "folder" && !(workIn.kind === "container" && !sandboxable);
   // The plate's rows, by link: Today leaves out what the plate already shows (an assigned issue, a broken main).
   const [plateUrls, setPlateUrls] = useState<string[]>([]);
   // A quiet suggestion of a project from what was typed (spec 26 item 1; Arun, 2026-12-09: "a subtle hint or suggestion"): beside the
@@ -779,7 +782,7 @@ export function Code({
     // folder was picked, with no pull request or issue on it (the 2026-12-10 sweep). A link that couldn't be read still goes as words.
     const prLink = parsePrLink(goal);
     const issueLink = parseIssueUrl(goal);
-    if ((prLink && pr?.url !== prLink.url && reading.current.pr === prLink.url) || (issueLink && issue?.url !== issueLink.url && reading.current.issue === issueLink.url)) return setErr("Still reading the link. Send again in a moment.");
+    if ((prLink && pr?.url !== prLink.url && reading.current.pr === prLink.url) || (issueLink && issue?.url !== issueLink.url && reading.current.issue === issueLink.url)) return void setSendWhenRead(true);
     rememberAsk(goal);
     rememberStart(goal, folder?.path);
     askAt.current = -1;
@@ -790,7 +793,9 @@ export function Code({
     // In the desktop app Friday Code always has this computer, folder or not: with none picked it works in a folder of its
     // own (~/Friday/Projects/…), with the same shell and tools as any coding tool, held to the mode picked like they are.
     const willAttach = hasMachine && (!!folder || !!engine || !!window.fridayDesktop);
-    const newBranchName = newBranch && folder?.isRepo ? branchName(branch) || branchSuggestion : "";
+    // The thread's title, as the session is made with it below, and the new branch named for it when its field is empty.
+    const title = titleFrom(issue ? `#${issue.number} ${issue.title}` : pr ? `PR #${pr.number} ${pr.title}` : inColumn ? goal.trim().split("\n")[0]! : goal);
+    const newBranchName = newBranch && folder?.isRepo ? branchName(branch) || branchSuggestion || (await branchFor(title)) : "";
     // The branch the folder is put on: a pull request's own, a new one, the one picked, or the one the conversation being
     // continued ended on.
     const target = pr?.head && !pr.fork && folder?.isRepo ? pr.head : newBranchName || pickedBranch || resumeBranch;
@@ -881,7 +886,7 @@ export function Code({
           userId: identity.id,
           name: identity.name,
           // In Code's column a chat is named by its first line ("Fix refunds.ts:24"), for its tab.
-          title: titleFrom(issue ? `#${issue.number} ${issue.title}` : pr ? `PR #${pr.number} ${pr.title}` : inColumn ? goal.trim().split("\n")[0]! : goal),
+          title,
           ...(issue ? { issue: { url: issue.url, repo: issue.repo, number: issue.number, title: issue.title } } : {}),
           ...(pr ? { pr: { url: pr.url, repo: pr.repo, number: pr.number, title: pr.title, head: pr.head } } : {}),
           kind: "code",
@@ -934,8 +939,9 @@ export function Code({
               ...((ac) => (engine && tool?.accounts?.some((a) => a.id === ac) ? { account: ac } : {}))(account || (engine ? preferredAccount(engine, tool?.accounts) : "default")),
               // A pull request's own branch, when that is what the session is about; never a copy of the folder unasked.
               // Or, with uncommitted work in the folder, a copy of it on that branch (local-api start's `aside`).
-              ...(folder ? (aside ? { worktree: "lane", copyName: engine || "friday", aside } : prHead ? { followBranch: target } : { branch: target }) : {}),
-              ...(branchFrom && !aside ? { branchFrom } : {}),
+              // Its own workspace when Work in says so (spec 32): a worktree named for the thread, boxed, or on another computer.
+              ...(folder ? (aside ? { worktree: "lane", copyName: engine || "friday", aside } : prHead ? { followBranch: target } : ownWorkspace ? workInParams(workIn, engine || "friday", true) : { branch: target }) : {}),
+              ...(branchFrom && !aside && !ownWorkspace ? { branchFrom } : {}),
               // Continuing a past conversation belongs to the CLI that had it.
               // Switching to Friday Code keeps the folder — that is a place,
               // and places don't belong to an agent — but drops the resume,
@@ -1017,6 +1023,14 @@ export function Code({
   useEffect(() => {
     if (again) void submit();
   }, [again]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A send that waited on a link being read, sent now with what the read found (an ask from the IDE names its pull request, and
+  // was refused with "Still reading the link" and never sent: audit 2026-12-13, e2e local-ide-ci). Changed words drop it.
+  useEffect(() => void setSendWhenRead(false), [goal]);
+  useEffect(() => {
+    if (!sendWhenRead || reading.current.pr || reading.current.issue) return;
+    setSendWhenRead(false);
+    void submit();
+  }, [sendWhenRead, readDone]); // eslint-disable-line react-hooks/exhaustive-deps
   // A quiet start (⌘K): sent once, as soon as the folder is open and the coding tool is picked and signed in; a failure is said to its
   // caller (the box is out of sight, so nobody would read it here).
   const quietSent = useRef(false);
@@ -1044,7 +1058,8 @@ export function Code({
     <>
                 {/* Uncommitted changes no longer send the agent to a copy (Arun, 2026-10-24: copies only when asked): it works in the
                     folder with them, and the branch is chosen as for any folder. */}
-                {branchy && (
+                {/* Its own workspace makes its own branch, named for the thread (spec 32): the switch is for this folder only. */}
+                {branchy && !ownWorkspace && (
                   <span className="ws-branch-set">
                     {/* Off, a base picked for the new branch becomes the branch worked on: not one git has checked out in another folder. */}
                     <Switch on={newBranch} onChange={(v) => (setNewBranch(v), setErr(""), !v && branches?.find((b) => b.name === pickBranch)?.elsewhere && setPickBranch(""))} label="New branch" />
@@ -1054,7 +1069,7 @@ export function Code({
                         <input
                           className="ws-branch-input"
                           value={branch}
-                          placeholder={branchSuggestion}
+                          placeholder={branchHint}
                           spellCheck={false}
                           aria-label="Branch name"
                           title="Leave it empty to use the suggested name"
@@ -1086,7 +1101,8 @@ export function Code({
     </>
   );
   // The folder menu's branch section (FolderMenu.tsx): its branches to work on, or a new one from the one chosen.
-  const branchChoice: BranchChoice | null = branchy
+  // Its own workspace makes its own branch, named for the thread (spec 32): no branch to pick then.
+  const branchChoice: BranchChoice | null = branchy && !ownWorkspace
     ? {
         branches: canPickBranch ? branches : null,
         ...(folder?.branch ? { current: folder.branch } : {}),
@@ -1097,7 +1113,7 @@ export function Code({
         onNew: (on) => (setNewBranch(on), setErr(""), !on && branches?.find((b) => b.name === pickBranch)?.elsewhere && setPickBranch("")),
         name: branch,
         onName: setBranch,
-        suggestion: branchSuggestion,
+        suggestion: branchHint,
         ...(pr && !pr.fork && pr.head ? { fixed: pr.head } : {}),
       }
     : null;
@@ -1118,7 +1134,7 @@ export function Code({
         ]}
       />
       {newBranch && (
-        <input className="ws-branch-input" value={branch} placeholder={branchSuggestion} spellCheck={false} aria-label="Branch name" title="Leave it empty to use the suggested name" onChange={(e) => setBranch(e.target.value)} />
+        <input className="ws-branch-input" value={branch} placeholder={branchHint} spellCheck={false} aria-label="Branch name" title="Leave it empty to use the suggested name" onChange={(e) => setBranch(e.target.value)} />
       )}
     </span>
   ) : null;
@@ -1152,7 +1168,8 @@ export function Code({
             design A: nothing over the box). */}
         {/* Which computer it runs on, on its own line above the box (Computers.tsx RunsOn; Arun, 2026-11-07: "Move the machine
             selector to above the input chat"): its folders and tools are the ones the box offers. */}
-        {isLocal() && <RunsOn ask={{ tool: engine || undefined, repo: picked ? repoKey(picked.folder.remote, picked.folder.name) : undefined }} onPick={() => (setPicked(null), setBranch(""), setNewBranch(true), setPickBranch(""))} />}
+        {/* Folded into Work in (spec 32 section 5.1): Another computer is one of its choices, started from this folder as a bundle. */}
+        {adding && <AddComputerDialog onClose={() => setAdding(false)} />}
       </div>
       <form
         className="composer-card"
@@ -1543,21 +1560,8 @@ export function Code({
             {!folder && <span className="composer-below-note" aria-hidden="true" />}
             {/* The sandbox (runner/sandbox.ts), at the right of where it works (Arun, 2026-11-30: "put the docker thing where the like folder
                 picker thing is under the input chat and place it to the right side"): for the tools its image has. */}
-            {hasMachine && sandboxable && (
-              <MenuButton
-                className={`where-pill${sandboxed ? " on" : " off"}`}
-                label="Sandbox"
-                // Beside "Runs on" (which computer), this says only whether it is boxed in there.
-                text={sandboxed ? "Sandbox" : "Sandbox off"}
-                mark={<Icon name="box" size={16} />}
-                items={() => [
-                  { heading: "Sandbox" },
-                  { label: "Off", icon: "server", checked: !where.sandbox, title: "Runs in the folder on the computer, as your own tools do.", onSelect: () => setWhere((w) => ({ ...w, sandbox: false })) },
-                  { label: "Docker sandbox", icon: "box", checked: where.sandbox, title: "Only this folder is mounted. Your keys and sign-ins stay outside; the tool signs in with its own token.", onSelect: () => setWhere((w) => ({ ...w, sandbox: true })) },
-                  ...(where.sandbox ? [{ heading: "" } as const, { label: "Internet access", icon: "globe" as const, multi: true, checked: where.network, sub: where.network ? "It can install packages and call APIs" : "Cut off: only its folder, no web", onSelect: () => setWhere((w) => ({ ...w, network: !w.network })) }] : []),
-                ]}
-              />
-            )}
+            {/* Work in (spec 32 section 5.1, work-in.tsx): this folder, a new worktree, a container, or another of your computers. */}
+            {hasMachine && !pr && <Suspense fallback={null}><WorkInPicker value={workIn} onChange={setWorkIn} sandboxable={sandboxable} onAdd={() => setAdding(true)} disabled={busy} repo={!!folder?.isRepo} /></Suspense>}
           </div>
         )}
       {/* Its own panel while Sandbox is on, gone when it's off (SandboxPanel.tsx): Docker, sign-in, the sandboxes there are. */}

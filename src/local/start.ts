@@ -139,6 +139,8 @@ export interface Started {
   pid?: number;
   /** Whether the computer should be kept awake: the team works while the person is away (app.ts teammates). */
   awake?: () => Promise<boolean>;
+  /** How many agents are at work now in the person's own sessions (app.ts hostRunning): ⌘Q asks before stopping them. */
+  running?: () => Promise<number>;
   /**
    * The crew, always on (spec 24): what it has in hand now, and the computer going to sleep and waking with it (the phone told
    * once, one quiet line in the Crew room). For the desktop app's quit question, keep-awake and menu bar.
@@ -259,7 +261,7 @@ function fridayVersion(): string {
   }
 }
 
-export async function startLocal(o: { home?: string; port?: number; /** A link from another computer's Settings › Your computers: this one is paired with it, once (add-computer.ts). */ join?: string; /** Removed or turned away there for good: what to do (a service exits, so it isn't started again). */ onGone?: () => void; /** Whether the person is using this computer now (the desktop app): their phone isn't notified then. */ atComputer?: () => boolean; /** For a test: bringing back what was going waits for this. */ restoreAfter?: Promise<unknown> } = {}): Promise<Started> {
+export async function startLocal(o: { home?: string; port?: number; /** A link from another computer's Settings › Your computers: this one is paired with it, once (add-computer.ts). */ join?: string; /** Removed or turned away there for good: what to do (a service exits, so it isn't started again). */ onGone?: () => void; /** Whether the person is using this computer now (the desktop app): their phone isn't notified then. */ atComputer?: () => boolean; /** For a test: bringing back what was going waits for this. */ restoreAfter?: Promise<unknown>; /** This Friday's version, when the app knows it better than package.json does (the desktop app's own). */ version?: string } = {}): Promise<Started> {
   // The local client, built from its own entry (client-build.ts), whatever the environment says.
   process.env.FRIDAY_EDITION = "local";
   const home = path.resolve(o.home || process.env.FRIDAY_HOME || path.join(os.homedir(), ".friday"));
@@ -273,7 +275,7 @@ export async function startLocal(o: { home?: string; port?: number; /** A link f
 
   let kv: Awaited<ReturnType<typeof localKV>>;
   try {
-    kv = await localKV(home);
+    kv = await localKV(home, 2000, { version: o.version || fridayVersion() || undefined });
   } catch (e) {
     unlock();
     throw e;
@@ -395,6 +397,7 @@ export async function startLocal(o: { home?: string; port?: number; /** A link f
     home,
     key,
     awake: () => app.teammates.awake(),
+    running: () => app.teammates.running(),
     crew: { now: () => app.teammates.now(), slept: (at) => app.teammates.slept(at), woke: (at, ms) => app.teammates.woke(at, ms) },
     restored: app.restored,
     close: () =>

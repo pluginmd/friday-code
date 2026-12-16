@@ -1,6 +1,6 @@
 /**
  * A crew mate's screen (Arun, 2026-11-30, the crew powers: "4 · A screen you can watch"): the page it works on in Friday's browser,
- * live beside its chat, with its pointer where it acts, the steps it has taken, and Pause, Take over and Hand back. A sign-in it
+ * live beside its chat, with its pointer where it acts, the steps it has taken, and Pause, Take over and I'm done. A sign-in it
  * reaches comes to the person as a card in the chat (SignInCard).
  *
  * The page is a webview of its own for each mate (ScreenHost), drawn once at the window's root and kept for as long as the window is
@@ -16,7 +16,8 @@ import type { ScreenView } from "../browser-screen.js";
 import { browserSteps, liveWords, type ScreenStep } from "../browser-steps.js";
 import type { SessionEvent } from "../types.js";
 import { Icon } from "./icons.js";
-import { screenHeld, screenKey, screenMoved, screenViews, setScreenSlot, showScreen, useScreenRec, useScreens, useScreenSlot, type ScreenRec } from "./screen-store.js";
+import { HAND_OVER_HEAD, HAND_OVER_PHONE, handOverBody } from "../hand-over-words.js";
+import { screenHeld, screenKey, screenMoved, screenViews, screensOn, setScreenSlot, showScreen, useScreenRec, useScreens, useScreenSlot, type ScreenRec } from "./screen-store.js";
 import { mateOn } from "./Teammates.js";
 import { colourOf } from "./work-kit.js";
 import "./work-artifacts.css";
@@ -214,7 +215,7 @@ export function MateScreenPane({ sid, invite, lane, events, headSlot, shown }: {
     <div className="ms-acts">
       {yours ? (
         <button type="button" className="btn small primary" disabled={busy} onClick={() => void press("give")} title={`${name} carries on from where the page is now`}>
-          Hand back
+          I'm done
         </button>
       ) : (
         <>
@@ -246,11 +247,11 @@ export function MateScreenPane({ sid, invite, lane, events, headSlot, shown }: {
           </div>
           {(yours || hold === "paused" || said) && (
             <p className={`ms-note${said ? " is-err" : ""}`} role="status">
-              {said || (yours ? `The page is yours. ${name} waits until you hand it back.` : `Paused. ${name} waits until you resume.`)}
+              {said || (yours ? `You're in control. ${name} waits until you press I'm done.` : `Paused. ${name} waits until you resume.`)}
             </p>
           )}
+          <Steps steps={steps} name={name} lane={lane} paused={hold === "paused"} yours={yours} waiting={!!view.waiting} />
         </div>
-        <Steps steps={steps} name={name} paused={hold === "paused"} yours={yours} waiting={!!view.waiting} />
       </div>
     </section>
   );
@@ -299,48 +300,101 @@ function Bar({ k, url, yours }: { k: string; url: string; yours: boolean }) {
 
 const MARK: Record<ScreenStep["state"], string> = { done: "✓", now: "", failed: "!", needs: "!" };
 
-/** What it did on the page, in plain words, the step under way last. */
-function Steps({ steps, name, paused, yours, waiting }: { steps: ScreenStep[]; name: string; paused: boolean; yours: boolean; waiting: boolean }) {
-  const list = useRef<HTMLOListElement>(null);
+/**
+ * What it is doing, in one line under the page (Arun, 2026-12-12: the 280px Steps column gave the page too little room): a mark, the
+ * step under way in plain words with its detail beside it, and "N steps" at the right, which opens the whole list over the bottom
+ * of the page. Amber square while the page is held ("Waiting while you have the page").
+ */
+function Steps({ steps, name, lane, paused, yours, waiting }: { steps: ScreenStep[]; name: string; lane: string; paused: boolean; yours: boolean; waiting: boolean }) {
+  const [open, setOpen] = useState(false);
+  const line = useRef<HTMLDivElement>(null);
+  const more = useRef<HTMLButtonElement>(null);
+  const pop = useRef<HTMLDivElement>(null);
+  const [at, setAt] = useState<{ left: number; width: number; bottom: number } | null>(null);
+  const cur = steps[steps.length - 1];
+  // A step it is waiting on (under way, or a hand-over it hit) while the person has the page: held, not under way.
+  const held = !!cur && (yours || paused) && ((cur.state === "now" && waiting) || cur.state === "needs");
+  const state = !cur ? "idle" : held ? "held" : cur.state;
+  // Over the page, which is a window of its own drawn above the panel: the list is drawn at the root, above it, and put where the
+  // line is.
+  useLayoutEffect(() => {
+    if (!open) return;
+    const place = () => {
+      const b = line.current?.getBoundingClientRect();
+      if (b) setAt({ left: b.left + 10, width: b.width - 20, bottom: window.innerHeight - b.top + 6 });
+    };
+    place();
+    window.addEventListener("resize", place);
+    return () => window.removeEventListener("resize", place);
+  }, [open]);
   useEffect(() => {
-    const l = list.current;
-    if (l) l.scrollTop = l.scrollHeight;
+    if (!open) return;
+    const down = (e: PointerEvent) => {
+      const t = e.target as Node;
+      if (pop.current?.contains(t) || more.current?.contains(t)) return;
+      setOpen(false);
+    };
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.stopPropagation();
+      setOpen(false);
+      more.current?.focus();
+    };
+    document.addEventListener("pointerdown", down, true);
+    document.addEventListener("keydown", key, true);
+    return () => {
+      document.removeEventListener("pointerdown", down, true);
+      document.removeEventListener("keydown", key, true);
+    };
+  }, [open]);
+  useEffect(() => {
+    if (!steps.length) setOpen(false);
   }, [steps.length]);
+  const words = !cur ? `${name}'s steps show here as it takes them.` : held ? (yours ? "Waiting while you have the page" : "Waiting while paused") : cur.words;
   return (
-    <aside className="ms-steps" aria-label="Steps">
-      <div className="ms-steps-h">
-        <span>Steps</span>
-        {steps.length > 0 && <span className="ms-steps-n">{steps.length}</span>}
-      </div>
-      {steps.length ? (
-        <ol ref={list}>
-          {steps.map((s) => {
-            const held = s.state === "now" && (yours || paused) && waiting;
-            return (
-              <li key={s.id} className={`ms-step is-${held ? "held" : s.state}`}>
-                <span className="ms-k" aria-hidden="true">
-                  {MARK[s.state]}
-                </span>
-                <div>
-                  <b>{held ? (yours ? "Waiting while you have the page" : "Waiting while paused") : s.words}</b>
-                  {s.detail && !held && <span>{s.detail}</span>}
-                </div>
-              </li>
-            );
-          })}
-        </ol>
-      ) : (
-        <p className="ms-steps-none">{name}'s steps show here as it takes them.</p>
+    <aside className={`ms-line is-${state}`} aria-label="Steps" ref={line}>
+      <span className="ms-k" aria-hidden="true">
+        {state === "done" || state === "needs" || state === "failed" ? MARK[state] : ""}
+      </span>
+      <span className={`t${cur ? "" : " is-none"}`}>
+        {words}
+        {cur?.detail && !held && <i>{cur.detail}</i>}
+      </span>
+      {steps.length > 0 && (
+        <button type="button" ref={more} className={`more${open ? " on" : ""}`} aria-expanded={open} aria-haspopup="true" onClick={() => setOpen((o) => !o)}>
+          {steps.length} {steps.length === 1 ? "step" : "steps"}
+          <Icon name={open ? "chevronDown" : "chevronUp"} size={11} />
+        </button>
       )}
+      {open &&
+        createPortal(
+          <div className="ms-pop" ref={pop} role="list" aria-label="All steps" style={{ left: at?.left ?? 0, width: at?.width ?? 0, bottom: at?.bottom ?? 0, visibility: at ? "visible" : "hidden", ["--who" as string]: colourOf(lane) } as CSSProperties}>
+            {steps.map((s, i) => {
+              const hold = i === steps.length - 1 && held;
+              return (
+                <div key={s.id} role="listitem" className={`r is-${hold ? "held" : s.state}`}>
+                  <span className="c" aria-hidden="true">
+                    {hold ? "" : MARK[s.state]}
+                  </span>
+                  <b>{hold ? (yours ? "Waiting while you have the page" : "Waiting while paused") : s.words}</b>
+                  {s.detail && !hold && <em>{s.detail}</em>}
+                </div>
+              );
+            })}
+          </div>,
+          document.body,
+        )}
     </aside>
   );
 }
 
-// ── A sign-in, in the chat ─────────────────────────────────────────────────────────────────────────────────────────────────────
+// ── A hand-over, in the chat ───────────────────────────────────────────────────────────────────────────────────────────────────
 
 /**
- * "Ivy needs you to sign in to x.com", under the reply that reached it: Open the sign-in shows its screen with the page yours, and
- * Hand back there tells it you're in; Skip this step tells it to go on without. Never a password typed by the mate.
+ * "Sign in to x.com to continue" (or "x.com needs you" for a robot check, a code, a passkey or the bank's own check), under the reply
+ * that reached it: Take over gives the person the page on the mate's screen, I'm done there tells the mate they're through; Skip this
+ * step tells it to go on without. Never a password or a code typed by the mate. Where there is no screen to take over (the web, the
+ * phone) the card says to open Friday on the computer.
  */
 export function SignInCard({ sid, invite, lane, host, at }: { sid: string; invite: string; lane: string; host: string; /** When it asked: a later ask of the same site is its own card's. */ at: number }) {
   // Asked once, then again only while it waits on you: a card from long ago asks nothing.
@@ -352,7 +406,8 @@ export function SignInCard({ sid, invite, lane, host, at }: { sid: string; invit
   useEffect(() => setPoll(open), [open]);
   const [said, setSaid] = useState("");
   const name = mateOn(lane)?.name ?? "It";
-  const act = async (a: "signin" | "skip") => {
+  const kind = mine?.kind ?? "signin";
+  const act = async (a: "signin" | "skip" | "give") => {
     setSaid("");
     const r = await screenAct(sid, invite, lane, a);
     if (!r.ok) return setSaid(r.error);
@@ -360,6 +415,7 @@ export function SignInCard({ sid, invite, lane, host, at }: { sid: string; invit
     if (a === "signin") showScreen(sid, lane);
   };
   const letter = (host.replace(/^www\./, "")[0] ?? "?").toUpperCase();
+  const here = screensOn();
   return (
     <div className="art-embeds">
       <div className="art-embed ms-signin" role="group" aria-label={`Sign in to ${host}`}>
@@ -367,16 +423,12 @@ export function SignInCard({ sid, invite, lane, host, at }: { sid: string; invit
           <span className="ms-site" aria-hidden="true">
             {letter}
           </span>
-          <b>Sign in to {host}</b>
+          <b>{HAND_OVER_HEAD(host, kind)}</b>
           <span className="art-sp" />
-          {open ? <span className="art-badge amber">Needs you</span> : mine?.state === "signed" ? <span className="art-badge green">Signed in</span> : mine?.state === "skipped" ? <span className="emb-sub">Skipped</span> : null}
+          {mine?.state === "open" ? <span className="art-badge blue">You're in control</span> : open ? <span className="art-badge amber">Needs you</span> : mine?.state === "signed" ? <span className="art-badge green">{kind === "signin" ? "Signed in" : "Done"}</span> : mine?.state === "skipped" ? <span className="emb-sub">Skipped</span> : null}
         </div>
-        {open && (
-          <p className="ms-signin-body">
-            {mine!.state === "open" ? `The page is yours on ${name}'s screen. Sign in there, then press Hand back and ${name} carries on.` : `For its next step ${name} needs you signed in. ${name} waits here and carries on once you've signed in. It never types your password.`}
-          </p>
-        )}
-        {open && (
+        {open && <p className="ms-signin-body">{mine!.state === "open" ? `The page is yours on ${name}'s screen. ${kind === "signin" ? "Sign in" : "Finish"} there, then press I'm done and ${name} carries on.` : here ? handOverBody(kind, name, !!mine!.parked) : HAND_OVER_PHONE}</p>}
+        {open && here && (
           <div className="emb-foot">
             <span className="art-sp" />
             {mine!.state === "asked" && (
@@ -384,8 +436,13 @@ export function SignInCard({ sid, invite, lane, host, at }: { sid: string; invit
                 Skip this step
               </button>
             )}
-            <button type="button" className="btn small primary" onClick={() => (mine!.state === "open" ? showScreen(sid, lane) : void act("signin"))}>
-              {mine!.state === "open" ? "Show the screen" : "Open the sign-in"}
+            {mine!.state === "open" && (
+              <button type="button" className="btn small ghost" onClick={() => showScreen(sid, lane)}>
+                Show the screen
+              </button>
+            )}
+            <button type="button" className="btn small primary" onClick={() => void act(mine!.state === "open" ? "give" : "signin")}>
+              {mine!.state === "open" ? "I'm done" : "Take over"}
             </button>
           </div>
         )}

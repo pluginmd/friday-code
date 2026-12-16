@@ -702,6 +702,8 @@ export function InlineEdit({
           e.stopPropagation();
           // The key is spent here: the Enter that saved a typed model name went on to press the pill that focus returned to,
           // and opened the picker again (Arun, 2026-10-28: "TEST EVERYTHING… EVERY INTERACTION, EVERY VISUAL").
+          // An input method's Enter picks its characters, not the name (Japanese, Chinese): saved, it kept half a word.
+          if (e.nativeEvent.isComposing || e.keyCode === 229) return;
           if (e.key === "Enter") (e.preventDefault(), finish(true));
           else if (e.key === "Escape") (e.preventDefault(), finish(false));
         }}
@@ -1015,7 +1017,7 @@ export function ConfirmDialog({ confirmation, onClose }: { confirmation: Confirm
             spellCheck={false}
             disabled={busy}
             onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), void go())}
+            onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229 && (e.preventDefault(), void go())}
           />
         )}
         {error && (

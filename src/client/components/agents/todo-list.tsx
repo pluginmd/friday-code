@@ -292,39 +292,11 @@ export const TodoItems = memo(function TodoItems({ items }: { items: TodoItem[] 
       <AnimatePresence initial={false} mode="popLayout">
         {items.map((item) => {
           const status = item.status ?? "pending";
-          return (
-            <motion.li
-              layout="position"
-              key={item.id}
-              initial={reduce ? { opacity: 1 } : { opacity: 0, y: 6 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={reduce ? { opacity: 0 } : { opacity: 0, y: -3 }}
-              transition={
-                reduce
-                  ? { duration: 0 }
-                  : {
-                      opacity: { duration: 0.18, ease: EASE_OUT },
-                      y: SPRING_LAYOUT,
-                      layout: SPRING_LAYOUT,
-                    }
-              }
-              className={cn(
-                "flex min-h-9 items-center gap-2.5 rounded-xl px-1.5 py-1",
-                item.onSelect && "cursor-pointer outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring",
-              )}
-              {...(item.onSelect
-                ? {
-                    role: "button",
-                    tabIndex: 0,
-                    onClick: item.onSelect,
-                    onKeyDown: (e: KeyboardEvent) => {
-                      if (e.key !== "Enter" && e.key !== " ") return;
-                      e.preventDefault();
-                      item.onSelect!();
-                    },
-                  }
-                : {})}
-            >
+          // A row with its own controls (a board task's menu) is no button itself: buttons inside a button read badly to a screen
+          // reader, so the row's words are the button and the controls sit beside it.
+          const nested = !!(item.onSelect && item.actions);
+          const main = (
+            <>
               <TodoStatusIcon status={status} />
               <span className="sr-only">{statusLabel(status)}: </span>
               <span className="flex min-w-0 flex-1 flex-col">
@@ -368,6 +340,49 @@ export const TodoItems = memo(function TodoItems({ items }: { items: TodoItem[] 
                   {item.detail}
                 </span>
               ) : null}
+            </>
+          );
+          return (
+            <motion.li
+              layout="position"
+              key={item.id}
+              initial={reduce ? { opacity: 1 } : { opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={reduce ? { opacity: 0 } : { opacity: 0, y: -3 }}
+              transition={
+                reduce
+                  ? { duration: 0 }
+                  : {
+                      opacity: { duration: 0.18, ease: EASE_OUT },
+                      y: SPRING_LAYOUT,
+                      layout: SPRING_LAYOUT,
+                    }
+              }
+              className={cn(
+                "flex min-h-9 items-center gap-2.5 rounded-xl px-1.5 py-1",
+                item.onSelect && !nested && "cursor-pointer outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring",
+                nested && "transition-colors hover:bg-muted/60",
+              )}
+              {...(item.onSelect && !nested
+                ? {
+                    role: "button",
+                    tabIndex: 0,
+                    onClick: item.onSelect,
+                    onKeyDown: (e: KeyboardEvent) => {
+                      if (e.key !== "Enter" && e.key !== " ") return;
+                      e.preventDefault();
+                      item.onSelect!();
+                    },
+                  }
+                : {})}
+            >
+              {nested ? (
+                <button type="button" onClick={item.onSelect} className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                  {main}
+                </button>
+              ) : (
+                main
+              )}
               {item.actions ? (
                 <span
                   className="shrink-0"

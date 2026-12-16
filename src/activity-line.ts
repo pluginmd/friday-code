@@ -1,6 +1,6 @@
 import { MAIN_LANE, type SessionEvent, type ToolCall } from "./types.js";
 import { limitHit } from "./limit-reset.js";
-import { callDoing, doingWords, draftingOf, goingOver, liveWords, livePhase, type Streaming } from "./step-words.js";
+import { callDoing, commandGist, doingWords, runWords, scripty, draftingOf, goingOver, liveWords, livePhase, type Streaming } from "./step-words.js";
 export { goingOver };
 
 /**
@@ -26,8 +26,9 @@ const parse = (raw: string): Record<string, unknown> => {
   }
 };
 
-/** The last path segments, which are the part somebody recognises: `src/server/routes/billing.ts` → `routes/billing.ts`. */
-const short = (p: string) => p.split("/").filter(Boolean).slice(-2).join("/");
+/** The last path segments, which are the part somebody recognises: `src/server/routes/billing.ts` → `routes/billing.ts`, and on
+ * Windows `C:\shop\src\cart.ts` → `src/cart.ts`. */
+const short = (p: string) => p.split(/[\\/]/).filter(Boolean).slice(-2).join("/");
 
 /** A tool call, in the present tense. */
 /** The names coding tools give the call that sends a subagent off (client/Subagents.tsx SUBAGENT_CALL). */
@@ -53,9 +54,9 @@ export function describeCall(call: Pick<ToolCall, "name" | "arguments">): string
       return `Writing ${short(s("path")) || "a file"}`;
     case "run_command":
     case "shell":
-      return s("command") ? `Running ${clip(s("command"), 48)}` : "Running a command";
+      return s("command") || s("description") ? runWords(s("command"), s("description")) : "Running a command";
     case "run_background":
-      return s("command") ? `Starting ${clip(s("command"), 46)} in the background` : "Starting a background command";
+      return s("command") && !scripty(s("command"), 46) ? `Starting ${commandGist(s("command"))} in the background` : s("description") ? runWords(s("command"), s("description"), 46) : "Starting a background command";
     case "read_background":
       return "Checking on a background command";
     case "stop_background":
@@ -87,6 +88,12 @@ export function describeCall(call: Pick<ToolCall, "name" | "arguments">): string
         return `Using ${service ?? "a connection"}${tool ? `: ${tool.replace(/[_-]+/g, " ")}` : ""}`;
       }
       if (SUBAGENT.test(call.name)) return s("description") ? `Sending off a subagent: ${clip(s("description"), 40)}` : "Sending off a subagent";
+      // A tool the working line knows by its own name (Claude Code's AskUserQuestion, ToolSearch, Monitor…): said as the row says
+      // it, not "Using ToolSearch".
+      {
+        const w = doingWords(callDoing(call));
+        if (w !== "Working" && w !== "Using friday") return w;
+      }
       return `Using ${call.name.replace(/[_-]+/g, " ")}`;
   }
 }

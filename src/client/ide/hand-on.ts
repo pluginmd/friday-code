@@ -4,6 +4,9 @@ import type { AskLane } from "../Activity.js";
 import type { quickConnect as Connect } from "../quickConnect.js";
 import type { Identity } from "../storage.js";
 import type { Send } from "../useSession.js";
+import { linksInstead } from "../group-data.js";
+import { hostApi } from "../local.js";
+import { sameLaneBody } from "../switch-in-place.js";
 
 /**
  * "Hand on to Codex now" on the column's bar (Arun, 2026-11-20, wave 5: "Claude Code may hit its limit in ~20 min · Hand on to Codex
@@ -58,7 +61,7 @@ export function handOnWhy(from: string, to: string): string {
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** `quickConnect` is given by the screen that has it (Activity.tsx): taking it from the module here would tie this chunk to the session screen's. */
-export async function handOnNow(get: () => HandCtx, quickConnect: typeof Connect, d: Pick<HandOn, "from" | "tool" | "to">): Promise<{ ok: boolean; error?: string }> {
+export async function handOnNow(get: () => HandCtx, quickConnect: typeof Connect, d: Pick<HandOn, "from" | "tool" | "to">, start: (body: string) => Promise<unknown> = (body) => hostApi(get().identity, "/api/runner/start", { method: "POST", body })): Promise<{ ok: boolean; error?: string }> {
   const first = get();
   const fromTool = first.state.engines[d.from]?.tool;
   const fromName = fromTool ? ENGINE_NAMES[fromTool] : "The agent";
@@ -66,10 +69,30 @@ export async function handOnNow(get: () => HandCtx, quickConnect: typeof Connect
   if (fromTool === d.tool) return { ok: false, error: `${toName} is the tool that is running; Friday doesn't move work between sign-ins of one tool.` };
   const task = lastTask(first.events, d.from);
   if (!task) return { ok: false, error: "There is no task to hand on yet." };
+  // A one-agent thread changes its agent's tool in place (Arun, 2026-12-16: "the threads dont need to be confined to one tool"), as
+  // the composer's tool picker does: the turn under way stopped, the lane's runner started again as the other tool, and the task
+  // given there. The tool coming in is told what the one before it did (handoff.ts toolTakeover, with its turn).
+  if (linksInstead(first.state)) {
+    const e = first.state.engines[d.from];
+    if (!e?.cwd) return { ok: false, error: "This thread has no folder to work in yet." };
+    if (runOf(get().state, d.from).status === "running") {
+      await get().send({ type: "run.cancel", ...(d.from !== MAIN_LANE ? { lane: d.from } : {}) });
+      for (let i = 0; i < 24 && runOf(get().state, d.from).status === "running"; i++) await wait(250);
+    }
+    const stopped = runOf(first.state, d.from).status === "running" ? ` ${fromName} was stopped, so press again.` : "";
+    try {
+      // Waits for the new tool to attach (runner.ts start): what is sent next goes to it, not to the tool it replaced.
+      await start(sameLaneBody({ sid: first.sid, invite: first.invite, lane: d.from, e, tool: d.tool }));
+    } catch (x) {
+      return { ok: false, error: `${toName} didn't start: ${(x as Error).message}.${stopped}` };
+    }
+    const sent = await get().send({ type: "instruct", lane: d.from, text: `${handOnWhy(fromName, toName)}\n\n${task}`, quiet: true });
+    return sent.ok ? { ok: true } : { ok: false, error: `${sent.error ?? `Couldn't hand that to ${toName}.`}${stopped}` };
+  }
   let to = d.to && first.state.engines[d.to]?.tool === d.tool ? d.to : "";
   if (!to) {
     const before = new Set(first.state.lanes.map((l) => l.id));
-    const r = await quickConnect({ identity: first.identity, state: first.state, events: first.events, sid: first.sid, invite: first.invite, tool: d.tool, from: d.from, send: first.send });
+    const r = await quickConnect({ identity: first.identity, state: first.state, events: first.events, sid: first.sid, invite: first.invite, tool: d.tool, from: d.from, send: first.send, swap: true });
     if (!r.ok) return { ok: false, error: r.error ? `${toName} didn't start: ${r.error}` : `${toName} didn't start.` };
     // Its lane is added at once; the handoff waits in it while the runner starts.
     for (let i = 0; i < 40 && !to; i++) {
@@ -83,6 +106,8 @@ export async function handOnNow(get: () => HandCtx, quickConnect: typeof Connect
     await get().send({ type: "run.cancel", ...(d.from !== MAIN_LANE ? { lane: d.from } : {}) });
     for (let i = 0; i < 24 && runOf(get().state, d.from).status === "running"; i++) await wait(250);
   }
+  // A swap, not an add (spec 31 rule 1): the one it goes to drives from here, the one it came from only reads.
+  if (!get().state.options.team && get().state.driverLane !== to) await get().send({ type: "driver.swap", to, from: d.from, why: "person", quiet: true });
   const sent = await get().send({ type: "instruct", lane: to, text: task, handoff: { fromLane: d.from, reason: handOnWhy(fromName, toName), carried: [] }, quiet: true });
   // The tool was stopped above: said, so the person knows to press again rather than wait on a tool that is not running.
   return sent.ok ? { ok: true } : { ok: false, error: `${sent.error ?? `Couldn't hand that to ${toName}.`} ${fromName} was stopped, so press again.` };

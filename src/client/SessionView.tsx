@@ -1,4 +1,6 @@
 import { StateRing, tickEvery } from "./presence.js";
+import { leadOf } from "../orchestration.js";
+import { pollWhileShown } from "./app-push.js";
 import { focusMainWindow, openSessionWindow, soloWindow } from "./session-window.js";
 import { openKeepGoing } from "./crew-carry-open.js";
 import { dragEnds } from "./drag-end.js";
@@ -11,8 +13,10 @@ import { isWorkSid, markWorkSession } from "./WorkMode.js";
 import { ClipModeRow } from "./ClipModeRow.js";
 import { SessionMenu } from "./SessionMenu.js";
 import { EmptyState } from "@/components/dass/EmptyState";
+import { Skeleton } from "@/components/ui/skeleton";
 import { lazy, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { shortcut } from "./Shortcuts.js";
+import { COMPOSER_ACTIONS, type ComposerActionId, runComposerAction } from "./composer-actions.js";
 import { createPortal } from "react-dom";
 import { tabRing, tabState } from "./agent-tab.js";
 import type { AgentView } from "../agents.js";
@@ -58,18 +62,28 @@ import { loadRecents, type Identity, type RecentSession, type RepoUse } from "./
 import { Check, ActionNote, InlineEdit, MenuButton, Segmented, SessionSkeleton, ShownText, Switch, inBand, isTyping, onBand, useConfirm, useDismiss, type MenuItem } from "./ui.js";
 import { getMode, IdeChatContext, openInCode, registerIdeTaker } from "./ide/mode.js";
 import { visibleComposer } from "./prefill.js";
+import { useKeyAction, useKeyFlag } from "./keybindings/runtime.js";
 import { useSession, type Send } from "./useSession.js";
+import { linksInstead } from "./group-data.js";
+const LinkedThreadDialog = lazy(() => import("./second-writer-offer.js").then((m) => ({ default: m.LinkedThreadDialog })));
 import type { Focus } from "../focus.js";
 import { CLASS_LABEL, COMMAND_CLASSES, type CommandClass } from "../command-class.js";
 import { FocusContext, herePublisher } from "./focusStore.js";
-import { MateHeaderTitle, mateOn, RoomMenu, TeamFaces, teamTitle, threadLaneOf } from "./Teammates.js";
+import { MateHeaderTitle, MatePill, mateOn, RoomMenu, RoomPill, TeamFaces, teamTitle, threadLaneOf } from "./Teammates.js";
 import { setMateTab, useMateTab } from "./mate-tab.js";
 const TeamPlan = lazy(() => import("./TeamPlan.js"));
 const CommitPeek = lazy(() => import("./CommitPeek.js").then((m) => ({ default: m.CommitPeek })));
 const RememberOffer = lazy(() => import("./RememberOffer.js"));
+// Quote, Cite and Side chat on a selection (cite.ts): loaded after the session screen, since nothing needs it until words are picked.
+const CiteLayer = lazy(() => import("./cite-layer.js"));
+// The project's shared actions (project-actions.ts): a menu in the header, and a row in the session's settings.
+const ProjectActions = lazy(() => import("./project-actions.js"));
+const ActionsSettingsRow = lazy(() => import("./project-actions-row.js"));
+import { RoomAccess } from "./room-access.js";
+const RoomProgress = lazy(() => import("./crew-plan.js").then((m) => ({ default: m.RoomProgress })));
 // Rewind in Code's column (ide/rewind-column.tsx): only mounted there.
 const ColumnRewind = lazy(() => import("./ide/rewind-column.js"));
-import { TeamHeaderControls } from "./TeamControls.js";
+import { AwaySwitch, TeamHeaderControls } from "./TeamControls.js";
 import { taskCount } from "./task-count.js";
 import TaskBoard from "./TaskBoard.js";
 import type { Streaming } from "../step-words.js";
@@ -88,6 +102,8 @@ const ThreadCard = lazy(() => import("./ThreadCard.js").then((m) => ({ default: 
 /** A ticket's session (Ticket → PR, Tickets.tsx): where it stands, above the chat. */
 const TicketStrip = lazy(() => import("./Tickets.js").then((m) => ({ default: m.TicketStrip })));
 const ThreadCardToggle = lazy(() => import("./ThreadCard.js").then((m) => ({ default: m.ThreadCardToggle })));
+// Spec 32: the workspace's live line and chip under the title (workspace-sheet.tsx), only for a thread Friday made one for.
+const WorkspaceHead = lazy(() => import("./workspace-sheet.js").then((m) => ({ default: m.WorkspaceHead })));
 import { folderName } from "./Workspace.js";
 import { onScreenOpened, onShowScreen } from "./screen-store.js";
 import { showCanvas } from "./canvas-open.js";
@@ -143,7 +159,6 @@ export function SessionView({
   invite: string;
   identity: Identity;
   agents: AgentView[];
-  /** Saved pipelines this person can apply to the session. */
   onSeen: (r: RecentSession) => void;
   /** Lifts this session's invite links so the sidebar can invite people into it. */
   onInvites: (invites: Record<string, string> | null) => void;
@@ -234,13 +249,16 @@ export function SessionView({
     }
   };
   const [tab, setTab] = useTab(sid);
+  // What a `when` in the shortcut table can ask about this session (keybindings/runtime.ts).
+  useKeyFlag("inSession", !offstage());
+  useKeyFlag("sidePanelOpen", !offstage() && bench);
+  useKeyFlag("sessionRunning", !offstage() && s.state?.run.status === "running");
   // ⌘⇧N (Ctrl+Shift+N): this session in a window of its own (session-window.ts). Not from that window itself.
-  useEffect(() => {
-    if (soloWindow() || beside) return;
-    const key = (e: KeyboardEvent) => (e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.code === "KeyN" && (e.preventDefault(), openSessionWindow(sid, invite));
-    addEventListener("keydown", key);
-    return () => removeEventListener("keydown", key);
-  }, [sid, invite]);
+  useKeyAction("session.window", (e) => {
+    if (soloWindow() || beside) return false;
+    e.preventDefault();
+    openSessionWindow(sid, invite);
+  });
   /**
    * The panel opening by itself on what just happened (Arun, 2026-11-16: "let's add these", after T3 Code): Changes when a turn
    * ends having changed files, Pull request when the session's commit opens one. Only in a coding session, only while the panel is
@@ -420,10 +438,10 @@ export function SessionView({
       setPeek({ commit: d.ref, lane: d.lane ?? MAIN_LANE });
     };
     const onCommand = (e: Event) => {
-      const d = (e as CustomEvent<{ command: string; from?: Element | null }>).detail;
+      const d = (e as CustomEvent<{ command: string; /** A project action pressed (project-actions.tsx): entered, not only typed. */ run?: boolean; from?: Element | null }>).detail;
       if (!mine(d) || !isLocal()) return;
       e.preventDefault();
-      void import("./Terminal.js").then((m) => m.typeInTerminal(sid, d.command));
+      void import("./Terminal.js").then((m) => (d.run ? m.runInTerminal(sid, d.command) : m.typeInTerminal(sid, d.command)));
       if (viewsRef.current && openTab({ sid, spec: { kind: "terminal" }, where: "beside", queue: true })) return;
       setTab("terminal");
       setBench(true);
@@ -437,7 +455,8 @@ export function SessionView({
       e.preventDefault();
       const own = sessionPrs(eventsRef.current).find((p) => new RegExp(`/pull/${d.n}(?:$|[/?#])`).test(p.url));
       if (own && viewsRef.current && openTab({ sid, spec: { kind: "pr" }, where: "beside", queue: true })) return;
-      if (own) return void window.open(own.url, "_blank", "noopener");
+      // Where the views are the side panel (Classic, a crew room, hosted), its Pull request view.
+      if (own) return void (setTab("pr"), setBench(true), setHistory(false));
       // Opened at once, so the press is what opens it (a window opened after a wait is blocked), and sent on once the remote is read.
       // The desktop app hands a new window's address to your browser, and blocks nothing: opened there once the address is known.
       const tab = window.fridayDesktop ? null : window.open("about:blank", "_blank");
@@ -545,11 +564,11 @@ export function SessionView({
           else if (st === "closed") setClosed(d.pr!.url);
         })
         .catch(() => {});
-    void ask();
-    const t = setInterval(ask, 60_000);
+    // Once a minute while the window shows, at once as it comes back (not every minute behind a hidden window).
+    const stop = pollWhileShown(() => void ask(), { every: 60_000, on: [] });
     return () => {
       live = false;
-      clearInterval(t);
+      stop();
     };
   }, [sid, invite, prUrl, !!merged, closed]); // eslint-disable-line react-hooks/exhaustive-deps
   // Agents' chats side by side: two on a laptop, three on a wide screen (Arun, 2026-10-18). Which ones is part of the page's
@@ -790,19 +809,13 @@ export function SessionView({
     if (loaded && focused !== ALL && focused !== MAIN_LANE && !laneIds.split(",").includes(focused) && !(s.state?.options.team && threadLaneOf(sid) === focused)) focusAgent(sid, ALL);
   }, [focused, laneIds, sid, loaded]); // eslint-disable-line react-hooks/exhaustive-deps
   // "/" jumps to the message box.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "/" && !e.metaKey && !e.ctrlKey && !isTyping(e.target) && !offstage()) {
-        const el = visibleComposer();
-        if (el && !el.disabled) {
-          e.preventDefault();
-          el.focus();
-        }
-      }
-    };
-    addEventListener("keydown", onKey);
-    return () => removeEventListener("keydown", onKey);
-  }, []);
+  useKeyAction("composer.focus", (e) => {
+    if (offstage()) return false;
+    const el = visibleComposer();
+    if (!el || el.disabled) return false;
+    e.preventDefault();
+    el.focus();
+  });
 
   // g then a letter jumps: d the last diff, q the last question, f the last failure, m my last message, r the last finished run.
   const jumpKeys = useRef<(e: KeyboardEvent) => void>(() => {});
@@ -828,59 +841,41 @@ export function SessionView({
   // ⌘1 ⌘2 ⌘3 for Tasks, Files and Terminal, and ⌘⇧H for History: the same
   // presses the header buttons make, so a keyboard gets there without aiming.
   // Held in a ref so the listener is added once and always sees the latest state.
-  const panelKeys = useRef<(e: KeyboardEvent) => void>(() => {});
-  panelKeys.current = (e) => {
-    if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
-    const t = (PANEL_KEYS as Record<string, Tab | undefined>)[e.key];
-    if (t && !e.shiftKey) {
-      e.preventDefault();
-      const same = bench && t === tab;
-      setBench(!same);
-      setTab(t);
-      if (!same) setHistory(false);
-      if (!same && doc.open) onDocChange({ open: false });
-    } else if (e.shiftKey && e.key.toLowerCase() === "h" && !isLocal()) {
+  useKeyAction(["panel.overview", "panel.files", "panel.terminal", "panel.preview", "history.toggle"], (e, id) => {
+    if (offstage()) return false;
+    if (id === "history.toggle") {
       e.preventDefault();
       setHistory(!history);
       if (!history) setBench(false);
+      return;
     }
-  };
-  useEffect(() => {
-    const on = (e: KeyboardEvent) => !offstage() && panelKeys.current(e);
-    addEventListener("keydown", on);
-    return () => removeEventListener("keydown", on);
-  }, []);
+    const t = PANEL_KEYS[id];
+    e.preventDefault();
+    const same = bench && t === tab;
+    setBench(!same);
+    setTab(t);
+    if (!same) setHistory(false);
+    if (!same && doc.open) onDocChange({ open: false });
+  });
 
   // ⌃1…⌃9 bring up an agent (Alt off a Mac), ⌃0 all of them, and ⌘J the next thing any agent is waiting on you for. In the
   // box too: switching agents mid-sentence is when it is wanted most. By the key's place, not its character, since ⌥ and a
   // digit type a symbol on a Mac.
-  const agentKeys = useRef<(e: KeyboardEvent) => void>(() => {});
-  agentKeys.current = (e) => {
+  useKeyAction(["agent.1", "agent.2", "agent.3", "agent.4", "agent.5", "agent.6", "agent.7", "agent.8", "agent.9", "agent.all", "needs.next"], (e, id) => {
     const st = s.state;
-    if (!st || replayAt !== null || e.shiftKey) return;
-    const digit = /^Digit(\d)$/.exec(e.code)?.[1];
-    // ⌃ on a Mac, where ⌥ and a digit type # or € on many keyboards; Alt elsewhere, where Ctrl and a digit are the panels' keys
-    // and AltGr (Ctrl+Alt to the browser) types { [ ] (2026-11-02 review: each switched agent and the character never came).
-    const pressed = /Mac|iPhone|iPad/.test(navigator.platform) ? e.ctrlKey && !e.altKey : e.altKey && !e.ctrlKey;
-    if (digit !== undefined && pressed && !e.metaKey && !e.getModifierState("AltGraph")) {
-      const ids = [MAIN_LANE, ...st.lanes.map((l) => l.id)];
-      const n = Number(digit);
-      const lane = n === 0 ? ALL : ids[n - 1];
-      if (!lane) return;
-      e.preventDefault();
-      focusAgent(sid, lane);
-      return;
-    }
-    if (e.key.toLowerCase() === "j" && (e.metaKey || e.ctrlKey) && !e.altKey) {
+    if (offstage() || !st || replayAt !== null) return false;
+    if (id === "needs.next") {
       e.preventDefault();
       if (!jumpToNeeds(sid, hubAgents)) s.notify("Nothing is waiting on you.");
+      return;
     }
-  };
-  useEffect(() => {
-    const on = (e: KeyboardEvent) => !offstage() && agentKeys.current(e);
-    addEventListener("keydown", on);
-    return () => removeEventListener("keydown", on);
-  }, []);
+    const ids = [MAIN_LANE, ...st.lanes.map((l) => l.id)];
+    const n = id === "agent.all" ? 0 : Number(id.slice(-1));
+    const lane = n === 0 ? ALL : ids[n - 1];
+    if (!lane) return;
+    e.preventDefault();
+    focusAgent(sid, lane);
+  });
 
   /** The session as Markdown, copied or saved as a file; what was loaded of it, which a long session fetches in full first. */
   const exportMarkdown = async (how: "copy" | "save") => {
@@ -912,14 +907,24 @@ export function SessionView({
     // The open-source edition has one person: nobody to hand the wheel to or take it from, so no commands about it (2026-11-04 QA).
     if (!isLocal() && driving) act("release", "Release control", "hand", () => send({ type: "control.yield" }));
     else if (!isLocal() && can(st, who.id, "control")) act("take", st.driver ? "Request control" : "Take control", "hand", () => send({ type: st.driver ? "control.request" : "control.claim" }));
-    if (st.run.status === "running" && mayStop) act("pause", "Stop the agent's task", "pause", () => send({ type: "run.pause" }));
-    if (st.run.status === "paused" && mayStop) act("resume", "Resume the agent", "play", () => send({ type: "run.resume" }));
+    // The thread's agent: its driver in a Code thread switched the old way, where the main lane only reads.
+    const at = leadOf(st, MAIN_LANE);
+    const atLane = at === MAIN_LANE ? {} : { lane: at };
+    if (runOf(st, at).status === "running" && mayStop) act("pause", "Stop the agent's task", "pause", () => send({ type: "run.pause", ...atLane }));
+    if (runOf(st, at).status === "paused" && mayStop) act("resume", "Resume the agent", "play", () => send({ type: "run.resume", ...atLane }));
     for (const v of VIEWS) act(`open-${v.tab}`, `Open ${v.label}`, v.icon, () => (setTab(v.tab), setBench(true)));
     if (!isLocal()) act("history", "Open history", "clock", () => (setHistory(true), setBench(false)));
     // The whole session as Markdown (session-markdown.ts), for a pull request, an issue or a file of its own.
     act("md-copy", "Copy this session as Markdown", "copy", () => void exportMarkdown("copy"));
     act("md-save", "Save this session as Markdown", "download", () => void exportMarkdown("save"));
     act("ask", "Write to the agent", "message", () => visibleComposer()?.focus(), "/");
+    // The message box's + and its keys (the slim box): attach, and the stash. Run on the box in view.
+    if (who.role !== "viewer") {
+      const inBox = (id: ComposerActionId) => () => ((b) => (b?.focus(), runComposerAction(id, sid, b)))(visibleComposer());
+      act("attach", "Attach files or photos", "image", inBox(COMPOSER_ACTIONS.attach), shortcut("⌘U"));
+      act("stash", "Set the draft aside", "box", inBox(COMPOSER_ACTIONS.stash), shortcut("⌘S"));
+      act("stash-pop", "Bring back the last draft set aside", "clock", inBox(COMPOSER_ACTIONS.stashPop), shortcut("⇧⌘S"));
+    }
     // The terminal view, the project's audit log, and the settings its
     // gear used to open. Back to chat hands every agent of yours open in its own screen back to Friday once its tool is done with
     // what it is doing there, never in the middle of it (Arun, 2026-10-30: "dont make the thing stop when witching from GUI to TUI").
@@ -1274,7 +1279,15 @@ export function SessionView({
         }}
       />}
       {racing && <RaceDialog state={state} me={me} identity={identity} sid={sid} invite={invite} send={send} onClose={() => setRacing(false)} solo={solo} />}
-      {connect !== null && <ConnectDialog state={state} me={me} sid={sid} invite={invite} identity={identity} send={send} lane={connect.lane} tool={connect.tool} {...(connect.from ? { from: connect.from } : {})} onClose={() => setConnect(null)} />}
+      {/* One agent per thread (Arun, 2026-12-14): another agent for a Code thread that has its agent opens as a linked thread instead.
+          A swap (from: Pass on, a usage limit) and a thread's first agent still go through the connect dialog. */}
+      {connect !== null && connect.lane === "" && !connect.from && linksInstead(state) ? (
+        <Suspense fallback={null}>
+          <LinkedThreadDialog title={state.title} parent={state.id} identity={identity} send={send} tool={connect.tool || undefined} onClose={() => setConnect(null)} />
+        </Suspense>
+      ) : (
+        connect !== null && <ConnectDialog state={state} me={me} sid={sid} invite={invite} identity={identity} send={send} lane={connect.lane} tool={connect.tool} {...(connect.from ? { from: connect.from } : {})} onClose={() => setConnect(null)} />
+      )}
       {/* The controls and the banners belong to the conversation, not to the
           window: keeping them inside this column is what lets the workbench
           start at the header's line instead of below everything the session
@@ -1284,7 +1297,7 @@ export function SessionView({
           const chat = (
             <div
               ref={setMainEl}
-              className={`sv-main${cardDocked ? " tc-docked" : ""}`}
+              className={`sv-main${cardDocked ? " tc-docked" : ""}${isLocal() && state.options.team && (focused !== ALL ? !!mateOn(focused) : !threadLaneOf(state.id)) ? " with-mate-pill" : ""}`}
               onDragOver={(e) => {
                 if (!wide || replaying || !e.dataTransfer.types.includes(AGENT_DRAG)) return;
                 e.preventDefault();
@@ -1318,6 +1331,9 @@ export function SessionView({
               {/* Banners are about now, so they go when the feed does. */}
               {/* No "While you were away" card (Arun, 2026-10-21: "get rid of this too"): the feed's "New since you looked" line marks where you left off. */}
               {!replaying && <Banners state={state} me={me} send={send} />}
+              {/* Its workspace, while it matters (spec 32 section 3.1): one live line at the top of the thread, gone once it's set up. Here
+                  rather than in the header, which a project's thread tabs take the place of. */}
+              {!replaying && (Object.values(state.engines).some((e) => e.workspace) || !!state.options.parent || !!state.workspaceGone) && <Suspense fallback={null}><WorkspaceHead state={state} sid={sid} identity={identity ?? null} invite={invite} /></Suspense>}
               {/* In Code's column: the chat's checkpoints and rewind, for the column's bar and history menu (Arun, 2026-11-19, wave 4). */}
               {inCodeColumn && !replaying && <Suspense fallback={null}><ColumnRewind sid={sid} invite={invite} events={s.events} state={state} me={me} send={send} notify={s.notify} identity={identity} /></Suspense>}
               {!replaying && <HandoverBanner state={state} me={me} />}
@@ -1404,6 +1420,12 @@ export function SessionView({
                 }
                 return <Activity {...activityProps} />;
               })()}
+              {isLocal() && state.options.team && focused !== ALL && mateOn(focused) && (
+                <MatePill lane={focused} open={bench && tab === "mate"} onToggle={() => (bench && tab === "mate" ? setBench(false) : (setBench(true), setTab("mate"), setHistory(false)))} />
+              )}
+              {isLocal() && state.options.team && focused === ALL && !threadLaneOf(state.id) && (
+                <RoomPill sid={state.id} name={teamTitle(state, ALL)} open={bench && tab === "room"} onToggle={() => (bench && tab === "room" ? setBench(false) : (setBench(true), setTab("room"), setHistory(false)))} />
+              )}
               {cardHere && !viewsTabs && replayAt === null && (
                 <Suspense fallback={null}>
                 <ThreadCard
@@ -1438,9 +1460,9 @@ export function SessionView({
               me={me}
               send={send}
               title={state.title}
-              tool={state.engines[MAIN_LANE]?.tool}
+              tool={state.engines[leadOf(state, MAIN_LANE)]?.tool}
               chat={chat}
-              strip={project ? (bar, onRename) => <ThreadTabs sid={sid} title={state.title} project={project} identity={identity} tool={state.engines[MAIN_LANE]?.tool} running={anyRunning(state)} onRename={onRename} bar={bar} /> : null}
+              strip={project ? (bar, onRename) => <ThreadTabs sid={sid} title={state.title} project={project} identity={identity} tool={state.engines[leadOf(state, MAIN_LANE)]?.tool} running={anyRunning(state)} onRename={onRename} bar={bar} /> : null}
               {...(inBand() ? {} : { onEnd: setTabEnd })}
               onPanel={(t) => (setTab(t), setBench(true), setHistory(false))}
               views={viewsTabs}
@@ -1449,7 +1471,9 @@ export function SessionView({
               {...(viewsTabs && cardHere
                 ? {
                     card: (
-                      <Suspense fallback={null}>
+                      // The tab is always shown, so while the card's code loads it holds the card's frame and rows rather than a
+                      // blank pane.
+                      <Suspense fallback={<aside className="tc" aria-label="This thread" aria-busy="true"><div className="tc-sec">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="mx-2 my-[9px] h-3.5" style={{ width: `${[62, 48, 70, 40][i]}%` }} />)}</div></aside>}>
                         {replayAt === null && (
                           <ThreadCard
                             inTab
@@ -1582,6 +1606,9 @@ export function SessionView({
       </div>
       {/* And shown, small, beside what was pressed: a failed Rewind or a Sign in said nothing anyone could see (ui.tsx ActionNote). */}
       <ActionNote text={s.toast} />
+      <Suspense fallback={null}>
+        <CiteLayer sid={sid} state={s.state} events={s.events} me={s.me.id} />
+      </Suspense>
       {peek && (
         <Suspense fallback={null}>
           <CommitPeek sid={sid} invite={invite} lane={peek.lane} commit={peek.commit} onClose={() => setPeek(null)} />
@@ -1983,7 +2010,7 @@ function TopBar({
         ) : threadsOn && project ? (
           // A project's threads as tabs, this one open, its name pressed to rename it as the title was (threads.tsx).
           <Suspense fallback={<h1>{shownTitle}</h1>}>
-            <ThreadTabs sid={sid} title={shownTitle} project={project} identity={identity} tool={state.engines[MAIN_LANE]?.tool} running={anyRunning(state)} onRename={owner && !named ? () => setEditing(true) : undefined} />
+            <ThreadTabs sid={sid} title={shownTitle} project={project} identity={identity} tool={state.engines[leadOf(state, MAIN_LANE)]?.tool} running={anyRunning(state)} onRename={owner && !named ? () => setEditing(true) : undefined} />
           </Suspense>
         ) : (
           // Renamed from the keyboard too, where a click renames it (2026-10-27 audit: it couldn't be reached by Tab).
@@ -1997,7 +2024,8 @@ function TopBar({
             {shownTitle}
           </h1>
         )}
-        {state.options.team && !editing && <TeamFaces sid={state.id} lead={state.lead ?? null} />}
+        {state.options.team && !editing && !(isLocal() && !threadLaneOf(state.id)) && <TeamFaces sid={state.id} lead={state.lead ?? null} />}
+        {state.options.team && !editing && <Suspense fallback={null}><RoomProgress sid={state.id} invite={invite} events={events} /></Suspense>}
         {/* Only when something needs a person. "Working" and "Idle" were a permanent
             tag saying the ordinary thing was happening, and "Stopped" was a red
             mark by the title for a run that had said so in the conversation. */}
@@ -2040,6 +2068,7 @@ function TopBar({
     <>
       {strip}
       <div className="tb-right" data-slot="session.actions">
+        {isLocal() && state.options.team && !editing && identity && <RoomAccess identity={identity} sid={state.id} />}
         {/* Who is here, and the people panel, are Team's: on Solo you work alone (sharing to viewers is to be worked out). */}
         {/* On Solo nobody else works here, but a watch link can bring viewers: a quiet eye and a count, only while somebody is watching. */}
         {/* People watching through the viewer link without an account are counted here too, on every plan, as "someone watching". */}
@@ -2075,6 +2104,10 @@ function TopBar({
             "move this somewhere else and add more control over this as well"); the tab carries their count. */}
         {/* Not where the views are tabs: the card is the Thread tab there, ⌘I and the side panel button's menu bring it forward
             (TabGroups.tsx; Arun, 2026-12-05: "I like B"). */}
+        {/* The project's shared actions (.friday/actions.json): a menu of its buttons, when the project has them or scripts to make them from. */}
+        <Suspense fallback={null}>
+          <ProjectActions state={state} send={send} notify={notify} viewer={me.role === "viewer"} />
+        </Suspense>
         {isLocal() && !state.options.team && !state.options.work && !view.views && <Suspense fallback={null}><ThreadCardToggle state={state} /></Suspense>}
         {/* A session's own window (session-window.ts): the way back to the main one. */}
         {soloWindow() && (
@@ -2091,8 +2124,11 @@ function TopBar({
         {/* A room's settings with the header's other buttons, where a Code session has its gear, rather than an "…" beside its name (Arun, 2026-10-27: "place the edit room button somewhere better"). */}
         {/* The team's own: its threads, its board, Stop all while anyone works, and Away / Pause (TeamControls.tsx; Arun, 2026-10-28). */}
         {/* Not in a crew mate's own chat: its settings hold its controls (Arun, 2026-11-15). */}
+        {/* In a crew mate's own chat the room's controls stay out, but Away is the crew's, and it had no way on from here (crew audit J-001). */}
+        {state.options.team && isLocal() && mateLane && identity && <AwaySwitch identity={identity} notify={notify} />}
         {state.options.team && !(isLocal() && mateLane) && <TeamHeaderControls identity={identity} state={state} events={events} send={send} notify={notify} panel={isLocal() ? { on: view.bench && view.tab === "room", toggle: () => (view.bench && view.tab === "room" ? view.onPanel() : view.onTab("room")) } : { on: view.bench || view.history.open, toggle: view.onPanel }} />}
-        {state.options.team && <MateGear sid={sid} on={view.bench && view.tab === "mate"} onToggle={() => (view.bench && view.tab === "mate" ? view.onPanel() : view.onTab("mate"))} />}
+        {/* On this computer a crew mate's pill over its chat opens its profile instead (MatePill; Arun, 2026-12-12). */}
+        {state.options.team && !isLocal() && <MateGear sid={sid} on={view.bench && view.tab === "mate"} onToggle={() => (view.bench && view.tab === "mate" ? view.onPanel() : view.onTab("mate"))} />}
         {/* Its settings are in its profile, in the side panel, in the open-source edition (TeamControls.tsx RoomProfile). */}
         {state.options.team && !isLocal() && <RoomMenu identity={identity} sid={state.id} notify={notify} />}
         {state.options.work && <button type="button" className={`panel-tab icon work-browser-btn ${view.bench && view.tab === "preview" ? "on" : ""}`} aria-pressed={view.bench && view.tab === "preview"} aria-label={view.bench && view.tab === "preview" ? "Close the browser" : "Open the browser"} title={view.bench && view.tab === "preview" ? "Close the browser" : "Browser: the pages the agents open, and any you want"} onClick={() => view.onTab("preview")}><Icon name="webBrowser" size={17} /></button>}
@@ -2216,12 +2252,23 @@ function Meter({ events, running }: { events: SessionEvent[]; running: boolean }
     // The page's one 1-second ticker, shared with every other clock and still while the window is hidden (presence.tsx).
     return tickEvery(1000, setNow);
   }, [running]);
-  let start = -1;
-  for (let i = events.length - 1; i >= 0; i--) if (events[i]!.body.type === "run.started") { start = i; break; }
-  if (start < 0) return null;
-  const from = events[start]!.ts;
-  const end = running ? now : (events.slice(start).find((e) => e.body.type === "run.ended")?.ts ?? events.at(-1)!.ts);
-  const tokens = events.slice(start).reduce((n, e) => n + (e.body.type === "agent.message" ? (e.body.tokens ?? 0) : 0), 0);
+  // Read from the log once an event, not on each second's tick: a long run is thousands of events, copied and summed every second.
+  const run = useMemo(() => {
+    let start = -1;
+    for (let i = events.length - 1; i >= 0; i--) if (events[i]!.body.type === "run.started") { start = i; break; }
+    if (start < 0) return null;
+    let ended: number | undefined;
+    let tokens = 0;
+    for (let i = start; i < events.length; i++) {
+      const b = events[i]!.body;
+      if (b.type === "agent.message") tokens += b.tokens ?? 0;
+      else if (b.type === "run.ended" && ended === undefined) ended = events[i]!.ts;
+    }
+    return { from: events[start]!.ts, ended: ended ?? events.at(-1)!.ts, tokens };
+  }, [events]);
+  if (!run) return null;
+  const { from, tokens } = run;
+  const end = running ? now : run.ended;
   const secs = Math.max(0, Math.round((end - from) / 1000));
   const time = secs < 60 ? `${secs}s` : `${Math.floor(secs / 60)}m ${String(secs % 60).padStart(2, "0")}s`;
   return (
@@ -2323,6 +2370,9 @@ function SettingsBody({ state, send, meter, solo = false, invite = "" }: { state
       </div>
       </>
       )}
+      <Suspense fallback={null}>
+        <ActionsSettingsRow state={state} />
+      </Suspense>
       <div className="set-row">
         <div>
           <div className="set-label">Plan first</div>
@@ -2449,7 +2499,7 @@ function ApproveRules({ state, send }: { state: SessionState; send: Send }) {
  */
 
 /** The key that opens each of the three, after ⌘ or Ctrl. */
-const PANEL_KEYS: Record<string, Tab> = { "1": "overview", "2": "files", "3": "terminal", "4": "preview" };
+const PANEL_KEYS: Record<string, Tab> = { "panel.overview": "overview", "panel.files": "files", "panel.terminal": "terminal", "panel.preview": "preview" };
 const MOD = typeof navigator !== "undefined" && /mac/i.test(navigator.userAgent) ? "⌘" : "Ctrl+";
 
 /** The panels, in the order they answer the questions people ask of a run. */

@@ -1,0 +1,15 @@
+/* The project's shared actions (project-actions.tsx): a header button, its menu rows, the problems list and the dialogs. Cobalt: the
+   accent for the pressed state; red only for a file that failed to load. Rounded squares, never pills. */
+.pa-btn { position: relative; }
+.pa-btn.on { color: var(--acc-text, var(--acc)); }
+.pa-dot { position: absolute; top: 5px; right: 5px; width: 7px; height: 7px; border-radius: 3px; background: var(--danger); box-shadow: 0 0 0 2px var(--card); }
+.pa-empty { margin: 0; padding: 8px 10px; font-size: 12.5px; line-height: 1.4; color: var(--text-muted); }
+.pa-problems { margin: 4px 0 0; padding: 8px 10px; list-style: none; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 6px; font-size: 12px; line-height: 1.4; color: var(--ink-2); }
+.pa-problems li { overflow-wrap: anywhere; }
+.pa-problems li b { font-weight: 600; color: var(--ink); }
+.pa-problems li[data-level="error"] b { color: var(--danger); }
+.pa-cmd { margin: 0; padding: 10px 12px; max-height: 160px; overflow: auto; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--hover); color: var(--ink); font-family: var(--font-mono, ui-monospace, monospace); font-size: 12.5px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.pa-list { display: flex; flex-direction: column; gap: 10px; max-height: min(360px, 50vh); overflow-y: auto; }
+.pa-err { margin: 8px 0 0; font-size: 12.5px; color: var(--danger); }
+.pa-edit { width: 100%; font-family: var(--font-mono, ui-monospace, monospace) !important; font-size: 12.5px !important; line-height: 1.5 !important; white-space: pre; }
+.pa-problems.flat { margin-top: 10px; padding: 0; border: 0; }

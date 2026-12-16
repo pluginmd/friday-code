@@ -158,7 +158,20 @@ for (const edition of ["hosted", "local"] as const) {
     // Running in the box's own picker (model-label.ts, AgentModelPicker.tsx) and Settings' sections for ⌘K.
     // To 476 on Dec 10 2026 (475.0 local, a few bytes over): an open the tab groups leave to the caller is no longer swallowed
     // (tab-open.ts groupsDrawn) and a file tab can read from another agent's folder (tab-layout.ts lane), both loaded with the app.
-    const FIRST = 476;
+    // To 478 on Dec 12 2026 (477.7 local): the crew's sixteen pixel characters (pixel-crew.ts), drawn in the sidebar's crew on the
+    // first screen, so they can't wait.
+    // To 479 on Dec 12 2026 (478.0 local): a new mate from one sentence (the v4 setup mock), its page lazy, only its hook in the form.
+    // Down to 474 on Dec 12 2026 (472.1 local, 471.1 hosted, from 477.7): Captains went, their page, sidebar strips and watcher.
+    // Down to 471 on Dec 12 2026 (469.2 local, 468.1 hosted): the speed pass, new size + about 1 KB so growth is a choice.
+    // To 473 on Dec 14 2026 (472.2 local, 471.2 hosted, +2.0): linked threads in the sidebar (spec 31 phase 3, Orca's rows): a
+    // parent's linked threads nested under it with their "N linked" control and counts, queued ones as quiet rows, a thread's branch,
+    // change and pull request on its row, the roll-up, families kept together in Needs you, drag a row onto another to link it.
+    // To 478 on Dec 15 2026 (477.1 local, 476.4 hosted, +4.1): Captains back in Arun's build (his ask, 2026-12-15: "bring back the
+    // captains page"): the rail's Captains place and each project card's Captain strip in the sidebar, as they were before 12-12.
+    // To 479 on Dec 16 2026 (478.3 local, +0.6): a sidebar row's step said truly, from real logs (step-words.ts: Codex's shell
+    // wrapper taken off, chains split outside quotes, long paths said by their last parts, Claude Code's own tools named), and the
+    // row says it in its first frame, so it can't wait.
+    const FIRST = 479;
     assert.ok(kb < FIRST, `The first screen downloads ${kb.toFixed(1)} KB brotli of app.js and its static imports, ${(kb - FIRST).toFixed(1)} KB over its ${FIRST} KB budget: something now loads with the app that could wait. Load it lazily (lazy-answer.tsx, React.lazy) or say why above and raise the budget. Its biggest modules as built: ${first.biggest}.`);
     // A session link waits on the session screen too: CodeMirror (~150 KB packed) loads with the first file opened, not here
     // (mirror-editor.tsx). Nov 4 2026, merged with build/e2e-hardening: 890 KB hosted (1,048 KB before; Oct 22: 710 KB).
@@ -257,7 +270,52 @@ for (const edition of ["hosted", "local"] as const) {
     // (AnswerParts chips and the session's handlers for them); the commit view itself loads on its first press.
     // To 1017 on Dec 10 2026 (1015.3 local): pull requests and whole paths in an answer are pressable, the talk key is answered
     // anywhere in a session and the voice model warmed for someone who talks (VoiceMic.tsx), and the thread card opens the IDE.
-    const SESSION = 1017;
+    // To 1018 on Dec 12 2026 (1017.3 local): the session feed split by area into src/client/activity/ (overview audit), the same
+    // code in thirteen modules, a fraction of a KB of their seams.
+    // To 1021 on Dec 12 2026 (1020.1 local): the crew's sixteen pixel characters (pixel-crew.ts), with the faces on every screen.
+    // To 1022 on Dec 12 2026 (1021.2 local): the v4 group chat (Arun approved the mock): a go-ahead inside the mate's reply, the
+    // result line under its work, the room's Auto / Full access and its progress.
+    // Down to 1016 on Dec 12 2026 (1014.5 local, from 1021.1): Captains went.
+    // Back at 1016 on Dec 12 2026 after the Crew mates' behaviour (spec 28) raised it to 1018 (1017.2 local, 1016.3 hosted): a crew
+    // mate's go-ahead card, its Expired state and the saved-rule line (rule words, overnight scopes) are a chunk of their own
+    // (activity/mate-permission.tsx), 1013.2 local, 1012.3 hosted.
+    // Down to 1013 on Dec 12 2026 (1011.8 local, 1011.0 hosted), the same.
+    // To 1015 on Dec 12 2026 (1013.4 local): past turns stay open with searchable sketches (+0.6) and a thread's tools reconnect
+    // on open with a quiet Connecting state (+1.0); still under the 1016 the day started with.
+    // To 1017 on Dec 13 2026 (hosted 1016.6, +0.6 from the crew-flow fixes): Away from a mate's own chat (SessionView), its Crew-page
+    // trigger, and the 500 wording and Retry now; the resume line itself loads lazily (activity/resume-line.tsx).
+    // To 1021 on Dec 13 2026 (local 1020.4, hosted 1019.8, +3.3 for the shortcut table): the key matcher with its layout handling, the
+    // `when` parser and the table's own keys are what every screen needs before it can answer a key (keybindings/); the names, the
+    // recorder, the conflict check and the Settings page load with Settings, and the "?" sheet when it is asked for.
+    // To 1027 on Dec 14 2026 (+0.2 for cite and project actions, three lazy mounts): the composer pack (+4.3: stash list, paste-to-file rule, send and go to next) on top of the shortcut table (+3.3).
+    // To 1029 on Dec 14 2026 (+1.0, measured 1028.0 local, 1027.4 hosted): the slim box, its tool row and the swap it shares with the
+    // agent picker, the mode picker, the + menu that holds the stash, and the box's five keys in the shortcut table and list.
+    // To 1032 on Dec 14 2026 (+1.9, measured 1030.9 local): the kit's Button under the box's two chips (affectUI throughout, Arun);
+    // drawn with the box, so not loaded later. The kit's menus for + and the mode load beside the screen (composer-menus.tsx).
+    // To 1028 on Dec 14 2026 (local 1027.6, +0.6): one agent per thread (spec 31 phase 3): linked threads nested under their parent in
+    // the sidebar, the Details panel's one agent, every add-agent path opening a linked thread; the group strip, its end check, the
+    // crumb and the linked-thread dialog load lazily (group-strip.tsx, second-writer-offer.tsx).
+    // To 1030 the same day (local 1029.5, +1.5): the sidebar's linked threads above, and the session's lazy mounts for the link cards
+    // (Started, Update, Task from), the escalation card and Move to its own thread; the cards themselves load with group-strip.tsx.
+    // To 1035 on Dec 14 2026: the slim composer on affectUI (1032) and orchestration phase 3 (+2.3: sidebar rows, link cards, Details reshaped) together.
+    // To 1037 the same day: a linked thread's tool and model on its plan row and Started card (thread-run.ts, Arun: "open up threads
+    // with certain models and accounts based on the prompt").
+    // To 1040 on Dec 15 2026 (1038.8 local, 1038.0 hosted, +1.8): the agents' talk as an affectUI card (talk-group.tsx, Arun: mock A,
+    // "use affectUI components"), its Card and Badge with the chat's feed; kept off the first screen by its own module.
+    // To 1041 the same day (1040.1 local, 1039.6 hosted, +0.5): a coding session's working line said exactly (run-line.tsx exactStep,
+    // step-words.ts commandGist and thoughtLine, useSession.ts useLaneThought; Arun: "show what is being ran or done"), drawn in a
+    // live session's first frame, so nothing to defer; the line's duplicated rows were shared to keep it to that.
+    // To 1046 on Dec 15 2026 (1045.4 local, 1044.7 hosted, +4.4): Captains back (the first screen's +4.1 above, which a session
+    // link loads too).
+    // To 1047 the same day (1046.7 local, 1045.6 hosted, +1.3): every chat picture one frame with hover tools and a right-click
+    // menu (ChatPictures.tsx PictureFrame; Arun: "make the images and stuff more cleaner and give it native controls too"), drawn
+    // with the picture; the large viewer (LightboxView.tsx) and the copy/save work (picture-work.ts) load on the first press.
+    // To 1048 the same day (1047.3 local and hosted, +0.6): the four linked threads together with the chat's pull request card:
+    // taking back or editing a queued message (queue-take-back.ts), the session screen's small fixes, and finding the pull
+    // requests a reply opened (run-block.tsx prsOpened); the card itself and what it reads of the call load when one shows.
+    // To 1050 on Dec 16 2026 (1049.5 local, 1048.6 hosted): a step said truly from real logs (step-words.ts, the first screen's +0.6
+    // above), drawn by the sidebar row and the working line in a live session's first frame. Hosted already stood at 1048.5 before it.
+    const SESSION = 1050;
     assert.ok(session.kb < SESSION, `A session link downloads ${session.kb.toFixed(1)} KB brotli before it can draw, ${(session.kb - SESSION).toFixed(1)} KB over its ${SESSION} KB budget: something now loads with the session screen that could wait for the card or panel that shows it. Its biggest modules as built: ${session.biggest}.`);
   });
 }

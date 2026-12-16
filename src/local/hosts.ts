@@ -21,13 +21,13 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { createReadStream, existsSync, readFileSync } from "node:fs";
-import { mkdtemp, readFile, stat } from "node:fs/promises";
+import { mkdtemp, stat } from "node:fs/promises";
 import net from "node:net";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { objectShape, readJson, updateJson } from "../safe-file.js";
-import { FIND_NODE, PACKAGE, SSH_HOST, sshConfigHosts } from "./add-computer.js";
+import { FIND_NODE, LINUX_USER_SYSTEMD, nodeError, PACKAGE, SSH_HOST, sshArgs, sshHostsFrom, sshConfigFile } from "./add-computer.js";
 import { enterLink, KEY_FILE, KEY_HEADER } from "./local-key.js";
 
 export interface HostRecord {
@@ -147,7 +147,7 @@ say "FRIDAY_INSTALLED $("$NODE" -p 'require(process.argv[1]).version' "$DIR/node
   const envs = [`FRIDAY_HOME=$DIR/data`, `PORT=$PORT`, "FRIDAY_SERVICE=1", "FRIDAY_NO_OPEN=1", "FRIDAY_HOST=1", ...extra];
   return `${head}[ -e "$BIN" ] || { say "FRIDAY_ERROR install"; exit 25; }
 say "FRIDAY_STEP service"
-${stop}PORT=$("$NODE" -e '
+${LINUX_USER_SYSTEMD}${stop}PORT=$("$NODE" -e '
 const net = require("net");
 const free = (p, h) => new Promise((r) => { const s = net.createServer(); s.once("error", () => r(false)); s.listen(p, h, () => s.close(() => r(true))); });
 (async () => { for (const p of process.argv.slice(1).map(Number)) if ((await free(p, "127.0.0.1")) && (await free(p, "::1").catch(() => true))) { process.stdout.write(String(p)); return; } process.exit(1); })();
@@ -167,7 +167,7 @@ if [ "$(uname -s)" = "Linux" ] && command -v systemctl >/dev/null 2>&1 && system
   chmod 600 "$UNIT"
   systemctl --user daemon-reload
   systemctl --user enable --now friday-host.service >/dev/null 2>&1
-  loginctl enable-linger "$(id -un)" >/dev/null 2>&1 || say "FRIDAY_WARN linger"
+  [ -n "$LINGER" ] || say "FRIDAY_WARN linger"
   HOW=systemd
 elif [ "$(uname -s)" = "Darwin" ]; then
   PLIST="$HOME/Library/LaunchAgents/com.tryfriday.host.plist"
@@ -233,9 +233,8 @@ export function hostResult(out: string, ssh: string): { ok: true; port: number; 
     return { ok: false, error: `Friday was installed on ${ssh} but didn't start within four minutes.${tail ? ` Its log: ${tail}` : ""}` };
   }
   // The rest is the same as setting up a linked computer: Node, npm, git, keys, names, a refused host key.
-  const old = out.match(/^FRIDAY_ERROR old-node (\d+)$/m);
-  if (old) return { ok: false, error: `${ssh} has Node ${old[1]}. Friday needs Node 22 or newer there: update it, then try again.` };
-  if (/^FRIDAY_ERROR no-node$/m.test(out)) return { ok: false, error: `${ssh} doesn't have Node. Install Node 22 or newer there, then try again.` };
+  const node = nodeError(out, ssh);
+  if (node) return { ok: false, error: node };
   if (/^FRIDAY_ERROR no-npm$/m.test(out)) return { ok: false, error: `${ssh} has Node but no npm beside it. Install Node from nodejs.org there, then try again.` };
   if (/^FRIDAY_ERROR no-git$/m.test(out)) return { ok: false, error: `${ssh} doesn't have git, which Friday needs. Install it there, then try again.` };
   if (/^FRIDAY_ERROR install$/m.test(out)) return { ok: false, error: `Friday couldn't be installed on ${ssh}: ${out.split("\n").filter((l) => l.trim() && !/^FRIDAY_/.test(l)).slice(-2).join(" ").slice(0, 300) || "npm said no"}` };
@@ -305,11 +304,8 @@ export async function hostPackage(): Promise<{ file: string } | { spec: string }
 
 type SshRun = (args: string[], o: { stdin?: string | NodeJS.ReadableStream; ms: number }) => Promise<{ code: number | null; out: string }>;
 
-/** ssh as this computer's own: its config (or the one FRIDAY_SSH_CONFIG names, for a test), keys and agent; never a password prompt. */
-export function sshArgs(): string[] {
-  const cfg = process.env.FRIDAY_SSH_CONFIG;
-  return [...(cfg ? ["-F", cfg] : []), "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "StrictHostKeyChecking=accept-new"];
-}
+/** ssh as this computer's own (add-computer.ts sshArgs: its config, its local VMs', keys and agent). */
+export { sshArgs };
 
 const runSsh: SshRun = (args, o) =>
   new Promise((resolve) => {
@@ -497,12 +493,40 @@ export class Hosts {
 
   /** Every host's tunnel opened, for as long as this Friday runs. */
   async start(): Promise<void> {
+    this.stopped = false;
     await this.loaded;
+    // Closed while the list loaded (a quick start and close): nothing opened after stop(), or its clock outlives the server.
+    if (this.stopped) return;
     for (const h of this.records) this.tunnel(h).start();
+    this.watchWake();
   }
 
+  private stopped = false;
   stop(): void {
+    this.stopped = true;
     for (const t of this.tunnels.values()) t.stop();
+    if (this.wake) clearInterval(this.wake);
+    this.wake = null;
+  }
+
+  private wake: NodeJS.Timeout | null = null;
+  /**
+   * This computer back from sleep, seen here as a clock that jumped: every tunnel tried again at once, rather than after its
+   * backoff (up to a minute) ran out. Only the desktop app told it before (its powerMonitor); a browser on `npx` Friday, or a
+   * headless one, waited.
+   */
+  private watchWake(every = 5_000): void {
+    if (this.wake) return;
+    let last = Date.now();
+    this.wake = setInterval(() => {
+      const now = Date.now();
+      if (now - last > every * 4) {
+        this.log(`[hosts] back after ${Math.round((now - last) / 1000)} s away: reconnecting`);
+        this.kick();
+      }
+      last = now;
+    }, every);
+    this.wake.unref?.();
   }
 
   /** This computer woke or came back online: every host asked again at once. */
@@ -596,8 +620,7 @@ export class Hosts {
   /** The hosts in this person's ~/.ssh/config, to pick from, less the ones already hosts. */
   async sshHosts(): Promise<string[]> {
     await this.loaded;
-    const cfg = process.env.FRIDAY_SSH_CONFIG || path.join(homedir(), ".ssh", "config");
-    const all = sshConfigHosts(await readFile(cfg, "utf8").catch(() => ""));
+    const all = await sshHostsFrom(sshConfigFile() ?? path.join(homedir(), ".ssh", "config"));
     return all.filter((h) => !this.records.some((r) => r.ssh === h)).slice(0, 100);
   }
 

@@ -1,10 +1,11 @@
 import { GitHubConnect } from "./GitHubConnect.js";
+import { GitLabConnect } from "./GitLabConnect.js";
 import { MachineBadge } from "./MachineBadge.js";
 import { pickedMachine, useMachine } from "./local.js";
 import { ComputerUseRow } from "./ComputerUse.js";
 import { isLocal } from "./edition.js";
 import type { Identity } from "./storage.js";
-import { AutoUpdateRow, KeepAwakeSetRow } from "./settings/rows.js";
+import { AutoUpdateRow, IdleCompactRow, KeepAwakeSetRow } from "./settings/rows.js";
 import { SetRow, SetSection, Status } from "./settings/kit.js";
 import { toolsReady } from "./tool-meters.js";
 import { Switch } from "./settings-kit.js";
@@ -32,6 +33,7 @@ export function CodingToolsSection({ identity }: { identity: Identity }) {
       {here && (
         <div className="set-card2">
           <AutoUpdateRow identity={identity} />
+          <IdleCompactRow identity={identity} />
         </div>
       )}
       {/* Its own cards (design A), so no card around them; one card while there's no computer to list. */}
@@ -77,6 +79,13 @@ export function GitHubRow({ identity }: { identity: Identity }) {
       </div>
     );
   return <SetRow label="GitHub" setting="github" sub="Connect this computer first: GitHub signs in through the computer your agents run on." />;
+}
+
+/** Connections › GitLab: the personal access token your agents open and read merge requests with, through the computer they run on. */
+export function GitLabRow({ identity }: { identity: Identity }) {
+  const { state: machine } = useMachine(identity);
+  if (machine.mode === "local" || machine.mode === "linked") return <GitLabConnect identity={identity} />;
+  return <SetRow label="GitLab" setting="gitlab" sub="Connect this computer first: GitLab is read through the computer your agents run on." />;
 }
 
 /** Agents › Permissions: what agents may do on this computer beyond the folders you give them. */

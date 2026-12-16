@@ -14,7 +14,6 @@
   overflow: clip;
 }
 html.dark :is(.sb-tray.sb-card, .sb-card.sb-proj-card) { box-shadow: 0 0 0 var(--hair) var(--border-strong); }
-.sb-card.sb-card-drop { box-shadow: 0 0 0 2px color-mix(in srgb, var(--live) 55%, transparent); }
 
 /* The head: a 20px tile, the name 13/500 with its chevron just after it, the count faint at the right; 38px, the whole of a folded
    card. */
@@ -47,13 +46,7 @@ html .sb-panel-inner .sb-card .sb-gstate.needs { background: color-mix(in srgb, 
 .sb-card-facts { position: relative; }
 .sb-card:has(> [data-slot="collapsible"] [data-sidebar="group-label"]:hover) .sb-card-facts, .sb-proj-card:has(> .dass-row:hover) .sb-card-facts { background: var(--hover); }
 .sb-card-facts > * { display: inline-flex; flex: none; align-items: center; gap: 4px; }
-.sb-card-facts > * + *::before { content: "·"; margin: 0 6px; color: var(--faint); font: 400 12px var(--font); }
-.sb-card-facts .sb-changes { gap: 5px; }
-.sb-card-facts > .sb-changes::before { margin-right: 1px; }
-/* Lines changed in the card's own face, figures in columns, as the mock has them. */
-.sb-card .sb-changes { font: 500 12px/16px var(--font); font-variant-numeric: tabular-nums; }
-.sb-card-facts .sb-changes .add { color: var(--green); }
-.sb-card-facts .sb-changes .del { color: var(--red); }
+.sb-card-facts > * + *::before { content: "·"; margin: 0 6px; color: var(--faint); font: 400 12px var(--font-sans); }
 .sb-card-facts svg { width: 12px; height: 12px; }
 
 /* A project you made: the same head, its folder in the tile's place, its New thread and ⋯ on hover in its count's place. */
@@ -78,7 +71,7 @@ html .sb-panel-inner .sb-scroll .sb-card .sb-tree .dass-row.sb-row { min-height:
 .sb-card .sb-tree .sb-row + .sb-row { margin-top: 0; }
 .sb-card .sb-tree .sb-row .sb-lead { width: 14px; margin: 0 1px 0 0; }
 .sb-card .sb-tree .sb-row > .dass-row-sub { padding-left: 23px !important; line-height: 16px; }
-.sb-card .sb-tree .sb-row .dass-row-title { font-size: 13px; font-weight: 400; letter-spacing: 0; }
+.sb-card .sb-tree .sb-row .dass-row-title { font-size: 13px; font-weight: 500; letter-spacing: -0.005em; }
 .sb-card .sb-tree .sb-row[data-unread] .dass-row-title { font-weight: 600; }
 .sb-card .sb-tree .sb-row .dass-row-time { color: var(--faint); }
 .sb-card .sb-tree .sb-unread-dot { left: -6px; }
@@ -95,7 +88,7 @@ html .sb-scroll .sb-card .sb-tree .sb-row[data-active="true"]:not(:focus-visible
 
 /* A project with nothing in it: one dashed slot and New thread. */
 .sb-card-empty { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 4px 4px; padding: 10px; border: 1px dashed var(--border-strong); border-radius: var(--r-md); color: var(--text-muted); font-size: 12px; }
-.sb-card-empty button { display: inline-flex; flex: none; align-items: center; gap: 5px; height: 24px; padding: 0 8px; border-radius: var(--r-sm); background: var(--card); box-shadow: 0 0 0 var(--hair) var(--border-strong); color: var(--ink); font: 500 12px var(--font); }
+.sb-card-empty button { display: inline-flex; flex: none; align-items: center; gap: 5px; height: 24px; padding: 0 8px; border-radius: var(--r-sm); background: var(--card); box-shadow: 0 0 0 var(--hair) var(--border-strong); color: var(--ink); font: 500 12px var(--font-sans); }
 .sb-card-empty button:hover { background: var(--hover); }
 .sb-card-empty button svg { width: 12px; height: 12px; }
 
@@ -107,7 +100,6 @@ html .sb-scroll .sb-card .sb-tree .sb-row[data-active="true"]:not(:focus-visible
 }
 @container sb-sub (max-width: 120px) {
   .sb-tree .sb-where-tools { display: none; }
-  .sb-tree .sb-where-end { padding-left: 4px; }
 }
 /* A project card's head has no hover band: its New thread and ⋯ say it is live. The head's band and the facts line's under it were
    two pieces with a seam between them, a band across the card in the frosted look (Arun, 2026-11-27: "frosted theme bug"). */
@@ -134,9 +126,6 @@ html .sb-scroll .sb-card .sb-tree .sb-row[data-active="true"]:not(:focus-visible
   .sb-where-tools > span.sb-crew-rest { display: inline; }
 }
 
-/* A row with nothing but its coding tools to say: the marks beside its time on its one line (Arun, 2026-11-28: "too much empty
-   space"); a project with nothing to say under it has no facts line. */
-.sb-head-tools { flex: none; margin-left: auto; margin-right: 6px; }
 .sb-card-facts:empty { display: none; }
 /* At the sidebar's least widths the title keeps its room (at least 90px, sidebar-cards spec): the marks on its one line fold to the
    first and how many more; wider, all four show. */
@@ -154,7 +143,6 @@ html .sb-scroll .sb-card .sb-tree .sb-row[data-active="true"]:not(:focus-visible
 /* One line each, slimmer (Arun, 2026-11-28: "i just want on line like this also make it slimmer ... reduce the padding"). */
 html .sb-panel-inner .sb-scroll .sb-card .sb-tree .dass-row.sb-row { min-height: 30px; padding: 2px 6px 2px 8px !important; }
 html .sb-panel-inner .sb-scroll .dass-row.sb-row { min-height: 30px; padding: 2px 6px 2px 8px !important; }
-.sb-tray.sb-card .sb-cap-add { right: 34px; }
 
 /* Every project card can get a Captain (Arun, 2026-12-05: "Build it", projects + Captains mock). Two shown projects with one name say
    their parent folder after it, faint ("web  acme"), only then. */
@@ -163,8 +151,6 @@ html .sb-panel-inner .sb-scroll .dass-row.sb-row { min-height: 30px; padding: 2p
 /* Its rocket and + stay while "Where does it live?" is open from them. */
 .sb-proj-card > .dass-row[data-menu] .dass-row-act { display: inline-flex; }
 .sb-proj-card > .dass-row[data-menu] .sb-proj-end > :is(.sb-gstate, .sb-group-count) { display: none; }
-/* The menu's ~/Friday/Projects beside "Make a new one", and a recent folder's tile in an icon's place. */
-.menu .sb-where-at { margin-left: auto; padding-left: 10px; color: var(--faint); font-size: 12px; font-weight: 400; }
 .menu-label-line:has(> .sb-where-at) { display: flex; }
 .menu .menu-mark:has(> .sb-tile) { width: 16px; height: 16px; }
 .menu .menu-mark > .sb-tile { width: 16px; height: 16px; border-radius: 4px; font-size: 9.5px; }
@@ -183,4 +169,61 @@ html[data-thread-drag] .sb-scroll .sb-drop-new { display: flex; }
 .sb-pin-zone .dass-row[data-drop-on="before"] { box-shadow: inset 0 2px 0 var(--accent); }
 .sb-pin-zone .dass-row[data-drop-on="after"] { box-shadow: inset 0 -2px 0 var(--accent); }
 /* The small image carried under the pointer: the thread's name on a pill, drawn off screen for the moment it is taken. */
-.sb-drag-ghost { position: fixed; top: -100px; left: 0; max-width: 220px; padding: 5px 10px; border-radius: 8px; background: var(--card); box-shadow: 0 0 0 var(--hair) var(--border-strong), 0 4px 12px rgb(0 0 0 / .14); color: var(--ink); font: 500 12px/18px var(--font); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+.sb-drag-ghost { position: fixed; top: -100px; left: 0; max-width: 220px; padding: 5px 10px; border-radius: 8px; background: var(--card); box-shadow: 0 0 0 var(--hair) var(--border-strong), 0 4px 12px rgb(0 0 0 / .14); color: var(--ink); font: 500 12px/18px var(--font-sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+
+/* Linked threads under their parent's row (spec 31 phase 3): indented with a guide line, folded to one line once all are done. */
+.sb-kids { display: grid; gap: 0; margin: 0 0 2px 22px; }
+.sb-kids > .dass-row, .sb-kids > .sb-row { padding-top: 0 !important; padding-bottom: 0 !important; }
+html .sb-panel-inner .sb-scroll .sb-kids .dass-row.sb-row .dass-row-title { font-size: 12.5px; font-weight: 400; }
+html .sb-panel-inner .sb-scroll .sb-kids .dass-row.sb-row[data-active="true"] .dass-row-title { font-weight: 500; }
+.sb-kids .sb-queued .dass-row-title { color: var(--text-muted) !important; }
+.sb-kids-fold { display: flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px; border-radius: var(--r-md); color: var(--text-muted); font-size: 12px; text-align: left; }
+.sb-kids-fold:hover { background: var(--hover); color: var(--ink); }
+.sb-kids-fold:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
+.sb-kids-fold .sb-fold-chev { width: 12px; height: 12px; color: var(--faint); }
+
+/* A thread's row as Paradev's and Orca's (spec 31 phase 3, Arun 2026-12-14): its diff at the right of its name, its own branch
+   under it, quieter, with its pull request's number at the right. Calm: no words, colour only on the numbers and the PR's state. */
+.sb-diff { display: inline-flex; flex: none; align-items: center; gap: 5px; height: 18px; margin-left: 4px; padding: 0 5px; border-radius: 5px; background: var(--hover); font: 500 11.5px/1 var(--font-sans); font-variant-numeric: tabular-nums; }
+.sb-diff .sb-add { color: var(--good, #15803d); }
+.sb-diff .sb-del { color: var(--bad, #b91c1c); }
+.sb-row-branch { display: flex; align-items: center; gap: 6px; min-width: 0; height: 18px; margin-top: 1px; padding-left: 24px; }
+.sb-card .sb-tree .sb-row .sb-row-branch { padding-left: 23px; }
+.sb-branch { flex: 1; min-width: 0; overflow: hidden; color: var(--text-muted); font: 400 12px/18px var(--font-sans); text-overflow: ellipsis; white-space: nowrap; }
+.sb-row-branch .sb-pr { height: 18px; margin-left: auto; padding: 0 5px; border-radius: 5px; background: var(--hover); font: 500 11.5px/1 var(--font-sans); font-variant-numeric: tabular-nums; }
+.sb-pr-num { font-variant-numeric: tabular-nums; }
+.sb-row[data-link-drop] { box-shadow: inset 0 0 0 1.5px var(--live); border-radius: var(--r-md); }
+
+/* A linked thread's row end (Orca's agent rows): its tool, its model, its age. */
+.sb-kid-end { display: inline-flex; align-items: center; gap: 6px; color: var(--text-muted); }
+.sb-model { max-width: 86px; overflow: hidden; font: 400 11.5px/1 var(--font-sans); text-overflow: ellipsis; white-space: nowrap; }
+.sb-age { color: var(--faint); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.sb-row:has(.sb-kid-end) .sb-row-end { width: auto; min-width: 50px; }
+.sb-shared { padding: 0 4px; border: 1px solid var(--border-strong, var(--border)); border-radius: 4px; color: var(--text-muted); font-size: 10.5px; line-height: 14px; }
+.sb-queued { opacity: .7; cursor: default; }
+.sb-queued .dass-row-title { color: var(--text-muted); }
+/* Orca's machine heading (spec 32 section 5): only when a card's threads are on more than one computer. */
+.sb-machine { padding: 8px 10px 2px; color: var(--text-muted); font-size: 11px; font-weight: 500; letter-spacing: 0.01em; }
+.sb-machine:first-child { padding-top: 2px; }
+/* The row end's tool mark centred on the title's line (Arun, 2026-12-14: "make sure the model icon for the parent threads are
+   properly centered with the session title text"): the end is a box the title line's height, its mark in the middle; the hover
+   actions, taller, spill over it rather than grow the row ("broken on hover"). */
+/* On the title's baseline, not stretched over the row's line: stretched, the pin and ⋯ centred on a line the diff and ring made
+   taller and sat 3.4px above the name in a card (Arun, 2026-12-16: "the pin and three dots are not properly placed in the tab
+   card"). The slot's own line is a strut the title's size (style.css), so its marks and buttons centre on the name. */
+html .sb-panel-inner .sb-scroll .sb-row > .flex > .sb-row-end { display: inline-flex; align-items: center; justify-content: flex-end; align-self: baseline; height: auto; }
+.sb-card .sb-tree .sb-row .sb-row-end::before { font-size: 13px; }
+html .sb-panel-inner .sb-scroll .sb-kids .sb-row .sb-row-end::before { font-size: 12.5px; }
+/* No margin on the pin and ⋯: on hover they are placed at the slot's middle (style.css, top 50%), and a -4px top margin there lifted
+   them 4px above the name on every row in the sidebar (Arun, 2026-12-16). Placed so, they never grow the row anyway. */
+.sb-row .sb-row-end > .dass-row-time { align-items: center; line-height: 1; }
+/* On hover the pin and ⋯ take the marks' place: the marks, kept unseen (style.css), are lifted out of the line rather than squeezed
+   beside the buttons, where two of them stacked and grew the row (Arun, 2026-12-14: "still not fixed for hover"). */
+html .sb-panel-inner .sb-scroll .dass-row.sb-row:is(:hover, [data-menu="true"], :focus-visible, :has(:focus-visible)) .sb-row-end > .dass-row-time { position: absolute; pointer-events: none; }
+/* Linked rows, tighter (Arun, 2026-12-14: "make the rows a bit tighter"), each with its tool's mark before its age. */
+html .sb-panel-inner .sb-scroll .sb-kids > .dass-row.sb-row, html .sb-panel-inner .sb-scroll .sb-card .sb-tree .sb-kids > .dass-row.sb-row { min-height: 26px; height: 26px; justify-content: center; padding-top: 0 !important; padding-bottom: 0 !important; }
+.sb-kid-end { gap: 6px; }
+
+/* Captains' rules, back with the Captains page (2026-12-15): the 12-12 CSS sweep dropped them while Captains were gone. */
+.sb-tray.sb-card .sb-cap-add { right: 34px; }
+.menu .sb-where-at { margin-left: auto; padding-left: 10px; color: var(--faint); font-size: 12px; font-weight: 400; }

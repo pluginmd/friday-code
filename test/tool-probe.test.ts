@@ -102,6 +102,25 @@ test("on the page, a tool that couldn't be checked is said so, never \"not insta
   assert.equal(unchecked(row), false);
 });
 
+// friday.log, 2026-12-16 06:02: every tool's look ran out of time at once. The page took that look as it came, so the pickers
+// listing the tools here lost all but the first two, and nothing looked again until a window focus half a minute later.
+test("on the page, a look that ran out of time keeps what the last look found, and is looked at again", async () => {
+  const { keepFound, lookAgain } = await import("../src/client/local.js");
+  const found = { tool: "antigravity" as const, name: "Antigravity CLI", path: "/bin/agy", loggedIn: true, source: "cli" as const };
+  const claude = { tool: "claude" as const, name: "Claude Code", path: "/bin/claude", loggedIn: true, source: "cli" as const };
+  const timedOut = (t: typeof found | typeof claude) => ({ ...t, path: null, loggedIn: null, source: null, unknown: true as const });
+  const now = [timedOut(claude), timedOut(found)];
+  assert.deepEqual(keepFound([claude, found], now), [claude, found]);
+  assert.equal(lookAgain(now), true, "a tool that couldn't be checked is looked at again shortly");
+  // Never found before: still unknown, never made up.
+  assert.deepEqual(keepFound([claude], now), [claude, timedOut(found)]);
+  assert.deepEqual(keepFound(undefined, now), now);
+  // A look that answered stands, gone tools included.
+  const gone = { ...found, path: null, loggedIn: null, source: null };
+  assert.deepEqual(keepFound([claude, found], [claude, gone]), [claude, gone]);
+  assert.equal(lookAgain([claude, gone]), false);
+});
+
 // The Fable review of build/late-joiner, 6: a look that ran out of time carried on, and the next look started another beside it.
 test("a tool already being looked for is not looked for again beside it: the second look shares the first", async () => {
   const { binScans, findBin } = await import("../src/runner/adapters.js");

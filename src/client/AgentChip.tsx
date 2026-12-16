@@ -4,6 +4,7 @@ import type { AgentNow } from "../agent-state.js";
 import type { SessionEvent } from "../types.js";
 import type { AccountChoice, EffortChoice } from "./AgentModelPicker.js";
 import { Icon } from "./icons.js";
+import { Button } from "@/components/affect/button";
 import "./agent-chip.css";
 
 /**
@@ -96,10 +97,24 @@ export type WhoMenuProps = {
   onAdd?: ((at: DOMRect) => void) | null;
 };
 
+/** The coding tools the thread's one agent can be (spec 31): picked, the driver is swapped, never a second one added. */
+export type ToolChoice = {
+  /** The tool it is now: "" for Friday Code. */
+  now: string;
+  rows: { id: string; name: string; mark: ReactNode; /** "ready", "log in", "not installed". */ word: string; ready: boolean }[];
+  pick: (id: string) => void;
+  /** Why it can't be changed now (it is working, or not yours). */
+  locked?: string;
+  /** The setup for a tool not on this computer yet. */
+  more?: () => void;
+};
+
 export type HowMenuProps = {
   /** The agent the menu is for, its header: "Claude Code · Main". */
   agent: { name: string; mark: ReactNode };
   model: MenuModel;
+  /** The tool row (the composer's one picker of tool and model). */
+  tools?: ToolChoice | null;
   effort?: EffortChoice | null;
   reach?: MenuReach | null;
   accounts?: AccountChoice | null;
@@ -123,11 +138,21 @@ export function AgentChip(p: WhoMenuProps & Opener & { face: { mark: ReactNode; 
   const btn = useRef<HTMLButtonElement>(null);
   return (
     <>
-      <button ref={btn} type="button" className={p.narrow ? "achip narrow" : "achip"} data-open={open || undefined} aria-haspopup="menu" aria-expanded={open} aria-label={`${p.face.name}: who it goes to`} onClick={() => setOpen(!open)}>
-        <span className="achip-mark">{p.face.mark}</span>
+      <Button
+        ref={btn}
+        variant="ghost"
+        size="md"
+        className={p.narrow ? "achip narrow" : "achip"}
+        data-open={open || undefined}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={`${p.face.name}: who it goes to`}
+        onClick={() => setOpen(!open)}
+        icon={<span className="achip-mark">{p.face.mark}</span>}
+        iconRight={<Icon name="chevronDown" size={12} className="achip-caret" />}
+      >
         {!p.narrow && <span className="achip-name">{p.face.name}</span>}
-        <Icon name="chevronDown" size={12} className="achip-caret" />
-      </button>
+      </Button>
       {open && (
         <Suspense fallback={null}>
           <WhoMenu {...p} anchor={btn.current} onClose={() => setOpen(false)} />
@@ -141,7 +166,7 @@ export function AgentChip(p: WhoMenuProps & Opener & { face: { mark: ReactNode; 
 export const labelOf = (m: MenuModel, id: string): string => (id ? (m.rows.find((r) => r.id === id)?.label ?? id) : m.defaultIs || "Default");
 
 /** What it runs on: the model, the effort when it isn't Auto, a shield when access isn't Full, "next step" for a model picked mid-run. */
-export function ModelChip(p: HowMenuProps & Opener & { keys?: boolean }) {
+export function ModelChip(p: HowMenuProps & Opener & { keys?: boolean; /** The tool before the model, "Claude Code · Opus 5.5": the thread's one agent. */ tool?: { mark: ReactNode; name: string } }) {
   const [open, setOpen] = useOpen(p);
   const btn = useRef<HTMLButtonElement>(null);
   const next = p.model.next !== undefined && p.model.next !== p.model.now ? p.model.next : undefined;
@@ -150,10 +175,28 @@ export function ModelChip(p: HowMenuProps & Opener & { keys?: boolean }) {
   const held = !!p.reach && p.reach.now !== "full";
   const when = next === undefined ? "" : p.model.nextWhen === "run" ? "after this run" : "next step";
   const free = !!p.reach?.freehand?.on;
-  const label = `${model}${when ? `, ${when === "next step" ? "from its next step" : when}` : ""}${effort ? `, ${effort} effort` : ""}${held ? `, ${p.reach!.rows.find((r) => r.id === p.reach!.now)?.label} access` : ""}${free ? ", Freehand" : ""}: what it runs on`;
+  const label = `${p.tool ? `${p.tool.name}, ` : ""}${model}${when ? `, ${when === "next step" ? "from its next step" : when}` : ""}${effort ? `, ${effort} effort` : ""}${held ? `, ${p.reach!.rows.find((r) => r.id === p.reach!.now)?.label} access` : ""}${free ? ", Freehand" : ""}: what it runs on`;
   return (
     <>
-      <button ref={btn} type="button" className="achip mchip" data-open={open || undefined} aria-haspopup="dialog" aria-expanded={open} aria-label={label} onClick={() => setOpen(!open)}>
+      <Button
+        ref={btn}
+        variant="ghost"
+        size="md"
+        className={p.tool ? "achip mchip tchip" : "achip mchip"}
+        data-open={open || undefined}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-label={label}
+        onClick={() => setOpen(!open)}
+        {...(p.tool ? { icon: <span className="achip-mark">{p.tool.mark}</span> } : {})}
+        iconRight={<Icon name="chevronDown" size={12} className="achip-caret" />}
+      >
+        {p.tool && (
+          <>
+            <span className="tchip-tool">{p.tool.name}</span>
+            <span className="tchip-dot" aria-hidden="true">·</span>
+          </>
+        )}
         <span className="achip-name" title={shortModelName(model) !== model ? model : undefined}>{shortModelName(model)}</span>
         {when && <span className="mchip-next">{when}</span>}
         {effort && <span className="mchip-effort">· {effort === "Medium" ? "Med" : effort}</span>}
@@ -169,8 +212,7 @@ export function ModelChip(p: HowMenuProps & Opener & { keys?: boolean }) {
             Freehand
           </span>
         )}
-        <Icon name="chevronDown" size={12} className="achip-caret" />
-      </button>
+      </Button>
       {open && (
         <Suspense fallback={null}>
           <HowMenu {...p} anchor={btn.current} onClose={() => setOpen(false)} />
@@ -179,3 +221,4 @@ export function ModelChip(p: HowMenuProps & Opener & { keys?: boolean }) {
     </>
   );
 }
+

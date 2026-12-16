@@ -419,11 +419,11 @@ html.dark .art-ptr svg path { fill: #f2f2f2; stroke: #111; }
 .art-thumb-canvas svg { width: 100%; height: 100%; }
 .art-thumb-canvas rect { fill: var(--card); stroke: color-mix(in srgb, var(--ink) 22%, transparent); stroke-width: 1; }
 .art-thumb-canvas .th-link { fill: none; stroke: color-mix(in srgb, var(--ink) 30%, transparent); stroke-width: 1; }
-.art-thumb-canvas rect.t-note { fill: #fbeeb8; stroke: none; } .art-thumb-canvas rect.t-note.c-pink { fill: #f9dae3; } .art-thumb-canvas rect.t-note.c-blue { fill: #dbe8fb; } .art-thumb-canvas rect.t-note.c-green { fill: #d8f1e3; } .art-thumb-canvas rect.t-note.c-purple { fill: #e7e0fa; }
-html.dark .art-thumb-canvas rect.t-note { fill: color-mix(in srgb, #e8b400 30%, var(--card)); }
-.art-thumb-canvas rect.t-frame { fill: color-mix(in srgb, var(--card) 50%, transparent); }
-.art-thumb-canvas rect.t-text { fill: none; stroke: none; }
 .art-thumb-canvas rect.t-image { fill: #2e7d58; stroke: none; } .art-thumb-canvas rect.t-image.c-pink { fill: #de7a4a; } .art-thumb-canvas rect.t-image.c-blue { fill: #3b6fd8; } .art-thumb-canvas rect.t-image.c-purple { fill: #7a4fd1; }
+.art-thumb-canvas rect.t-text { fill: none; stroke: none; }
+.art-thumb-canvas rect.t-frame { fill: color-mix(in srgb, var(--card) 50%, transparent); }
+html.dark .art-thumb-canvas rect.t-note { fill: color-mix(in srgb, #e8b400 30%, var(--card)); }
+.art-thumb-canvas rect.t-note { fill: #fbeeb8; stroke: none; } .art-thumb-canvas rect.t-note.c-pink { fill: #f9dae3; } .art-thumb-canvas rect.t-note.c-blue { fill: #dbe8fb; } .art-thumb-canvas rect.t-note.c-green { fill: #d8f1e3; } .art-thumb-canvas rect.t-note.c-purple { fill: #e7e0fa; }
 .art-thumb-app .art-thumb-frame { position: absolute; top: 0; left: 0; width: 400%; height: 400%; border: 0; transform: scale(.25); transform-origin: 0 0; pointer-events: none; background: #fff; }
 .art-thumb-app.is-big .art-thumb-frame { width: 250%; height: 250%; transform: scale(.4); }
 .art-thumb-slides { display: flex; flex-direction: column; justify-content: center; gap: 4px; padding: 12px 14px; background: var(--card); box-shadow: inset 0 0 0 1px var(--border); }
@@ -450,8 +450,7 @@ html.dark .art-thumb-canvas rect.t-note { fill: color-mix(in srgb, #e8b400 30%, 
   .art-sheet-page { padding: 26px 32px 120px; }
   .art-side { width: 290px; }
 }
-@container artview (max-width: 760px) {
-}
+
 @container artview (max-width: 640px) {
   .art-side { position: absolute; right: 0; top: 0; bottom: 0; z-index: 30; width: min(320px, 92%); box-shadow: -12px 0 30px -12px rgb(0 0 0 / .3); }
 

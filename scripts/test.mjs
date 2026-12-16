@@ -1,19 +1,100 @@
 // `npm test`: every test file, or the ones named (`npm test -- test/a.test.ts`).
 //
 // The files are listed here rather than by a glob in package.json, because npm on Windows hands `test/*.test.ts` over as
-// it is and nothing runs. Each file gets a time limit (on Node 20 it caps a whole file as well as each test in it), so a
-// test that hangs fails after ten minutes instead of holding up the report for hours, which it once did. At most six files
-// run at once: every file starts its own server, Redis connections and runner processes, and with one per core (eleven
-// here) about ten tests a run failed only from the load, each passing alone. Six took the same seven and a half minutes
-// and failed one, whose own timing was then fixed.
-import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync } from "node:fs";
+// it is and nothing runs. At most six files run at once: every file starts its own server, Redis connections and runner
+// processes, and with one per core (eleven here) about ten tests a run failed only from the load, each passing alone.
+//
+// Nothing can hang it: each test has three minutes (the slowest real one took 35 s on a loaded laptop; a test that needs
+// longer says so with its own `timeout`), and the whole run has FRIDAY_TEST_RUN_MIN minutes (25 by default), after which it
+// and every process it started are stopped (scripts/test-group.mjs).
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { spawn } from "node:child_process";
+import { createConnection, createServer } from "node:net";
+import { runGroup, testEnv } from "./test-group.mjs";
+
+/** Something listens on this port of this computer. */
+const answers = (port) =>
+  new Promise((ok) => {
+    const s = createConnection({ host: "127.0.0.1", port });
+    s.once("connect", () => (s.destroy(), ok(true)));
+    s.once("error", () => ok(false));
+    s.setTimeout(500, () => (s.destroy(), ok(false)));
+  });
+/** A port nothing uses now. */
+const freePort = () =>
+  new Promise((ok, no) => {
+    const s = createServer();
+    s.once("error", no);
+    s.listen(0, "127.0.0.1", () => {
+      const { port } = s.address();
+      s.close(() => ok(port));
+    });
+  });
 
 const named = process.argv.slice(2);
-const files = named.length ? named : readdirSync("test").filter((f) => f.endsWith(".test.ts")).sort().map((f) => `test/${f}`);
 const tsx = fileURLToPath(import.meta.resolve("tsx/cli"));
+
+// A `node_modules/node_modules` link that leads to another checkout's packages (an `ln -s` into the folder, cloned into every
+// copy Friday makes) is where Node's ESM resolver looks first for anything a package imports: streamdown then loaded a second
+// React, and 18 client tests failed with "Cannot read properties of null (reading 'useRef')" (2026-12-14). Said once, here.
+const nested = "node_modules/node_modules";
+if (existsSync(nested)) {
+  const real = (p) => { try { return realpathSync(p); } catch { return p; } };
+  if (real(nested) !== real("node_modules")) {
+    console.error(`npm test: ${nested} links to ${real(nested)}, so packages here load a second copy of React from there. Remove the link (rm ${nested}) and run again.`);
+    process.exit(1);
+  }
+}
+
+// Six files at a time, in this order: the longest first, by what each took last time (test/file-times.mjs), and a file never
+// timed before first of all. In alphabetical order a long file starting near the end held the run open while the other five
+// slots sat idle.
+const TIMES = "node_modules/.cache/friday-test-times.json";
+const readJson = (f) => { try { return JSON.parse(readFileSync(f, "utf8")); } catch { return {}; } };
+const known = readJson(TIMES);
+const key = (f) => path.relative(process.cwd(), path.resolve(f)).split(path.sep).join("/");
+const files = (named.length ? named : readdirSync("test").filter((f) => f.endsWith(".test.ts")).sort().map((f) => `test/${f}`))
+  .map((f, i) => ({ f, i, ms: known[key(f)] ?? Infinity }))
+  .sort((a, b) => b.ms - a.ms || a.i - b.i)
+  .map((x) => x.f);
+const timesOut = path.join(tmpdir(), `friday-test-times-${process.pid}.json`);
+
 // The open-source edition's tests run on the in-memory Redis it runs on (test/redis-stand-in.mjs), when it has that file.
 const standIn = existsSync("test/redis-stand-in.mjs") ? ["--import", "./test/redis-stand-in.mjs"] : [];
-const r = spawnSync(process.execPath, [tsx, "--import", "./test/css.mjs", ...standIn, "--test", "--test-force-exit", "--test-timeout=600000", "--test-concurrency=6", ...files], { stdio: "inherit" });
-process.exit(r.status ?? 1);
+const env = testEnv();
+// No REDIS_URL and nothing on 6379, the tests' default: a Redis of the run's own, thrown away after. Bringing threads together runs a
+// plain `npm test` (thread-combine.ts), and every Redis test waited out the 25 minutes (2026-12-15).
+let ownRedis = null;
+if (!standIn.length && !env.REDIS_URL && !(await answers(6379))) {
+  const port = await freePort();
+  ownRedis = spawn("redis-server", ["--port", String(port), "--save", "", "--appendonly", "no"], { stdio: "ignore" });
+  const started = await new Promise((ok) => {
+    ownRedis.once("error", () => ok(false));
+    const until = Date.now() + 5000;
+    const look = async () => ((await answers(port)) ? ok(true) : Date.now() > until ? ok(false) : setTimeout(look, 100));
+    void look();
+  });
+  if (!started) {
+    ownRedis.kill();
+    console.error("npm test needs Redis: set REDIS_URL, run one on 6379, or install redis-server so the run can start its own.");
+    process.exit(1);
+  }
+  env.REDIS_URL = `redis://127.0.0.1:${port}`;
+}
+const code = await runGroup(
+  [tsx, "--import", "./test/css.mjs", ...standIn, "--test", "--test-force-exit", "--test-timeout=180000", "--test-concurrency=6", "--test-reporter=spec", "--test-reporter-destination=stdout", "--test-reporter=./test/file-times.mjs", `--test-reporter-destination=${timesOut}`, ...files],
+  { env, minutes: Number(process.env.FRIDAY_TEST_RUN_MIN) || 25, label: "npm test (FRIDAY_TEST_RUN_MIN)" },
+);
+ownRedis?.kill();
+const fresh = readJson(timesOut);
+rmSync(timesOut, { force: true });
+if (Object.keys(fresh).length) {
+  try {
+    mkdirSync(path.dirname(TIMES), { recursive: true });
+    writeFileSync(TIMES, JSON.stringify({ ...known, ...fresh }));
+  } catch {}
+}
+process.exit(code);

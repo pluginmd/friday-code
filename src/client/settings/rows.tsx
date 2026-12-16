@@ -4,6 +4,7 @@ import { openOutside } from "../openOutside.js";
 import { Switch } from "../settings-kit.js";
 import type { Identity } from "../storage.js";
 import { useAutoUpdate } from "../tool-updates.js";
+import { IDLE_COMPACT_HELP, setIdleCompact, useIdleCompact } from "../idle-compact.js";
 import { saveUsageSharing, useUsageSharing, WHAT } from "../UsageSharing.js";
 import { useKeepAwake } from "../KeepAwake.js";
 import { isLocal } from "../edition.js";
@@ -28,6 +29,20 @@ export function AutoUpdateRow({ identity }: { identity: Identity }) {
 export function AutoUpdateControl({ identity }: { identity: Identity }) {
   const u = useAutoUpdate(identity);
   return <Switch aria-label="Keep coding tools up to date" checked={!!u?.auto} disabled={!u} onCheckedChange={(on) => void u?.set(on)} />;
+}
+
+/** Coding tools › Tidy context while idle: a long Claude Code conversation compacted just before its prompt cache runs out. */
+export function IdleCompactRow({ identity }: { identity: Identity }) {
+  return (
+    <SetRow label="Tidy context while idle" setting="idle-compact" help={IDLE_COMPACT_HELP}>
+      <IdleCompactControl identity={identity} />
+    </SetRow>
+  );
+}
+
+export function IdleCompactControl({ identity }: { identity: Identity }) {
+  const on = useIdleCompact(identity);
+  return <Switch aria-label="Tidy context while idle" checked={on !== false} disabled={on === null} onCheckedChange={(v) => void setIdleCompact(identity, v).catch(() => {})} />;
 }
 
 /** Storage & data › Privacy: the open-source edition's anonymous counts (../usage.ts says what is sent and what never is). */

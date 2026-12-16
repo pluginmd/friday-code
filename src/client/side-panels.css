@@ -30,7 +30,6 @@
 }
 .chg .chg-views .chg-view[aria-selected="true"]::after { display: none; }
 .chg .chg-views { height: auto; }
-.tkx-plan .ui-plc { max-width: none; width: 100%; }
 .chg .chg-views .chg-view[aria-selected="true"] {
   background: var(--card);
   color: var(--ink);
@@ -59,22 +58,8 @@
 .chx-diff { margin: 4px 8px 10px; min-width: 0; }
 .chx-diff .dp-tools { display: none; }
 .chx-diff > .diff-card { margin: 0; border: 0; border-radius: 0; box-shadow: none; }
-.chx-who { display: inline-flex; align-items: center; gap: 4px; }
 .chx-branch { display: flex; align-items: center; padding: 8px 16px 0; border-top: 1px solid var(--border); }
 
 /* Tasks stays the app's own panel (Arun, 2026-12-05: "and the old tasks panel back too"). */
 
-/* ── Check: the verdict up top, the actions at the foot ─────────────── */
-.vfp .vfp-verdict { display: flex; align-items: center; gap: 8px; }
 .vfp .vfp-verdict-word { font-size: 14px; font-weight: 600; color: var(--ink); }
-.vfp .vfp-verdict .vfp-mark { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; color: #fff; flex: none; }
-.vfp .vfp-verdict .vfp-mark.pass { background: var(--green); }
-.vfp .vfp-verdict .vfp-mark.fail { background: var(--red); }
-.vfp .vfp-verdict .vfp-mark.warn { background: var(--amber); }
-.vfp .vfp-verdict .vfp-mark.live { background: transparent; color: var(--text-muted); }
-.vfp .vfp-foot { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--border); background: var(--card); }
-.vfp .vfp-foot:not(:has(button)) { display: none; }
-.vfp .vfp-tabs { padding: 10px 16px; }
-.vfp .vfp-tabs > * { margin-bottom: 0; }
-.vfp .vfp-titles .vfp-verdict { margin-bottom: 6px; }
-.vfp .vfp-foot .vfp-foot-gap { flex: 1; }

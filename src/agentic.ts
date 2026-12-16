@@ -1,4 +1,4 @@
-import { asksToGoOn } from "./keep-going.js";
+import { asksToGoOn, progressSince, reportsDone, unfinishedPlan } from "./keep-going.js";
 import { receiptOf } from "./receipt.js";
 import type { GoalEvidence, Verdict } from "./goal.js";
 import type { SessionState } from "./session/projection.js";
@@ -105,13 +105,39 @@ export function turnEvidence(events: readonly SessionEvent[], state: SessionStat
   };
 }
 
-/** What the agent is told when its task's done condition isn't met yet: one keep-going nudge, in the same words as goal mode's. */
-export function doneNudge(cond: string, v: Verdict): string {
-  return [
-    `Keep going: the task isn't done yet. Done means:\n${cond.trim()}`,
-    `What's missing: ${v.why}${v.next ? ` Next: ${v.next}` : ""}`,
-    "Carry on until it is. If a part really can't be done, say why in one line; when it is done, say how you checked it.",
-  ].join("\n\n");
+/** Done-condition nudges a run may get at most (it was three). */
+export const MAX_DONE_NUDGES = 2;
+/** How a done-condition nudge begins (doneNudge), so the run's earlier ones are found again. */
+export const DONE_NUDGE_HEAD = "Keep going: the task isn't done yet";
+
+/**
+ * Whether the run on `lane` since `sinceSeq` is worth asking the done judge about at all (session engine audit, 2026-12-14: "not spam
+ * with the Friday told to carry on after a finished task"). Not when its own last words report the work done with nothing left, its
+ * plan has nothing it never began, and its tests passed (or it changed no files): a model reading a hidden condition then sent
+ * finished work round again.
+ * Not past MAX_DONE_NUDGES, nor after one that got no work done.
+ */
+export function doneJudgeWanted(events: SessionEvent[], ev: GoalEvidence, lane: string, sinceSeq: number): boolean {
+  // Shown, not only said: its tests ran and passed, or it changed nothing a test would cover. Said done over changed files with no
+  // test run is still read against the condition, the case the judge is for.
+  const shown = ev.tests === "pass" || (ev.tests === "none" && !ev.files.length);
+  const failed = ev.commands.at(-1)?.ok === false;
+  if (shown && !failed && reportsDone(ev.answer) && !unfinishedPlan(events, lane, sinceSeq, { notStarted: true })) return false;
+  const mine = events.filter((e) => e.seq > sinceSeq && (e.lane ?? MAIN_LANE) === lane && e.body.type === "instruction" && !!e.body.keepGoing && e.body.text.startsWith(DONE_NUDGE_HEAD));
+  if (mine.length >= MAX_DONE_NUDGES) return false;
+  const last = mine.at(-1);
+  return !last || progressSince(events, lane, sinceSeq, last.seq);
+}
+
+/**
+ * What the agent is told when its task's done condition isn't met yet: one keep-going nudge, in the same words as goal mode's.
+ * `again`: the run had a carry-on already (keep-going.ts saidKeepGoing), so the condition and how to end are not said again, only
+ * what is missing (Arun, 2026-12-16: "all of these nudges are just getting in the way and slowing things down").
+ */
+export function doneNudge(cond: string, v: Verdict, again = false): string {
+  const missing = `What's missing: ${v.why}${v.next ? ` Next: ${v.next}` : ""}`;
+  if (again) return `${DONE_NUDGE_HEAD}. ${missing}`;
+  return [`${DONE_NUDGE_HEAD}. Done means:\n${cond.trim()}`, missing, "If a part really can't be done, say why in one line; when it is done, say how you checked it."].join("\n\n");
 }
 
 // ── 3. Big work is split ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -129,10 +155,33 @@ export function splitWay(o: { heavy: boolean; lane: string; mode?: string; freeh
 }
 
 /**
+ * A project folder Friday made for a thread started with no folder (~/Friday/Projects/…) with nothing in it yet, by `git ls-files`
+ * run there (the repo shell's "$ cmd\n(exited N)\nbody" answer; null when it couldn't be run). Its build is one agent's to lay out:
+ * parts started side by side in empty copies each scaffold the same app (Arun, 2026-12-16: "threads with no folders arent working").
+ * Unknown counts as empty, so a made folder Friday can't read never splits.
+ */
+export const madeFolder = (cwd: string): boolean => /[\\/]Friday[\\/]Projects[\\/]/.test(cwd);
+export function emptyMadeFolder(cwd: string, lsFiles: string | null): boolean {
+  if (!madeFolder(cwd)) return false;
+  const m = /^\$ [^\n]*\r?\n\(exited (\d+)\)\r?\n?([\s\S]*)$/.exec(lsFiles ?? "");
+  const body = m?.[2]?.trim() ?? "";
+  return !m || m[1] !== "0" || !body || body === "(no output)";
+}
+
+/**
  * A person's message a hub was planned from (hub.planned `from`): held out of the main lane's queue while the plan waits for its
  * press, taken by the hub once it runs, and back to the main lane as one task if the plan was cancelled or never made.
  */
 export function splitHold(state: SessionState, events: readonly SessionEvent[], seq: number): "hold" | "taken" | null {
+  // Spec 32: a person's message split into linked threads (hubs retired) is held while the split card waits, taken once they start,
+  // and given back as one task when the person says to do it here.
+  const proposed = events.findLast((e) => e.body.type === "split.proposed" && e.body.from === seq);
+  if (proposed?.body.type === "split.proposed") {
+    const id = proposed.body.id;
+    const answered = events.findLast((e) => e.body.type === "split.answered" && e.body.id === id);
+    if (answered?.body.type === "split.answered") return answered.body.answer === "start" ? "taken" : null;
+    return "hold";
+  }
   const planned = events.findLast((e) => e.body.type === "hub.planned" && e.body.from === seq);
   if (planned?.body.type !== "hub.planned") return null;
   const id = planned.body.id;

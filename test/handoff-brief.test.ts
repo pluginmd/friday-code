@@ -124,3 +124,24 @@ test("the files a shell command reads", () => {
   assert.deepEqual(pathsReadBy("npm test"), [], "running something is not reading a file");
   assert.deepEqual(pathsReadBy("rg --files -g '*train*'"), [], "a pattern is not a file");
 });
+
+test("a hand-off carries the agent's own checklist, done steps marked, so the next one starts at the first not done (agent gaps, 2026-12-12)", () => {
+  const events = session();
+  events.push(ev(codex, { type: "agent.message", text: "", toolCalls: [call("p1", "update_plan", { plan: [{ step: "x" }], steps: [{ content: "Baselines in benchmark_loco.py", status: "completed" }, { content: "Tuning pass", status: "in_progress" }, { content: "Write it up", status: "pending" }] })] }));
+  const brief = handoffBrief(events, "codex", seq + 1);
+  assert.match(brief, /Its checklist, where it stopped[^\n]*\n- \[x\] Baselines in benchmark_loco\.py\n- \[ \] Tuning pass\n- \[ \] Write it up/);
+  // All done: nothing to carry on from, so not said.
+  events.push(ev(codex, { type: "agent.message", text: "", toolCalls: [call("p2", "todo", { todos: [{ content: "Tuning pass", status: "completed" }] })] }));
+  assert.doesNotMatch(handoffBrief(events, "codex", seq + 1), /Its checklist/);
+});
+
+test("work passed on from a copy says where it is and how to bring it in, when the next agent works elsewhere", async () => {
+  const { copyNote } = await import("../src/engine/hub.js");
+  const attached = (lane: string, engine: Record<string, unknown>): SessionEvent => ({ seq: ++seq, ts: 1, actor: codex, body: { type: "engine.attached", engine } as unknown as EventBody, lane });
+  const events = [attached("codex", { tool: "codex", cwd: "/w/shop-copy-2", copyOf: "/w/shop" }), attached("main", { tool: "claude", cwd: "/w/shop" })];
+  const note = copyNote(events, "codex", "main", "Codex");
+  assert.match(note, /Codex worked in a copy of its own at \/w\/shop-copy-2, so its changes are not in your folder yet/);
+  assert.match(note, /git -C '\/w\/shop-copy-2' diff HEAD \| git apply --3way/);
+  assert.equal(copyNote([...events, attached("other", { tool: "claude", cwd: "/w/shop-copy-2" })], "codex", "other", "Codex"), "", "same folder: nothing to bring");
+  assert.equal(copyNote(events, "main", "codex", "Claude"), "", "from the folder itself: nothing to say");
+});

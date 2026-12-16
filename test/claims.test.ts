@@ -34,6 +34,8 @@ test("the project's own command for a claim, from what is in its folder", () => 
   assert.equal(commandFor("tests", JSON.stringify({ scripts: { test: "vitest" } }), files("package.json", "pnpm-lock.yaml")), "pnpm test");
   assert.equal(commandFor("tests", JSON.stringify({ scripts: { test: 'echo "Error: no test specified" && exit 1' } }), files("package.json")), "");
   assert.equal(commandFor("tests", null, files("pyproject.toml")), "python -m pytest -q");
+  assert.equal(commandFor("tests", null, files("pyproject.toml", "uv.lock")), "uv run python -m pytest -q", "a uv project's pytest is in its environment");
+  assert.equal(commandFor("tests", null, files("pyproject.toml", "poetry.lock")), "poetry run python -m pytest -q");
   assert.equal(commandFor("build", JSON.stringify({ scripts: { build: "vite build" } }), files("package.json", "yarn.lock")), "yarn build");
   assert.equal(commandFor("types", null, files("tsconfig.json")), "npx tsc --noEmit");
   assert.equal(commandFor("lint", null, files()), "");

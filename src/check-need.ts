@@ -49,6 +49,8 @@ export interface NeedIn {
   passedTree?: string;
   /** The project has a test command Friday knows (claims.ts commandFor), or the agent ran tests in its turn. */
   hasTests: boolean;
+  /** The project has a type check (claims.ts commandFor "types"). */
+  hasTypes?: boolean;
 }
 
 export interface NeedOut {
@@ -83,7 +85,9 @@ export function checkNeed(t: NeedIn): NeedOut {
   const lines = files.reduce((n, f) => n + (f.additions ?? 0) + (f.deletions ?? 0), 0);
   const risky = RISKS.some(([label, re]) => label !== "CI config" && label !== "Infra" && label !== "Dependencies" && paths.some((p) => re.test(p)));
   const review = risky || files.length > BIG_FILES || lines > BIG_LINES;
-  const kinds: ClaimKind[] = [...new Set<ClaimKind>([...(t.hasTests ? (["tests"] as const) : []), ...(manifest ? (["build"] as const) : []), ...claimed])];
+  // Typed code changed and the project has a type check: run it too (a test runner like vitest never type-checks).
+  const typed = !!t.hasTypes && paths.some((p) => /\.(?:[cm]?tsx?|py)$/.test(p) && !isDocs(p));
+  const kinds: ClaimKind[] = [...new Set<ClaimKind>([...(t.hasTests ? (["tests"] as const) : []), ...(manifest ? (["build"] as const) : []), ...(typed ? (["types"] as const) : []), ...claimed])];
   // Code, and nothing here can prove it: no tests, no build that moved, nothing claimed. A card would only say "Not proven" again.
   if (!kinds.length && !page) return none("no tests here");
   const why: NeedWhy = page ? "page" : risky ? "risky" : manifest ? "manifest" : paths.every(isTest) ? "tests" : "code";

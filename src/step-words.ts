@@ -11,15 +11,26 @@ export const QUIET_AFTER_MS = 10 * 60_000;
 const base = (p: string) => p.replace(/\\/g, "/").split("/").filter(Boolean).at(-1) ?? p;
 const host = (u: string) => {
   try {
-    return new URL(u).hostname.replace(/^www\./, "");
+    // "localhost:5199" without its scheme reads as a scheme of its own, with no host.
+    return new URL(/^[a-z][\w+.-]*:\/\//i.test(u) ? u : `http://${u}`).hostname.replace(/^www\./, "") || u;
   } catch {
     return u;
   }
 };
+/**
+ * An artifact as its name (artifacts.ts makes its id from its title cut to 32 characters, and 8 of hex): "friday-directory-submission-
+ * trac-1b043ae4" is "friday directory submission", its last word dropped when the cut may have halved it. A title is said as it is.
+ */
+export function artifactName(ref: string): string {
+  const m = /^([a-z0-9]+(?:-[a-z0-9]+)*)-[0-9a-f]{8}$/.exec(ref.trim());
+  if (!m) return ref.trim();
+  const slug = m[1]!.length >= 32 && m[1]!.includes("-") ? m[1]!.slice(0, m[1]!.lastIndexOf("-")) : m[1]!;
+  return slug.replace(/-/g, " ");
+}
 const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
 /** A tool call as what it touches, for "Editing Sidebar.tsx" on a row: the file, command, pattern or address it names, short. */
-export function callDoing(call: { name: string; arguments: string }): { name: string; target?: string } {
+export function callDoing(call: { name: string; arguments: string }): { name: string; target?: string; about?: string } {
   let args: Record<string, unknown> = {};
   try {
     const v = JSON.parse(call.arguments) as unknown;
@@ -27,13 +38,21 @@ export function callDoing(call: { name: string; arguments: string }): { name: st
   } catch {
     // Arguments still being written, or not JSON: the verb alone.
   }
-  const pick = ["path", "file_path", "command", "pattern", "query", "url", "name", "description", "artifact", "title"].map((k) => args[k]).find((v): v is string => typeof v === "string" && !!v.trim());
-  const target = pick?.trim().split(/\r?\n/)[0]!.slice(0, 120);
-  return { name: call.name.slice(0, 60), ...(target ? { target } : {}) };
+  // What a search looks for before the folder it looks in: "Searching for “severity-colors”", not the folder cut short.
+  const pick = ["file_path", "pattern", "query", "path", "command", "url", "name", "description", "artifact", "title", "skill"].map((k) => args[k]).find((v): v is string => typeof v === "string" && !!v.trim());
+  // A command is kept whole, its lines too (to a cap): cut to its first line at 120, a `cd <long folder>;` lost its `;` and was said
+  // as the cd, and a loop whose `do` is on its own line was said as the loop.
+  const cmd = typeof args.command === "string" && pick === args.command;
+  const target = cmd ? pick.trim().slice(0, 600) : pick?.trim().split(/\r?\n/)[0]!.slice(0, 120);
+  // The tool's own words for a command (Claude Code's `description`), said in its place when the command reads as code; a command
+  // of several lines is said by them too.
+  const lines = cmd ? pick.split(/\r?\n/).filter((l) => l.trim()).length : 0;
+  const about = cmd && typeof args.description === "string" && (lines > 1 || scripty(pick)) ? args.description.trim().slice(0, 120) : "";
+  return { name: call.name.slice(0, 60), ...(target ? { target } : {}), ...(about ? { about } : {}) };
 }
 
 /** "Editing Sidebar.tsx", "Running npm test", "Searching the web": a step as it happens, from its tool's common name. */
-export function doingWords(d: { name: string; target?: string }): string {
+export function doingWords(d: { name: string; target?: string; about?: string }): string {
   const t = d.target?.trim() ?? "";
   switch (d.name) {
     case "edit":
@@ -47,16 +66,42 @@ export function doingWords(d: { name: string; target?: string }): string {
       return t ? `Reading ${base(t)}` : "Reading";
     case "shell":
     case "run_command":
-      return t ? `Running ${cut(t, 48)}` : "Running a command";
+      return d.about ? runWords("", d.about) : t ? runWords(t) : "Running a command";
     case "run_background":
-      return t ? `Starting ${cut(t, 40)} in the background` : "Starting a background command";
+      return d.about ? runWords("", d.about, 40) : t && !scripty(t, 40) ? `Starting ${commandGist(t)} in the background` : "Starting a background command";
     case "read_background":
+    case "BashOutput":
+    case "TaskOutput":
       return "Checking on a background command";
     case "stop_background":
+    case "TaskStop":
+    case "KillShell":
+    case "KillBash":
       return "Stopping a background command";
+    // Claude Code's own tools, by their own names (they said "Working", and "Using ToolSearch" in the history).
+    case "Monitor":
+      // Its description names what it watches ("Qwen download progress"), not a step to take.
+      return d.about ? wordCut(`Watching ${d.about.replace(/\.$/, "")}`, 58) : t ? runWords(t, undefined, 44, "Watching") : "Watching a command";
+    case "AskUserQuestion":
+      return "Asking you";
+    case "ToolSearch":
+      return "Loading its tools";
+    case "Skill":
+      return t ? `Using the ${cut(t, 40)} skill` : "Using a skill";
+    case "ScheduleWakeup":
+      return "Scheduling its next check";
+    case "SendMessage":
+      return "Messaging a subagent";
+    case "ListAgents":
+      return "Checking on its agents";
+    case "claim_task":
+      return "Taking a task from the board";
+    case "EnterPlanMode":
+    case "ExitPlanMode":
+      return "Writing its plan";
     case "search":
     case "search_code":
-      return t ? `Searching ${cut(t, 40)}` : "Searching";
+      return t ? `Searching for “${cut(t, 40)}”` : "Searching";
     case "list_files":
     case "tree":
       return "Looking through the files";
@@ -84,15 +129,18 @@ export function doingWords(d: { name: string; target?: string }): string {
     default: {
       // The crew's artifacts (artifacts.ts), as what the mate is doing in one.
       const art = artifactAct(d.name);
-      if (art === "make") return t ? `Making ${cut(t, 40)}` : "Making an artifact";
-      if (art === "edit") return t ? `Changing ${cut(t, 40)}` : "Changing an artifact";
-      if (art === "read") return t ? `Reading ${cut(t, 40)}` : "Reading an artifact";
-      if (art === "note") return t ? `Writing a note on ${cut(t, 36)}` : "Writing a note";
+      const a = t ? artifactName(t) : "";
+      if (art === "make") return a ? `Making ${wordCut(a, 40)}` : "Making an artifact";
+      if (art === "edit") return a ? `Changing ${wordCut(a, 40)}` : "Changing an artifact";
+      if (art === "read") return a ? `Reading ${wordCut(a, 40)}` : "Reading an artifact";
+      if (art === "note") return a ? `Writing a note on ${wordCut(a, 36)}` : "Writing a note";
       if (art === "list") return "Looking at the room's work";
       if (/(?:^|__)room_plan$/.test(d.name)) return "Planning the room's work";
-      // Friday's browser (browser-driver.ts): "Browsing github.com", not "Using friday".
-      if (/(?:^|__|\.)browser$/i.test(d.name)) return t && /^(https?:\/\/)?[\w-]+(\.[\w-]+)+/i.test(t) ? `Browsing ${host(t)}` : "Browsing";
+      // Friday's browser (browser-driver.ts): "Browsing github.com", not "Using friday"; Codex names it friday_browser.
+      if (/(?:^|__|\.|_)browser$/i.test(d.name)) return t && /^(?:https?:\/\/\S|localhost\b|[\w-]+(\.[\w-]+)+)/i.test(t) ? `Browsing ${host(t)}` : "Browsing";
       if (d.name.startsWith("mcp__")) return `Using ${d.name.split("__")[1] ?? "a tool"}`;
+      // Codex names Friday's own tools friday_<tool>, where Claude Code has mcp__friday__<tool>.
+      if (/^friday_\w+$/.test(d.name)) return "Using friday";
       if (SUBAGENT.test(d.name)) return t ? `Sending off a subagent: ${cut(t, 40)}` : "Sending off a subagent";
       return "Working";
     }
@@ -138,7 +186,7 @@ export function goingOver(step: string): string {
   if (m) return `Going over ${m[1]}`;
   const r = /^Running (.+)$/.exec(step);
   if (r) return `Going over what ${r[1]} printed`;
-  const q = /^Searching (?:the code|the web) for (.+)$/.exec(step);
+  const q = /^Searching (?:the code |the web )?for (.+)$/.exec(step);
   if (q) return `Going over the results for ${q[1]}`;
   const ed = /^(?:Editing|Changing|Updating|Writing to|Creating) (.+)$/.exec(step);
   if (ed) return `Checking the change to ${ed[1]}`;
@@ -196,6 +244,150 @@ export function draftingFiles(paths: readonly string[]): string {
   const names = [...new Set(paths.map((p) => p.split(/[\\/]/).filter(Boolean).pop() ?? "").filter(Boolean))];
   if (names.length > 1) return `Writing changes to ${names.length} files`;
   return names[0] ? `Writing a change to ${cut(names[0], 40)}` : "Writing a change";
+}
+
+/**
+ * A command as the part worth reading on a working line (Arun, 2026-12-15: "show what is being ran or done"): its first line, without
+ * the `cd <folder> &&` in front, the `FOO=1` settings before it, or the `2>&1 | tail -40` after it. "cd app && CI=1 npm test 2>&1 |
+ * tail -n 40" is "npm test".
+ */
+export function commandGist(cmd: string): string {
+  const lines = unwrapShell(cmd).split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  // Its first line that runs something: not a line that only moves to a folder, sets the shell's options, sets a variable or is a comment.
+  let c = lines.find((l) => !SETUP_LINE.test(l)) ?? lines[0] ?? "";
+  for (let i = 0; i < 6; i++) {
+    const was = c;
+    c = c
+      .replace(/^(?:cd|pushd|Set-Location)\s+(?:\/d\s+)?(?:"[^"]*"|'[^']*'|\S+?)\s*(?:&&|;)\s*/i, "")
+      .replace(/^(?:export\s+)?[A-Za-z_]\w*=(?:"[^"]*"|'[^']*'|[^\s;&]*)\s*(?:&&|;)\s*/, "")
+      .replace(/^set\s+[-+][a-z]+(?:\s+\w+)?\s*(?:&&|;)\s*/, "")
+      .replace(/^(?:[A-Z_][A-Z0-9_]*=(?:"[^"]*"|'[^']*'|\S*)\s+)+/, "");
+    if (c === was) break;
+  }
+  c = c
+    .replace(/\s+2>&1\b/g, "")
+    .replace(/\s+[12&]?>\s*\/dev\/null\b/g, "")
+    .replace(/(?:\s*\|\s*(?:tail|head)(?:\s+-n)?(?:\s+-?\d+)?\s*)+$/, "")
+    // `git -C <folder>`: the folder says nothing a row has room for.
+    .replace(/^git\s+-C\s+(?:"[^"]*"|'[^']*'|\S+)\s+/, "git ");
+  return shortPaths(c.replace(/\s+/g, " ").trim()) || cmd.trim();
+}
+
+/** A line of a script that only sets up: a cd, the shell's options, a variable, a comment. */
+const SETUP_LINE = /^(?:(?:cd|pushd|Set-Location)\s+(?:\/d\s+)?(?:"[^"]*"|'[^']*'|\S+)|set\s+[-+][a-z]+(?:\s+\w+)?|(?:export\s+)?[A-Za-z_]\w*=(?:"[^"]*"|'[^']*'|\S*)|#.*)\s*;?$/i;
+
+/** `/bin/zsh -lc "…"`, `bash -c '…'`, `pwsh -Command "…"` (Codex runs each command so): the command inside. */
+function unwrapShell(cmd: string): string {
+  const m = /^\s*(?:\S*[\\/])?(?:ba|z|da)?sh(?:\.exe)?\s+-[a-z]*c\s+(["'])([\s\S]*)\1\s*$/i.exec(cmd) ?? /^\s*(?:\S*[\\/])?(?:pwsh|powershell)(?:\.exe)?\s+(?:-NoProfile\s+)?-(?:c|Command)\s+(["'])([\s\S]*)\1\s*$/i.exec(cmd);
+  if (!m) return cmd;
+  // Inside double quotes the shell reads \" as ", and '"'"' is how a single quote is said inside single ones.
+  return m[1] === '"' ? m[2]!.replace(/\\(["\\$`])/g, "$1") : m[2]!.replace(/'"'"'/g, "'");
+}
+
+/**
+ * A path from the top of the disk (/Users/…, ~/…, C:\…) as its last two parts: "/Users/a/app/src/cart.ts" is "src/cart.ts"; a deep
+ * path from here to a file the same (".venv/lib/python3.12/site-packages/mlx_lm/tuner/trainer.py" is "tuner/trainer.py"), but not an
+ * address that isn't a file ("repos/acme/shop/releases/tags/v1"). The program itself by its name: "~/.cargo/bin/cargo" is "cargo".
+ */
+function shortPaths(c: string): string {
+  const seg = `[^\\s"'\\\\/;|&()]`;
+  const deep = new RegExp(`(^|[\\s"'=(])((?:[A-Za-z]:[\\\\/]|~[\\\\/]|\\/)(?:${seg}+[\\\\/]){2,}${seg}*|(?:${seg}+[\\\\/]){3,}${seg}*\\.[A-Za-z]\\w{0,5})(?=$|[\\s"';|&()])`, "g");
+  const out = c.replace(deep, (_m, pre: string, p: string) => {
+    const sep = p.includes("\\") && !p.includes("/") ? "\\" : "/";
+    return `${pre}${p.split(/[\\/]/).filter(Boolean).slice(-2).join(sep)}`;
+  });
+  return out.replace(/^(?:sudo\s+)?\S*[\\/](?=[\w.-]+(?:\s|$))/, (m) => (m.startsWith("sudo") ? "sudo " : ""));
+}
+
+/** A command's parts between `&&`, `||`, `;` and `|`, read outside its quotes: `grep "a\|b" x | head` is one command and a pipe. */
+function chainParts(c: string): string[] {
+  const out: string[] = [];
+  let q = "";
+  let at = 0;
+  for (let i = 0; i < c.length; i++) {
+    const ch = c[i]!;
+    if (ch === "\\" && q !== "'") {
+      i++;
+      continue;
+    }
+    if (q) {
+      if (ch === q) q = "";
+      continue;
+    }
+    if (ch === '"' || ch === "'") q = ch;
+    else if (ch === ";" || ch === "|" || (ch === "&" && c[i + 1] === "&")) {
+      out.push(c.slice(at, i));
+      if ((ch === "|" || ch === "&") && c[i + 1] === ch) i++;
+      at = i + 1;
+    }
+  }
+  out.push(c.slice(at));
+  return out.map((s) => s.trim()).filter(Boolean);
+}
+
+/**
+ * A command that reads as code, not words, once cut to a line (Arun, 2026-12-16, of "Running for f in src/client/handsfree.ts
+ * src/client/HandsFreeStrip…": "this is being cutoff... it doesnt look good"): a loop or test, several lines, a subshell or
+ * `$(…)`, a here-doc, or more than the line holds.
+ */
+export function scripty(cmd: string, room = 48): boolean {
+  const g = commandGist(cmd);
+  return g.length > room || /^(for|while|until|if|case|function)\b|^[({]|\$\(|<<|`/.test(g) || cmd.trim().split(/\r?\n/).filter((l) => l.trim()).length > 1;
+}
+
+/** Cut at the last whole word that fits, never mid-word: "src/client/HandsFreeStrip…" reads as a fault, "Map the imports…" doesn't. */
+export function wordCut(s: string, n: number): string {
+  const t = s.replace(/\s+/g, " ").trim();
+  if (t.length <= n) return t;
+  const head = t.slice(0, n - 1);
+  const at = head.lastIndexOf(" ");
+  // One long token (a file name, a path): cut where its own parts meet ("drafts-first…", "python3.12/site…"), not mid-part.
+  const part = Math.max(head.lastIndexOf("/"), head.lastIndexOf("\\"), head.lastIndexOf("-"), head.lastIndexOf("_"), head.lastIndexOf("."));
+  const end = at > n * 0.5 ? at : part > n * 0.5 ? part : head.length;
+  return `${head.slice(0, end).replace(/[\s,;:&|_./\\-]+$/, "")}…`;
+}
+
+/**
+ * A shell call said on a working line: "Running npm test" while the command reads well; otherwise the tool's own words for it
+ * (Claude Code's `description`, "Map imports of the hands-free modules"), and without those, the command's first word ("Running a
+ * git script"), never a cut-off loop.
+ */
+export function runWords(cmd: string, about?: string, room = 48, lead = "Running"): string {
+  const words = (about ?? "").replace(/\s+/g, " ").trim().replace(/\.$/, "");
+  if (!cmd.trim()) return words ? wordCut(words.charAt(0).toUpperCase() + words.slice(1), room + lead.length + 1) : `${lead} a command`;
+  if (!scripty(cmd, room)) return `${lead} ${commandGist(cmd)}`;
+  if (words) return wordCut(words.charAt(0).toUpperCase() + words.slice(1), room + lead.length + 1);
+  // Its lines read as one, so a loop whose `do` has a line of its own reads as the one-line loop does.
+  const flat = unwrapShell(cmd).split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith("#")).join("; ").replace(/\b(do|then|else)\s*;\s*/g, "$1 ");
+  const g = commandGist(flat);
+  const body = g.match(/^(?:for|while|until)\b.*?;\s*do\s+(.+)/)?.[1] ?? g.match(/^if\b.*?;\s*then\s+(.+)/)?.[1] ?? g.replace(/^[({]\s*/, "");
+  const first = commandGist(chainParts(body)[0] ?? "");
+  const code = /^(for|while|until|if|case|function|echo|printf|do|done|then|fi|true|false)\b|\$\(|`/;
+  if (first && first.length <= room && !code.test(first)) return `${lead} ${first}`;
+  // One long plain command (no loop, chain, here-doc or code of its own): its words, cut at a word.
+  if (body === g && chainParts(g).length === 1 && !code.test(g) && !/<<|\s-[ec]\s+['"]/.test(g)) return `${lead} ${wordCut(g, room)}`;
+  const tool = (body.match(/^(?:sudo\s+)?([a-z][\w.-]*)/i)?.[1] ?? "").toLowerCase();
+  return tool && tool.length <= 16 && !code.test(tool) ? `${lead} a ${tool} script` : `${lead} a script`;
+}
+
+/**
+ * What an agent is thinking about, in a line, from its thinking as it streams (Arun, 2026-12-15: "give the working states more info …
+ * rather than just getting started"): Codex's summaries head each thought in bold ("**Checking the cart totals**"), so the last head;
+ * otherwise the last sentence it has finished, never the one still coming, so the line changes a sentence at a time. "" before one.
+ */
+export function thoughtLine(reasoning: string, max = 90): string {
+  const tail = reasoning.length > 2000 ? reasoning.slice(-2000) : reasoning;
+  const heads = [...tail.matchAll(/\*\*([^*\n]{4,120})\*\*/g)];
+  const plain = (s: string) => s.replace(/[*_`#>]+/g, "").replace(/\s+/g, " ").trim().replace(/[.:]$/, "");
+  if (heads.length) return cut(plain(heads.at(-1)![1]!), max);
+  // Sentences it has finished: each ends in . ! or ? with a space after it ("format.js" is no end), or a blank line after it; the last
+  // piece is still coming.
+  const done = tail.split(/(?<=[.!?])\s+|\n\s*\n/).slice(0, -1);
+  for (let i = done.length - 1; i >= 0; i--) {
+    const s = plain(done[i]!);
+    if (s.length >= 12 && /[a-z]/i.test(s)) return cut(s, max);
+  }
+  return "";
 }
 
 /** "4m", "1h 5m": how long something has been quiet, rounded down so it never says more than it knows. */

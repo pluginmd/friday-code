@@ -448,7 +448,7 @@ export function useSplit(a: SplitArgs): Split {
  * The slim header of another thread's pane: its ring, its agents' marks, its name, how it stands in a word, and a ··· to close,
  * maximize or move it. Dragged, it moves the pane: onto another pane they trade places, onto an edge it goes there.
  */
-export function PaneHead({ gid, tab, name, focused, ring, onDrag, onDragEnd, onClose, onOpen, items, needsAt, lead, trail, end }: { gid: string; tab: L.Tab; name: string; focused: boolean; ring: ReactNode; onDrag: (e: ReactDragEvent<HTMLElement>) => void; onDragEnd: () => void; onClose: () => void; onOpen: () => void; items: () => MenuItem[]; needsAt: (gid: string, on: boolean) => void; /** At the row's left end on a Mac: clear of the window's buttons, as a bar is (tab-groups.css). */ lead?: boolean; /** At its right end: the band's buttons stand over it. */ trail?: boolean; /** The header's buttons, where no band holds them. */ end?: ReactNode }) {
+export function PaneHead({ gid, tab, name, focused, ring, onDrag, onDragEnd, onClose, onOpen, items, plus, needsAt, onDragOver, onDrop, dropX, lead, trail, end }: { gid: string; tab: L.Tab; name: string; focused: boolean; ring: ReactNode; onDrag: (e: ReactDragEvent<HTMLElement>) => void; onDragEnd: () => void; onClose: () => void; onOpen: () => void; items: () => MenuItem[]; /** New tab here, as a group's bar has it (TabGroups.tsx): a tab added, the pane is a group of tabs with a bar. */ plus?: ReactNode; needsAt: (gid: string, on: boolean) => void; /** A tab or a thread let go on the header joins the pane as a tab, as on a group's bar (TabGroups.tsx). */ onDragOver?: (e: ReactDragEvent<HTMLElement>) => void; onDrop?: (e: ReactDragEvent<HTMLElement>) => void; /** Where the drop would go, while one is over the header. */ dropX?: number | null; /** At the row's left end on a Mac: clear of the window's buttons, as a bar is (tab-groups.css). */ lead?: boolean; /** At its right end: the band's buttons stand over it. */ trail?: boolean; /** The header's buttons, where no band holds them. */ end?: ReactNode }) {
   const d = useContext(ThreadsCtx);
   const sid = tab.key;
   // From its own screen while it is drawn (pane-link.ts), else from what the sidebar knows.
@@ -466,8 +466,10 @@ export function PaneHead({ gid, tab, name, focused, ring, onDrag, onDragEnd, onC
       data-pane={sid}
       data-lead={lead ? "" : undefined}
       data-trail={trail ? "" : undefined}
+      onDragOver={onDragOver}
+      onDrop={onDrop}
     >
-      <div className="sl-grip" draggable onDragStart={onDrag} onDragEnd={onDragEnd} onDoubleClick={onOpen} title={`${name}: drag to move the pane, double-click to open the thread`}>
+      <div className="sl-grip" draggable onDragStart={onDrag} onDragEnd={onDragEnd} onDoubleClick={onOpen} title={`${name}${st.word ? ` · ${st.word}` : ""}: drag to move the pane, double-click to open the thread`}>
       <span className="sl-ring">{ring}</span>
       {tools.length > 0 && (
         <span className="sl-faces" aria-label={tools.map((t) => ENGINE_NAMES[t]).join(", ")}>
@@ -477,8 +479,16 @@ export function PaneHead({ gid, tab, name, focused, ring, onDrag, onDragEnd, onC
         </span>
       )}
       <span className="sl-name">{name}</span>
-      <span className={`sl-word${st.tone ? ` ${st.tone}` : ""}`}>{st.word}</span>
+      {/* Only what asks for you in words: working, done and the rest are the ring's (Arun, 2026-12-15: "get rid of this working text"). */}
+      {(st.tone === "needs" || st.tone === "failed") && <span className={`sl-word ${st.tone}`}>{st.word}</span>}
+      {/* Close in sight, as a tab's ✕ is (Arun, 2026-12-06: "why isnt the x (close buttons there for the threads when in 4 split view").
+          In the tab's box, with + and ··· right after it, as the first group's bar has them (Arun, 2026-12-15: "the ones on the right
+          do not have that box around them and the three dot and plus sign is so far away"). */}
+      <button type="button" className="sl-x" draggable={false} aria-label={`Close ${name}'s pane`} title="Close the pane: the thread keeps going, in the sidebar" onClick={(e) => (e.stopPropagation(), onClose())}>
+        <Icon name="x" size={13} />
+      </button>
       </div>
+      {plus}
       <MenuButton
         icon="more"
         label={`${name}: pane actions`}
@@ -492,13 +502,10 @@ export function PaneHead({ gid, tab, name, focused, ring, onDrag, onDragEnd, onC
           { label: "Close the pane", icon: "x", sub: "The thread keeps going, in the sidebar", onSelect: onClose },
         ]}
       />
-      {/* Close in sight, as a tab's ✕ is (Arun, 2026-12-06: "why isnt the x (close buttons there for the threads when in 4 split view"). */}
-      <button type="button" className="sl-x" aria-label={`Close ${name}'s pane`} title="Close the pane: the thread keeps going, in the sidebar" onClick={(e) => (e.stopPropagation(), onClose())}>
-        <Icon name="x" size={14} />
-      </button>
       <span className="tg-fill" aria-hidden />
       {end}
       {trail && <span className="tg-trail" aria-hidden />}
+      {dropX != null && <span className="tg-insert" style={{ left: dropX }} aria-hidden />}
     </div>
   );
 }

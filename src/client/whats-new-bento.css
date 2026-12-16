@@ -230,3 +230,30 @@
 .wnb-commit .wnb-btns i { display: inline-flex; align-items: center; gap: 4px; height: 26px; line-height: 26px; padding: 0 8px; font-size: 11px; }
 .wnb-search .wnb-typed { margin: 0 0 4px; padding: 3px 8px; border-radius: var(--r-sm); box-shadow: 0 0 0 1px var(--border-strong); font-size: 11.5px; }
 .wnb-commit { padding-inline: 10px; }
+
+/* 0.4.18: the linked threads' states as the sidebar says them, Work in's menu, the message box. */
+.wnb-chip.going { background: color-mix(in srgb, var(--live) 12%, transparent); color: var(--live); }
+.wnb-chip.held { background: color-mix(in srgb, var(--text-muted) 12%, transparent); color: var(--text-muted); }
+.wnb-chip.held::before { display: none; }
+.wnb-linked .wnb-row { gap: 8px; padding: 0 10px; }
+.wnb-tool { display: inline-flex; align-items: center; gap: 5px; margin-left: auto; color: var(--text-muted); }
+.wnb-st { display: flex; justify-content: flex-end; width: 104px; flex: none; }
+.wnb-foot { display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px; border-top: 1px solid var(--border); color: var(--text-muted); font-size: 11.5px; white-space: nowrap; }
+.wnb-foot b { color: var(--ink); font-weight: 500; }
+.wnb-foot em { margin-left: auto; color: var(--ink-2); font-style: normal; }
+.wnb-line em.wnb-run { color: var(--live); font-weight: 500; }
+.wnb-prp .wnb-hd b { overflow: hidden; font-weight: 500; text-overflow: ellipsis; }
+.wnb-btns.wnb-pad { margin: 0; padding: 8px 11px; border-top: 1px solid var(--border); }
+.wnb-menu { padding-bottom: 4px; }
+.wnb-menu .wnb-hd { margin-bottom: 4px; }
+.wnb-mi { display: flex; align-items: center; gap: 8px; height: 27px; margin: 0 4px; padding: 0 8px; border-radius: var(--r-sm); color: var(--ink-2); font-size: 12px; white-space: nowrap; }
+.wnb-mi svg { flex: none; color: var(--text-muted); }
+.wnb-mi.on { background: color-mix(in srgb, var(--ink) 6%, transparent); color: var(--ink); }
+.wnb-mi.on svg:last-child { margin-left: auto; color: var(--accent, #2f5fd6); }
+.wnb-mi em { margin-left: auto; color: var(--text-muted); font-size: 11px; font-style: normal; }
+.wnb-cmp { display: flex; flex-direction: column; gap: 8px; }
+.wnb-mbox { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 8px; }
+.wnb-plus { position: relative; display: grid; place-items: center; width: 24px; height: 24px; flex: none; border-radius: 50%; box-shadow: 0 0 0 1px var(--border-strong); color: var(--ink-2); }
+.wnb-plus i { position: absolute; top: -1px; right: -1px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent, #2f5fd6); box-shadow: 0 0 0 1.5px var(--card); }
+.wnb-file { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 8px; overflow: hidden; border-radius: var(--r-sm); background: color-mix(in srgb, var(--ink) 5%, transparent); color: var(--text-muted); font-size: 11px; white-space: nowrap; }
+.wnb-file b { color: var(--ink); font-weight: 500; }

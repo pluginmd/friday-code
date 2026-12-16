@@ -18,6 +18,22 @@ export interface CheckFailure {
   log?: string;
   /** How it ended when not plainly failed: "cancelled" or "stale", which have no log worth reading. */
   outcome?: string;
+  /** GitHub never ran it, in GitHub's words (notStarted): the account's payments or spending limit, nothing in the code. */
+  notRun?: string;
+}
+
+/**
+ * A job GitHub refused to start, from its check run's annotations: "The job was not started because recent account payments have
+ * failed or your spending limit needs to be increased." Its log is empty and no change to the code turns it green (the 2026-12-16 live
+ * Ship when green run handed exactly this to the agent as a failing test, twice). GitHub's sentence, or null.
+ */
+export function notStarted(annotations: unknown): string | null {
+  if (!Array.isArray(annotations)) return null;
+  for (const a of annotations as { message?: unknown }[]) {
+    const m = typeof a?.message === "string" ? a.message.replace(/\s+/g, " ").trim() : "";
+    if (/\bjob was not started\b|spending limit|account payments have failed/i.test(m)) return m.slice(0, 300);
+  }
+  return null;
 }
 
 interface CheckJson {

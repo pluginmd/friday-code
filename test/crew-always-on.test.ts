@@ -98,3 +98,11 @@ test("the phone hears the crew's computer is out of reach after ten minutes with
   assert.equal(hostDownPush({ link: "connecting", downSince: down, crew: crew(), said: null, now: NOW }), false, "nothing due there");
   assert.equal(hostDownPush({ link: "down", downSince: down, crew: null, said: null, now: NOW }), true, "never heard of its crew: taken as due");
 });
+
+test("⌘Q with agents mid-turn in the person's own sessions asks first; with none it just quits", async () => {
+  const { busyQuit } = await import("../src/crew-always-on.js");
+  assert.equal(busyQuit(0), null);
+  assert.deepEqual(busyQuit(1)?.message, "An agent is still working");
+  assert.equal(busyQuit(3)?.message, "3 agents are still working");
+  assert.deepEqual(busyQuit(2)?.buttons, ["Keep Friday open", "Quit anyway"], "staying is first, and the default");
+});

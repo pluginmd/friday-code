@@ -11,7 +11,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { appAddress, browserKey, readOutput, secretField, setBrowserDriver, webPage, type BrowserAnswer, type BrowserAsk } from "../browser-driver.js";
-import { screenLane, signInPage, signInStep, type PageForSignIn } from "../browser-screen.js";
+import { handedBack, handOverKind, handOverStep, screenLane, type PageForSignIn } from "../browser-screen.js";
 import { ConsoleBuffer, consoleForAgent, levelOf } from "../page-console.js";
 import { MAIN_LANE } from "../types.js";
 
@@ -342,6 +342,9 @@ const SIGNIN = (ref: number) => `(() => {
     inForm: !!form && pw.some((p) => form.contains(p)),
     label: el ? (el.getAttribute("aria-label") || el.innerText || el.value || el.title || "").replace(/\s+/g, " ").trim().slice(0, 60) : "",
     secret: !!el && (String(el.type || "").toLowerCase() === "password" || /(^|\s)(current-password|new-password|one-time-code)/i.test(ac)),
+    frames: [...document.querySelectorAll("iframe")].filter(seen).map((f) => String(f.src || "")).filter(Boolean).slice(0, 12).concat([...document.querySelectorAll(".g-recaptcha,.h-captcha,.cf-turnstile")].map((d) => d.className)),
+    text: (document.body ? document.body.innerText : "").replace(/\s+/g, " ").slice(0, 1500),
+    fields: [...document.querySelectorAll("input,textarea")].filter(seen).slice(0, 12).map((i) => [i.autocomplete, i.getAttribute("autocomplete"), i.name, i.id, i.getAttribute("aria-label"), i.placeholder].filter(Boolean).join(" ")),
   };
 })()`;
 
@@ -364,7 +367,7 @@ async function pageFor(wc: WebContents, ref: number): Promise<PageForSignIn | nu
 async function signInHint(wc: WebContents): Promise<boolean> {
   try {
     const p = (await wc.executeJavaScript(SIGNIN(0))) as PageForSignIn;
-    return signInPage(p.url, p.password);
+    return handOverKind(p) !== null;
   } catch {
     return false;
   }
@@ -447,7 +450,7 @@ async function actOn(getWin: () => BrowserWindow | null, sid: string, lane: stri
       // A screen just drawn is already on its way to the address.
       if (had) void wc.loadURL(ask.url!).catch(() => {});
       await settled(wc);
-      return { output: `Opened ${wc.getURL()}: “${wc.getTitle()}”. The person sees this page beside your chat. Read it to see what is there.${(await signInHint(wc)) ? " It asks to sign in: only the person signs in, so if you need to be signed in, go to type or press on it and Friday asks them." : ""}` };
+      return { output: `Opened ${wc.getURL()}: “${wc.getTitle()}”. The person sees this page beside your chat. Read it to see what is there.${(await signInHint(wc)) ? " It asks the person for a sign-in, a robot check or a code: only they do those, so if you need to get past it, go to type or press on it and Friday asks them." : ""}` };
     }
     if (!wc || ask.new_tab) {
       const id = await panelTab(getWin, sid, ask.url!);
@@ -470,7 +473,10 @@ async function actOn(getWin: () => BrowserWindow | null, sid: string, lane: stri
       return { output: readOutput(r, where(key, wc)) };
     }
     case "click": {
-      if (crew && signInStep("click", await pageFor(wc, ask.ref!))) return { output: "", signIn: wc.getURL() };
+      if (crew) {
+        const need = handOverStep("click", await pageFor(wc, ask.ref!));
+        if (need && !handedBack(sid, lane, wc.getURL(), need)) return { output: "", signIn: wc.getURL(), signInKind: need };
+      }
       const missing = await click(wc, ask.ref!, (b) => tellScreen(getWin, sid, lane, wc!, { action: "click", busy: true, point: b, label: b.label ?? "" }));
       if (missing) return { output: missing, isError: true };
       await settled(wc, 8_000);
@@ -478,10 +484,13 @@ async function actOn(getWin: () => BrowserWindow | null, sid: string, lane: stri
     }
     case "type": {
       // A crew mate on a sign-in: asked of the person, with a card in the chat (browser-screen.ts), never typed.
-      if (crew && signInStep("type", await pageFor(wc, ask.ref!))) return { output: "", signIn: wc.getURL() };
-      // A password, a card's number or code: never typed by an agent, as its instructions say.
+      if (crew) {
+        const need = handOverStep("type", await pageFor(wc, ask.ref!));
+        if (need && !handedBack(sid, lane, wc.getURL(), need)) return { output: "", signIn: wc.getURL(), signInKind: need };
+      }
+      // A card's number or code: never typed by an agent, as its instructions say. Passwords are allowed.
       if (secretField((await wc.executeJavaScript(FIELD(ask.ref!))) as { type: string; autocomplete: string; name: string } | null))
-        return { output: `Field ${ask.ref} takes a password or a card's details: agents never type those. Ask the person to fill it in themselves.`, isError: true };
+        return { output: `Field ${ask.ref} takes a card's details: agents never type those. Ask the person to fill it in themselves.`, isError: true };
       const missing = await click(wc, ask.ref!, (b) => tellScreen(getWin, sid, lane, wc!, { action: "type", busy: true, point: b, label: b.label ?? "", text: ask.text!.slice(0, 80) }));
       if (missing) return { output: missing, isError: true };
       // What was in the field goes, so the text is the field's whole value.

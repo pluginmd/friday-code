@@ -19,7 +19,7 @@ type Act = "tidy" | "trash" | "cache" | "older";
 const DOING: Record<Act, string> = { tidy: "Cleaning up…", trash: "Emptying…", cache: "Clearing…", older: "Moving…" };
 
 const WORDS: Record<PileId, { label: string; hint: (n?: number, p?: Pile) => string; tone: string }> = {
-  copies: { label: "Agents' copies of your folders", hint: (n, p) => `${count(n, "folder")} for your sessions. One idle two hours with nothing uncommitted is put away, its branch kept, and comes back when you open its session.${p?.parked ? ` ${p.parked} put away, ${bytes(p.freed ?? 0)} freed.` : ""}`, tone: "#5b8def" },
+  copies: { label: "Workspaces", hint: (n, p) => `${count(n, "worktree")} for your threads. One idle two hours with nothing uncommitted is put away, its branch kept, and comes back when you open its session.${p?.parked ? ` ${p.parked} put away, ${bytes(p.freed ?? 0)} freed.` : ""}`, tone: "#5b8def" },
   leftover: { label: "Copies no session uses", hint: (n) => `${count(n, "folder")} from deleted sessions, removed agents or test runs. Clean up clears them; uncommitted work goes to the trash.`, tone: "#e0884a" },
   older: { label: "Older copies", hint: (n) => `${count(n, "folder")} no session here names, untouched for three days or more: made before Friday marked its copies, or by another Friday on this computer. Moved to the trash only when you say.`, tone: "#c97b3c" },
   spares: { label: "Spare copies", hint: (n) => `${count(n, "folder")} made ahead, so a new agent starts at once. Ones a closed app left are cleared.`, tone: "#9b7bd8" },

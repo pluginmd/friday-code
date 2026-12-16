@@ -97,15 +97,15 @@ test("three thread tabs at most: the open one, one shown beside it, then the new
   const { tabbedThreads, MAX_THREAD_TABS } = await import("../src/client/threads.js");
   const t = (sid: string, openedAt: number) => ({ sid, openedAt });
   const all = [t("a", 1), t("b", 2), t("c", 3), t("d", 4), t("e", 5)];
-  assert.equal(MAX_THREAD_TABS, 3);
-  assert.deepEqual(tabbedThreads(all, "a").map((x) => x.sid), ["a", "d", "e"], "in the strip's own order");
-  assert.deepEqual(tabbedThreads(all, "a", (s) => s === "b").map((x) => x.sid), ["a", "b", "e"]);
+  assert.equal(MAX_THREAD_TABS, 12);
+  assert.deepEqual(tabbedThreads(all, "a", undefined, 3).map((x) => x.sid), ["a", "d", "e"], "in the strip's own order");
+  assert.deepEqual(tabbedThreads(all, "a", (s) => s === "b", 3).map((x) => x.sid), ["a", "b", "e"]);
   assert.deepEqual(tabbedThreads(all.slice(0, 2), "b").map((x) => x.sid), ["a", "b"]);
   assert.deepEqual(tabbedThreads(all, "a", undefined, 1).map((x) => x.sid), ["a"], "a narrow bar: the open one only");
   const { tabsFit, THREAD_TAB_W } = await import("../src/client/threads.js");
   assert.equal(tabsFit(300), 1, "a phone's bar");
   assert.equal(tabsFit(120 + THREAD_TAB_W * 2 + 10), 2);
-  assert.equal(tabsFit(2000), 3, "never more than three");
+  assert.equal(tabsFit(2000), 10, "as many as fit");
 });
 
 test("Home's headline is steady: someone new reads \"What should we build?\", and after that one line a day", async () => {
@@ -157,6 +157,22 @@ test("a default model per coding tool: it starts there; with none set, Smart onl
   const { modelLabel } = await import("../src/client/Teammates.js");
   assert.equal(modelLabel("claude", "auto"), "Smart", "one name for routing, as the pill says it");
   assert.equal(modelLabel("claude", ""), "Default");
+});
+
+test("Settings › Default models: a tool's own list (Antigravity) has a row; its own default set on purpose reads back as set", async () => {
+  const { defaultModelRow } = await import("../src/client/settings/default-models.js");
+  // Antigravity's list comes from this computer (useEngineModelInfo): with it, there is a row to pick from.
+  const agy = [{ id: "gemini-3.5-pro", label: "Gemini 3.5 Pro", blurb: "" }, { id: "claude-opus-5-5", label: "Claude Opus 5.5", blurb: "" }];
+  const row = defaultModelRow(agy, null);
+  assert.equal(row.shown, true);
+  assert.deepEqual(row.options.map((o) => o.value), ["own", "gemini-3.5-pro", "claude-opus-5-5"]);
+  // Before its list answers, or a tool with none: no row.
+  assert.equal(defaultModelRow([], null).shown, false);
+  // "" is "its own default", stored when picked: it read back as no option at all, and the box came up blank.
+  assert.equal(defaultModelRow(agy, "").value, "own");
+  // A default the list doesn't have now is still shown as set, and its row stays.
+  const gone = defaultModelRow([], "gemini-2-flash");
+  assert.deepEqual([gone.value, gone.shown, gone.options.at(-1)!.label], ["gemini-2-flash", true, "gemini-2-flash"]);
 });
 
 test("Settings search finds the default model by \"model\"", async () => {

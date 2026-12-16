@@ -54,7 +54,7 @@
   background: var(--panel); color: inherit; font: inherit; text-align: left; cursor: pointer; transition: border-color var(--t-hover) var(--ease-out), background-color var(--t-hover) var(--ease-out);
 }
 .bw-start-row:hover { border-color: var(--border-strong); background: var(--hover); }
-.bw-start-row:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.bw-start-row:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--focus-ring); }
 .bw-start-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--amber); }
 .bw-start-dot.on { background: var(--green); box-shadow: 0 0 0 3px color-mix(in srgb, var(--green) 18%, transparent); }
 .bw-start-url { flex: none; color: var(--ink); font: 500 12.5px/1 var(--mono); }

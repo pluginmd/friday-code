@@ -115,6 +115,8 @@ declare global {
       };
       /** The dock's count of what waits on you; 0 clears it. */
       setBadge?(n: number): void;
+      /** The menu bar's counts: threads working, and waiting on you (preload.ts trayState). */
+      trayState?(working: number, needs: number): void;
       /** Tell the app which theme is showing, so the window buttons match it. */
       setTheme?(theme: "dark" | "light", choice?: "system" | "dark" | "light"): void;
       /** Frosted glass: the system's blur behind the window (desktop.ts setGlass). */

@@ -317,9 +317,13 @@ export function AutomationsPage({
           }
         />
         {(failed || (onWorkflow && wf.failed)) && (
-          <p role="alert" className="mb-4 rounded-lg border border-[var(--border)] px-3 py-2 text-[13px] text-[var(--red)]">
-            {failed || wf.failed}
-          </p>
+          <div role="alert" className="mb-4 flex items-center gap-3 rounded-lg border border-[var(--border)] py-1.5 pr-1.5 pl-3 text-[13px] text-[var(--red)]">
+            <span className="min-w-0 flex-1">{failed || wf.failed}</span>
+            {/* At once, not at the next poll (every 10 s), with the list still a skeleton under it. */}
+            <KitButton variant="ghost" size="sm" onClick={() => void Promise.all([load(), onWorkflow ? wf.load() : null])}>
+              Try again
+            </KitButton>
+          </div>
         )}
         {/* A crew workflow's run waiting for your OK, answered here as on its builder. */}
         {onWorkflow && <WorkflowAsks identity={identity} onAnswered={() => void wf.load()} />}

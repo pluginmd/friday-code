@@ -1,0 +1,19 @@
+/* Keep SSH addresses readable, even inside the narrow Runs on dialog. */
+.computers-add :is(.hosts-add-row, .hosts-add-foot, .computers-add-row, .hosts-add-acts) { flex-wrap: wrap; }
+.computers-add :is(.hosts-add-row, .computers-add-row) input.input { flex: 1 1 150px; min-width: 0; }
+.computers-add .hosts-add-row .hosts-label { flex-basis: 120px; }
+.computers-add .hosts-add-foot > .muted { flex: 1 1 240px; }
+.computers-add .hosts-add-acts { margin-left: auto; max-width: 100%; }
+.computers-add :is(.hosts-said, .hosts-step, .computers-said) { overflow-wrap: anywhere; }
+.computers-add .hosts-steps { margin-block: 6px; }
+@media (max-width: 480px) {
+  .computers-add .hosts-add-row > *, .computers-add .computers-add-row input.input { flex-basis: 100%; }
+  .computers-add .hosts-add-row input.input { flex-basis: 100%; }
+}
+:root .set-dialog .settings-page .computers-choice.on { box-shadow: 0 0 0 1.5px var(--accent); }
+:root .set-dialog .computers-choice.on .computers-choice-mark { border-color: var(--accent); }
+:root .set-dialog .computers-choice.on .computers-choice-mark::after { background: var(--accent); }
+:root .settings-page .computers-add-body > .computers-said.bad { color: var(--red); }
+:root .settings-page .computers-add-body > .computers-said.ok { color: var(--green); }
+.computers-add .hosts-add-row .hosts-pick { flex-basis: 158px; }
+.computers-add .nearby-list .nearby-empty { height: auto; padding-block: 10px; }

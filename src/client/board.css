@@ -174,7 +174,7 @@ html.glass .board-page { --bd-well: color-mix(in srgb, var(--ink) 4%, transparen
 @keyframes bd-rise { from { opacity: 0; transform: translateY(4px); filter: blur(1.5px); } to { opacity: 1; transform: none; filter: none; } }
 .board-page .bd-need { animation: bd-rise .4s var(--bd-expo) both; }
 .board-page .board-card { animation: bd-rise .38s var(--bd-sheet) both; }
-@media (prefers-reduced-motion: reduce) { .board-page .bd-need, .board-page .board-card { animation: none; } .board-page .bd-btn { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .board-page .bd-need, .board-page .board-card { animation: none; } }
 html.reduce-motion .board-page .bd-need, html.reduce-motion .board-page .board-card { animation: none; }
 /* On glass a card is tinted glass with its top highlight, and still the ring. */
 html.glass .board-page .board-card { box-shadow: inset 0 1px 0 var(--glass-hi), var(--bd-ring); }

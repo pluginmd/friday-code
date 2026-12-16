@@ -95,18 +95,25 @@ async function offer(version: string): Promise<void> {
   if (offered === version) return;
   offered = version;
   const win = windows()[0];
+  // Agents mid-turn (the open-source app's own sessions): said, and Later is the default, so a press of Return doesn't cut them off.
+  const busy = (await Promise.all(busyNow.map((f) => f().catch(() => 0)))).reduce((a, b) => a + b, 0);
   const opts = {
     type: "info" as const,
     buttons: ["Restart now", "Later"],
-    defaultId: 0,
+    defaultId: busy ? 1 : 0,
     cancelId: 1,
     title: "Update ready",
     message: `Friday ${version} is ready to install.`,
-    detail: "Restarting takes a moment. If you'd rather finish what you're doing, it installs the next time you quit Friday.",
+    detail: busy
+      ? `${busy === 1 ? "An agent is" : `${busy} agents are`} still working, and restarting stops ${busy === 1 ? "it" : "them"} mid-turn. Choose Later and it installs the next time you quit Friday.`
+      : "Restarting takes a moment. If you'd rather finish what you're doing, it installs the next time you quit Friday.",
   };
   const { response } = win ? await dialog.showMessageBox(win, opts) : await dialog.showMessageBox(opts);
   if (response === 0) install();
 }
+
+/** How many agents are at work now, for the offer to say (the open-source app's own sessions: local/desktop.ts). */
+export const busyNow: (() => Promise<number>)[] = [];
 
 /** Told just before an update quits to install: the open-source app's quit question stands aside (local/desktop-always-on.ts). */
 export const beforeInstall: (() => void)[] = [];

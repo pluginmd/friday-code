@@ -59,6 +59,8 @@ export interface LookDeps {
   slack?(channel: string, oldest: string): Promise<{ messages: SlackMessage[]; name(id: string): string }>;
   /** Who this computer's gh is signed in as: what it did itself (a mate's reply) never wakes anyone. */
   ghMe?(): Promise<string>;
+  /** A pull request's checks, as `gh pr checks <pr> -R <repo> --json name,bucket` answers (app.ts prChecks): a "checks" wake reads them. */
+  prChecks?(repo: string, pr: number): Promise<PrCheck[]>;
   tools(server: string): Promise<{ name: string; description?: string; inputSchema?: Record<string, unknown>; annotations?: { readOnlyHint?: boolean } }[]>;
   call(server: string, tool: string, args: Record<string, unknown>): Promise<{ text: string; structured?: unknown; isError: boolean }>;
   fetch?: typeof fetch;
@@ -212,7 +214,38 @@ function itemsNews(items: readonly WorldItem[], seen: WakeSeen, on: WakeOn, sour
   return { news: { reason: n.reason, what: untrusted(source, n.what), outside: true }, keys };
 }
 
+/** One check of a pull request, as gh says it: its name, and its bucket (pass, fail, pending, skipping, cancel). */
+export interface PrCheck {
+  name: string;
+  bucket: string;
+}
+
+/**
+ * Where a pull request's checks stand, as a wake keeps it: "pending" while any runs (or none has started), else "done:" and each
+ * check's name and bucket, sorted, so a rerun that ends differently reads as new.
+ */
+export function checksStand(rows: readonly PrCheck[]): string {
+  if (!rows.length || rows.some((r) => r.bucket === "pending")) return "pending";
+  return `done:${rows.map((r) => `${r.name}=${r.bucket}`).sort().join("|")}`;
+}
+
+/**
+ * A pull request's checks finishing (the "checks" wake): news when they were running at the last look and are all done now, passed
+ * or failed, or ended differently from the last time. The first look only notes where they are, as every wake's does.
+ */
+async function lookChecks(on: Extract<WakeOn, { kind: "github" }>, seen: WakeSeen | null, d: LookDeps): Promise<{ news: WakeNews | null; seen: Partial<WakeSeen> }> {
+  if (!d.prChecks || !on.pr) throw new Error("This computer can't read a pull request's checks: is gh installed and signed in?");
+  const rows = await d.prChecks(on.repo, on.pr);
+  const now = checksStand(rows);
+  if (!seen || seen.text === now || now === "pending") return { news: null, seen: { text: now } };
+  const failed = rows.filter((r) => r.bucket === "fail" || r.bucket === "cancel");
+  const reason = failed.length ? `${failed.length} check${failed.length === 1 ? "" : "s"} failed on PR #${on.pr}` : `checks passed on PR #${on.pr}`;
+  const what = `The checks on ${on.repo} pull request #${on.pr} finished: ${rows.length - failed.length} of ${rows.length} passed.${failed.length ? `\n${untrusted(`GitHub ${on.repo} checks`, failed.slice(0, 20).map((r) => `- ${r.name}: ${r.bucket}`).join("\n"))}\nRead why with gh pr checks ${on.pr} -R ${on.repo} and the run's logs (gh run view --log-failed).` : ""}`;
+  return { news: { reason, what, outside: failed.length > 0 }, seen: { text: now } };
+}
+
 async function lookGithub(on: Extract<WakeOn, { kind: "github" }>, seen: WakeSeen | null, d: LookDeps, now: number): Promise<{ news: WakeNews | null; seen: Partial<WakeSeen> }> {
+  if (on.event === "checks") return lookChecks(on, seen, d);
   const gate = await githubGate(on, seen, d).catch((e: Error) => {
     // Its own error (no such repository, not signed in) is said; a runner without gh.get reads the whole.
     if (/unknown (method|request)/i.test(e.message)) return null;

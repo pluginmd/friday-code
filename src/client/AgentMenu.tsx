@@ -6,6 +6,7 @@ import { LIMIT_WORDS, modelMeta, toolName } from "../model-meta.js";
 import type { ChipAgent, HowMenuProps, MenuModel, MenuModelRow, OwnModelLike, WhoMenuProps } from "./AgentChip.js";
 import { sourceOf } from "./AgentModelPicker.js";
 import { Icon, type IconName } from "./icons.js";
+import { SegmentedControl } from "@/components/affect/segmented-control";
 import { fitMenu, keyWords, MAIN_ROWS, matches, MENU, menuKey, placeMenu } from "./model-menu-fit.js";
 import { uiZoom, useDismiss } from "./ui.js";
 import "./agent-menu.css";
@@ -137,7 +138,9 @@ type Item =
   | { kind: "more"; count: number }
   | { kind: "back"; label: string }
   | { kind: "add" }
-  | { kind: "account"; id: string };
+  | { kind: "account"; id: string }
+  | { kind: "tool"; id: string }
+  | { kind: "tool-more" };
 
 type Tip = { title: string; lines: string[]; y: number; h: number };
 
@@ -189,7 +192,7 @@ export function HowMenu(p: HowMenuProps & Close) {
   useDismiss(pop, p.onClose, p.anchor, { trap: true });
   const { style, room } = useAnchor(p.anchor, MENU.width);
   const [query, setQuery] = useState("");
-  const [sub, setSub] = useState<"more" | "accounts" | null>(null);
+  const [sub, setSub] = useState<"more" | "accounts" | "tools" | null>(null);
   const [hl, setHl] = useState(-1);
   const [tip, setTip] = useState<Tip | null>(null);
   const [ends, setEnds] = useState({ top: true, end: true });
@@ -197,6 +200,7 @@ export function HowMenu(p: HowMenuProps & Close) {
   const tool = m.tool as EngineTool | "";
   const next = m.next !== undefined && m.next !== m.now ? m.next : undefined;
   const accounts = p.accounts && p.accounts.rows.length > 1 ? p.accounts : null;
+  const tools = p.tools && p.tools.rows.length ? p.tools : null;
 
   // Default and the main models, at most six; the one in use (or picked for next) shown among them even when it is an older one.
   const { main, more } = useMemo(() => {
@@ -222,7 +226,9 @@ export function HowMenu(p: HowMenuProps & Close) {
       ? [{ kind: "back", label: "More models" }, ...withGroups(more)]
       : sub === "accounts" && accounts
         ? [{ kind: "back", label: "Account" }, ...accounts.rows.map((a): Item => ({ kind: "account", id: a.id }))]
-        : [...(m.noDefault ? [] : [{ kind: "default" } as Item]), ...withGroups(main), ...(more.length ? [{ kind: "more", count: more.length } as Item] : []), ...(m.onAdd ? [{ kind: "add" } as Item] : [])];
+        : sub === "tools" && tools
+          ? [{ kind: "back", label: "Coding tool" }, ...tools.rows.map((t): Item => ({ kind: "tool", id: t.id })), ...(tools.more ? [{ kind: "tool-more" } as Item] : [])]
+          : [...(m.noDefault ? [] : [{ kind: "default" } as Item]), ...withGroups(main), ...(more.length ? [{ kind: "more", count: more.length } as Item] : []), ...(m.onAdd ? [{ kind: "add" } as Item] : [])];
   const live = items.map((it, i) => (it.kind === "group" ? -1 : i)).filter((i) => i >= 0);
   const found = query ? m.rows.filter((r) => matches(query, { label: r.label, id: r.id })).length : 0;
 
@@ -236,7 +242,7 @@ export function HowMenu(p: HowMenuProps & Close) {
     if (hl >= 0) list.current?.querySelector(`[data-i="${hl}"]`)?.scrollIntoView({ block: "nearest" });
   }, [hl]);
 
-  const settings = query || sub ? 0 : (p.effort ? 1 : 0) + (p.reach ? 1 : 0) + (accounts ? 1 : 0);
+  const settings = query || sub ? 0 : (tools ? 1 : 0) + (p.effort ? 1 : 0) + (p.reach ? 1 : 0) + (accounts ? 1 : 0);
   const fit = fitMenu({ room, rows: items.filter((it) => it.kind !== "group").length + (m.locked && !query ? 1 : 0), groups: items.filter((it) => it.kind === "group").length, settings, search: !!query });
   const onScroll = () => {
     const el = list.current;
@@ -251,6 +257,13 @@ export function HowMenu(p: HowMenuProps & Close) {
     if (o.locked) return p.effort.onLocked?.(o.title);
     p.effort.set(o.value as never);
   };
+  /** A segment pointed at, in the kit's control: its tooltip, as the menu's rows have theirs. */
+  const segHover = (e: { target: EventTarget; currentTarget: HTMLElement }, tip: (i: number) => Omit<Tip, "y" | "h">) => {
+    const seg = (e.target as HTMLElement).closest<HTMLElement>('[role="radio"]');
+    if (!seg) return;
+    const i = [...e.currentTarget.querySelectorAll('[role="radio"]')].indexOf(seg);
+    if (i >= 0) hover(e.currentTarget, tip(i));
+  };
   const setAccess = (i: number) => {
     const r = p.reach?.rows[i];
     if (r && !r.disabled && !p.reach!.locked) p.reach!.set(r.id);
@@ -263,6 +276,12 @@ export function HowMenu(p: HowMenuProps & Close) {
     if (it.kind === "more") return (setSub("more"), field.current?.focus());
     if (it.kind === "back") return (setSub(null), field.current?.focus());
     if (it.kind === "add") return (m.onAdd?.(), p.onClose());
+    if (it.kind === "tool" && tools) {
+      if (tools.locked || it.id === tools.now) return (setSub(null), field.current?.focus());
+      tools.pick(it.id);
+      return p.onClose();
+    }
+    if (it.kind === "tool-more") return (tools?.more?.(), p.onClose());
     if (it.kind === "account" && accounts) {
       const a = accounts.rows.find((x) => x.id === it.id);
       if (a && !a.off && !accounts.disabled) accounts.set(a.id);
@@ -412,6 +431,29 @@ export function HowMenu(p: HowMenuProps & Close) {
           <span className="amm-name amm-mu">Add a key or a local model</span>
         </button>
       );
+    if (it.kind === "tool-more")
+      return (
+        <button key="tool-more" type="button" className="amm-row amm-more" {...common} role="menuitem" onClick={() => choose(it)}>
+          <span className="amm-ck">
+            <Icon name="plus" size={13} />
+          </span>
+          <span className="amm-name amm-mu">Other coding tools</span>
+        </button>
+      );
+    if (it.kind === "tool") {
+      const t = tools!.rows.find((x) => x.id === it.id)!;
+      const isOn = t.id === tools!.now;
+      return (
+        <button key={`tool-${t.id}`} type="button" className="amm-row amm-tool-row" {...common} data-on={isOn || undefined} data-off={!t.ready || undefined} role="menuitemradio" aria-checked={isOn} disabled={!!tools!.locked && !isOn} title={tools!.locked ?? (isOn ? undefined : t.ready ? `Swap to ${t.name}: it takes the thread over with what was done so far` : t.word)} onClick={() => choose(it)}>
+          <span className="amm-ck">{isOn && <Icon name="check" size={13} />}</span>
+          <span className="amm-mark" aria-hidden="true">{t.mark}</span>
+          <span className="amm-name">
+            <span className="amm-label">{t.name}</span>
+          </span>
+          {!t.ready && <span className="amm-why">{t.word}</span>}
+        </button>
+      );
+    }
     const a = accounts!.rows.find((x) => x.id === it.id)!;
     const left = pct(a.used);
     return (
@@ -436,13 +478,14 @@ export function HowMenu(p: HowMenuProps & Close) {
   };
 
   const nowAcct = accounts?.rows.find((a) => a.id === accounts.now);
+  const nowTool = tools?.rows.find((t) => t.id === tools.now);
   const acctLeft = pct(nowAcct?.used);
   const effortNow = p.effort ? efforts.findIndex((o) => o.value === p.effort!.now) : -1;
   const ts = tipStyle();
   const footer = query ? ["↑↓ move", "↵ pick", "esc clear"] : sub ? ["← back", "↑↓ move", "↵ pick"] : ["Type to search", "↑↓ move", "↵ pick", ...(p.effort ? [`0–${efforts.length - 1} effort`] : []), ...(p.reach ? [`${K.alt}1–${p.reach.rows.length} access`] : [])];
 
   return createPortal(
-    <div ref={pop} className="amm how-menu" style={{ ...style, maxHeight: fit.max }} role="dialog" aria-label={`${p.agent.name}'s model, effort, access and account`} data-keys={p.keys || undefined} onKeyDown={key}>
+    <div ref={pop} className="amm how-menu" style={{ ...style, maxHeight: fit.max }} role="dialog" aria-label={`${p.agent.name}'s ${p.tools ? "tool, " : ""}model, effort${p.reach ? ", access" : ""} and account`} data-keys={p.keys || undefined} onKeyDown={key}>
       <div className="amm-head">
         <span className="amm-mark" aria-hidden="true">{p.agent.mark}</span>
         <span className="amm-head-name">{p.agent.name}</span>
@@ -493,18 +536,27 @@ export function HowMenu(p: HowMenuProps & Close) {
       </div>
       {settings > 0 && (
         <div className="amm-sets">
+          {tools && (
+            <div className="amm-set">
+              <span className="amm-lab">Tool</span>
+              <button type="button" className="amm-acct amm-toolpick" aria-label={`Coding tool: ${nowTool?.name ?? "none"}. Change it`} title={tools.locked} onClick={() => (setSub("tools"), field.current?.focus())}>
+                {nowTool && <span className="amm-mark" aria-hidden="true">{nowTool.mark}</span>}
+                <span className="amm-label">{nowTool?.name ?? "Pick one"}</span>
+                <span className="amm-sp" />
+                <Icon name="chevronDown" size={12} className="amm-chev" />
+              </button>
+            </div>
+          )}
           {p.effort && (
             <div className="amm-set">
               <span className="amm-lab">
                 Effort
                 {p.keys && <Kbd>0–{efforts.length - 1}</Kbd>}
               </span>
-              <div className="amm-seg" role="radiogroup" aria-label="Effort" style={{ gridTemplateColumns: `repeat(${efforts.length}, minmax(0, 1fr))` }}>
-                {efforts.map((o, i) => (
-                  <button key={o.label} type="button" role="radio" aria-checked={i === effortNow} data-on={i === effortNow || undefined} data-locked={o.locked || undefined} aria-label={o.label} onMouseEnter={(e) => hover(e.currentTarget.parentElement!, { title: `${o.label} effort`, lines: [o.title] })} onMouseLeave={(e) => hover(e.currentTarget, null)} onClick={() => setEffort(i)}>
-                    {short(o.label)}
-                  </button>
-                ))}
+              {/* The kit's Segmented Control (components/affect, since 2026-12-14). A level only the host may pick stays pressable and
+                  says why (setEffort), so it isn't disabled here. */}
+              <div className="amm-seg-kit" onMouseOver={(e) => segHover(e, (i) => ({ title: `${efforts[i]!.label} effort`, lines: [efforts[i]!.title] }))} onMouseLeave={(e) => hover(e.currentTarget, null)}>
+                <SegmentedControl aria-label="Effort" size="sm" variant="tray" fullWidth value={String(effortNow)} onChange={(v) => setEffort(Number(v))} options={efforts.map((o, i) => ({ value: String(i), label: short(o.label), ariaLabel: o.label }))} />
               </div>
             </div>
           )}
@@ -514,13 +566,8 @@ export function HowMenu(p: HowMenuProps & Close) {
                 Access
                 {p.reach.queued ? <span className="amm-after">after this run</span> : p.keys && <Kbd>{K.alt}1–{p.reach.rows.length}</Kbd>}
               </span>
-              <div className="amm-seg" role="radiogroup" aria-label="Access" style={{ gridTemplateColumns: `repeat(${p.reach.rows.length}, minmax(0, 1fr))` }}>
-                {p.reach.rows.map((r, i) => (
-                  <button key={r.id} type="button" role="radio" aria-checked={p.reach!.now === r.id} data-on={p.reach!.now === r.id || undefined} data-queued={p.reach!.queued === r.id || undefined} disabled={!!r.disabled || !!p.reach!.locked} aria-label={r.label} onMouseEnter={(e) => hover(e.currentTarget.parentElement!, { title: r.label, lines: [r.disabled ?? p.reach!.locked ?? r.title, ...(p.reach!.running ? ["Changing it restarts the agent, so it waits for this run to end."] : [])] })} onMouseLeave={(e) => hover(e.currentTarget, null)} onClick={() => setAccess(i)}>
-                    <Icon name={ACCESS_ICON[r.id] ?? "zap"} size={12} />
-                    <span>{r.label}</span>
-                  </button>
-                ))}
+              <div className="amm-seg-kit" onMouseOver={(e) => segHover(e, (i) => ({ title: p.reach!.rows[i]!.label, lines: [p.reach!.rows[i]!.disabled ?? p.reach!.locked ?? p.reach!.rows[i]!.title, ...(p.reach!.running ? ["Changing it restarts the agent, so it waits for this run to end."] : [])] }))} onMouseLeave={(e) => hover(e.currentTarget, null)}>
+                <SegmentedControl aria-label="Access" size="sm" variant="tray" fullWidth disabled={!!p.reach.locked} value={p.reach.queued ?? p.reach.now} onChange={(v) => setAccess(p.reach!.rows.findIndex((r) => r.id === v))} options={p.reach.rows.map((r) => ({ value: r.id, label: r.label, icon: <Icon name={ACCESS_ICON[r.id] ?? "zap"} size={12} />, ariaLabel: r.label, ...(r.disabled ? { disabled: true } : {}) }))} />
               </div>
             </div>
           )}

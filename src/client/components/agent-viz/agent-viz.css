@@ -79,7 +79,6 @@ html.glass .viz { --viz-card: var(--float-solid, var(--glass-float, var(--card))
 .viz-px[data-working] > i.on { animation: viz-pixel 1.2s ease-in-out infinite; animation-delay: var(--d); }
 @keyframes viz-pixel { 0%, 100% { opacity: 1; } 50% { opacity: .2; } }
 
-
 /* Chips: 18 tall, radius 4 with their 12px mark, 11/500/16; the colour of the state on a tint of it. Working in the live colour
    on its tint, as the approved mock draws it (managers.css .mgr-st.working). */
 .viz-chip { display: inline-flex; align-items: center; gap: 4px; flex: none; height: 18px; padding: 0 6px 0 4px; border-radius: 4px; font-size: 12px; font-weight: 500; line-height: 16px; white-space: nowrap; background: var(--viz-f6); color: var(--viz-t2); transition: background-color .3s ease, color .3s ease; }
@@ -105,8 +104,6 @@ html.glass .viz { --viz-card: var(--float-solid, var(--glass-float, var(--card))
 .viz-btn:hover { background: var(--hover); }
 .viz-btn.primary { background: var(--accent); color: var(--on-accent); box-shadow: none; }
 .viz-btn.primary:hover { background: var(--accent-hover); }
-.viz-mini { position: relative; z-index: 1; display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border: 0; border-radius: var(--r-sm); background: var(--viz-card); box-shadow: var(--viz-sh); font-size: 12px; font-weight: 500; line-height: 16px; color: var(--viz-t1); cursor: pointer; transition: background-color .16s ease; }
-.viz-mini:hover { background: var(--hover); }
 
 /* Connectors: 1px in the leading agent's colour, quiet; a node where a line leaves a card. */
 .viz-wires { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; z-index: 0; }
@@ -207,43 +204,8 @@ html.glass .viz { --viz-card: var(--float-solid, var(--glass-float, var(--card))
 @keyframes viz-gf-color-x { from { transform: translateX(0) scaleX(.6); } to { transform: translateX(45%) scaleX(1.6); } }
 @keyframes viz-gf-light-x { from { transform: translateX(0) scaleX(.5); } to { transform: translateX(40%) scaleX(1.4); } }
 
-/* ── Agent Fleet ───────────────────────────────────────────────────────────────────────────────────────────────────────── */
-.viz-fleet { display: flex; flex-direction: column; gap: 6px; min-width: 0; max-width: 616px; margin: 0 auto; width: 100%; }
-.viz-fleet-head { display: flex; align-items: center; gap: 8px; height: 20px; }
-.viz-fleet-title { flex: 1; font-size: 13px; font-weight: 500; line-height: 20px; color: var(--viz-t0); }
-.viz-fleet-meta { display: inline-flex; align-items: center; gap: 10px; font-size: 12px; line-height: 16px; color: var(--viz-t3); white-space: nowrap; }
-.viz-fleet-cost { margin-left: 10px; font-weight: 500; color: var(--viz-t1); --shine-base: var(--viz-t1); --shine-ink: var(--viz-t4); }
-.viz-fleet-grid { position: relative; display: grid; grid-template-columns: 288px 272px; column-gap: 56px; align-items: start; padding-top: 6px; }
-.viz-fleet-grid[data-narrow] { grid-template-columns: minmax(0, 1fr); }
-.viz-fleet-col { position: relative; z-index: 1; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-.viz-fleet-slot { display: flex; flex-direction: column; gap: 10px; }
-.viz-fleet-right { position: relative; z-index: 1; min-width: 0; }
-.viz-fleet-card, .viz-fleet-sub { position: relative; display: flex; flex-direction: column; gap: 6px; box-sizing: border-box; padding: 10px 10px 8px; border: 0; background: var(--viz-card); box-shadow: var(--viz-sh); text-align: left; }
-.viz-fleet-card { width: 100%; max-width: 288px; min-height: 96px; border-radius: var(--r-lg); cursor: pointer; opacity: .5; transition: box-shadow .2s ease, opacity .32s var(--viz-sheet); }
-.viz-fleet-card[data-on], .viz-fleet-card:hover, .viz-fleet-card:focus-visible { opacity: 1; }
-.viz-fleet-card:hover { box-shadow: var(--viz-sh-hover); }
-.viz-fleet-r1 { display: flex; align-items: center; gap: 8px; height: 30px; }
-.viz-fleet-r2 { display: flex; align-items: center; gap: 6px; height: 16px; min-width: 0; }
-.viz-fleet-task { flex: 1; min-width: 0; font-size: 12px; line-height: 16px; color: var(--viz-t2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.viz-fleet-r3 { display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 20px; }
-.viz-fleet-sum { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 500; line-height: 16px; color: var(--viz-t3); white-space: nowrap; }
-.viz-fleet-bill { display: inline-flex; align-items: baseline; gap: 0; margin-left: auto; font-size: 12px; line-height: 16px; white-space: nowrap; }
-.viz-fleet-sub .viz-fleet-bill { margin-left: 0; }
-.viz-fleet-usd { font-weight: 500; color: var(--viz-t1); --shine-base: var(--viz-t1); --shine-ink: var(--viz-t4); }
-.viz-fleet-ms { white-space: pre; color: var(--viz-t3); }
-.viz-fleet-count { font-size: 11px; line-height: 16px; color: var(--viz-t3); }
-.viz-fleet-tree { display: flex; flex-direction: column; gap: 10px; transition: transform .42s var(--viz-sheet); }
-.viz-fleet-grid[data-narrow] .viz-fleet-tree { padding-left: 32px; }
-.viz-fleet-item { display: flex; flex-direction: column; gap: 10px; animation: viz-rise .36s var(--viz-sheet) both; animation-delay: calc(.09s + var(--i, 0) * .05s); }
-.viz-fleet-tree.out .viz-fleet-item { animation: viz-retract .22s var(--viz-sheet) both; animation-delay: calc(.12s - var(--i, 0) * .04s); }
 @keyframes viz-rise { from { opacity: 0; transform: translateY(6px); filter: blur(1.5px); } to { opacity: 1; transform: none; filter: none; } }
 @keyframes viz-retract { to { opacity: 0; transform: translateX(-12px) scale(.98); } }
-.viz-fleet-sub { width: 240px; max-width: 100%; min-height: 96px; border-radius: var(--r-md); transition: box-shadow .2s ease; }
-.viz-fleet-sub:has(.viz-fleet-subb:enabled):hover { box-shadow: var(--viz-sh-hover); }
-.viz-fleet-subb { position: absolute; inset: 0; border: 0; border-radius: inherit; background: transparent; cursor: pointer; }
-.viz-fleet-subb:disabled { cursor: default; }
-.viz-fleet-nest { display: flex; flex-direction: column; gap: 10px; padding-left: 32px; }
-.viz-fleet-none { margin: 0; padding: 12px 2px; font-size: 12px; color: var(--viz-t3); }
 
 /* ── Agent Monitor ─────────────────────────────────────────────────────────────────────────────────────────────────────── */
 .viz-mon { position: relative; display: flex; flex-direction: column; gap: 10px; width: 100%; max-width: 340px; box-sizing: border-box; padding: 14px 14px 10px; border-radius: var(--r-lg); background: var(--viz-card); box-shadow: var(--viz-sh-big); transition: box-shadow .3s ease; animation: viz-open .34s var(--viz-sheet) both; outline: none; }
@@ -266,6 +228,7 @@ html.glass .viz { --viz-card: var(--float-solid, var(--glass-float, var(--card))
 .tc-agent-card[data-proof="bad"] .viz-pill[data-s="done"] { background: var(--red-soft); color: var(--red); }
 /* Checking… is working blue, as the chat's badge (2026-12-07 audit: grey here, blue in chat). */
 .tc-agent-card[data-proof="checking"] .viz-pill[data-s="done"] { background: var(--acc-soft); color: var(--live-text); }
+.tc-agent-card[data-proof="checking"] .viz-pill[data-s="done"] > i { background: var(--live); opacity: 1; animation: viz-breathe 1.6s ease-in-out infinite; }
 .viz-pill[data-s="failed"] { background: var(--red-soft); color: var(--red); }
 @keyframes viz-breathe { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
 
@@ -413,6 +376,44 @@ html.reduce-motion .viz-pill > i { display: block; }
 .viz-in-captain, .viz-in-tray { max-width: none; }
 .viz-in-captain .viz-crew-tree, .viz-in-tray .viz-crew-tree { padding-top: 10px; }
 .viz-in-card, .viz-in-running { max-width: none; min-width: 0; animation: none; }
-.viz-in-running { width: auto; margin: 2px 6px 8px; padding: 12px 12px 8px; }
 /* The Agent Board's Captains view. */
 .board-fleet { padding: 24px 0 32px; }
+
+/* Captains' rules, back with the Captains page (2026-12-15): the 12-12 CSS sweep dropped them while Captains were gone. */
+.viz-mini { position: relative; z-index: 1; display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border: 0; border-radius: var(--r-sm); background: var(--viz-card); box-shadow: var(--viz-sh); font-size: 12px; font-weight: 500; line-height: 16px; color: var(--viz-t1); cursor: pointer; transition: background-color .16s ease; }
+.viz-mini:hover { background: var(--hover); }
+.viz-fleet { display: flex; flex-direction: column; gap: 6px; min-width: 0; max-width: 616px; margin: 0 auto; width: 100%; }
+.viz-fleet-head { display: flex; align-items: center; gap: 8px; height: 20px; }
+.viz-fleet-title { flex: 1; font-size: 13px; font-weight: 500; line-height: 20px; color: var(--viz-t0); }
+.viz-fleet-meta { display: inline-flex; align-items: center; gap: 10px; font-size: 12px; line-height: 16px; color: var(--viz-t3); white-space: nowrap; }
+.viz-fleet-cost { margin-left: 10px; font-weight: 500; color: var(--viz-t1); --shine-base: var(--viz-t1); --shine-ink: var(--viz-t4); }
+.viz-fleet-grid { position: relative; display: grid; grid-template-columns: 288px 272px; column-gap: 56px; align-items: start; padding-top: 6px; }
+.viz-fleet-grid[data-narrow] { grid-template-columns: minmax(0, 1fr); }
+.viz-fleet-col { position: relative; z-index: 1; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.viz-fleet-slot { display: flex; flex-direction: column; gap: 10px; }
+.viz-fleet-right { position: relative; z-index: 1; min-width: 0; }
+.viz-fleet-card, .viz-fleet-sub { position: relative; display: flex; flex-direction: column; gap: 6px; box-sizing: border-box; padding: 10px 10px 8px; border: 0; background: var(--viz-card); box-shadow: var(--viz-sh); text-align: left; }
+.viz-fleet-card { width: 100%; max-width: 288px; min-height: 96px; border-radius: var(--r-lg); cursor: pointer; opacity: .5; transition: box-shadow .2s ease, opacity .32s var(--viz-sheet); }
+.viz-fleet-card[data-on], .viz-fleet-card:hover, .viz-fleet-card:focus-visible { opacity: 1; }
+.viz-fleet-card:hover { box-shadow: var(--viz-sh-hover); }
+.viz-fleet-r1 { display: flex; align-items: center; gap: 8px; height: 30px; }
+.viz-fleet-r2 { display: flex; align-items: center; gap: 6px; height: 16px; min-width: 0; }
+.viz-fleet-task { flex: 1; min-width: 0; font-size: 12px; line-height: 16px; color: var(--viz-t2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.viz-fleet-r3 { display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 20px; }
+.viz-fleet-sum { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 500; line-height: 16px; color: var(--viz-t3); white-space: nowrap; }
+.viz-fleet-bill { display: inline-flex; align-items: baseline; gap: 0; margin-left: auto; font-size: 12px; line-height: 16px; white-space: nowrap; }
+.viz-fleet-sub .viz-fleet-bill { margin-left: 0; }
+.viz-fleet-usd { font-weight: 500; color: var(--viz-t1); --shine-base: var(--viz-t1); --shine-ink: var(--viz-t4); }
+.viz-fleet-ms { white-space: pre; color: var(--viz-t3); }
+.viz-fleet-count { font-size: 11px; line-height: 16px; color: var(--viz-t3); }
+.viz-fleet-tree { display: flex; flex-direction: column; gap: 10px; transition: transform .42s var(--viz-sheet); }
+.viz-fleet-grid[data-narrow] .viz-fleet-tree { padding-left: 32px; }
+.viz-fleet-item { display: flex; flex-direction: column; gap: 10px; animation: viz-rise .36s var(--viz-sheet) both; animation-delay: calc(.09s + var(--i, 0) * .05s); }
+.viz-fleet-tree.out .viz-fleet-item { animation: viz-retract .22s var(--viz-sheet) both; animation-delay: calc(.12s - var(--i, 0) * .04s); }
+.viz-fleet-sub { width: 240px; max-width: 100%; min-height: 96px; border-radius: var(--r-md); transition: box-shadow .2s ease; }
+.viz-fleet-sub:has(.viz-fleet-subb:enabled):hover { box-shadow: var(--viz-sh-hover); }
+.viz-fleet-subb { position: absolute; inset: 0; border: 0; border-radius: inherit; background: transparent; cursor: pointer; }
+.viz-fleet-subb:disabled { cursor: default; }
+.viz-fleet-nest { display: flex; flex-direction: column; gap: 10px; padding-left: 32px; }
+.viz-fleet-none { margin: 0; padding: 12px 2px; font-size: 12px; color: var(--viz-t3); }
+.viz-in-running { width: auto; margin: 2px 6px 8px; padding: 12px 12px 8px; }

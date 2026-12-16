@@ -110,14 +110,35 @@ export function parseVerdict(text: string): Verdict | null {
   }
 }
 
-/** What the agent is told when the goal isn't met yet. */
+/**
+ * Whether the agent on `lane` did nothing after the goal's last nudge: no tool call but its plan or a line to the others. Told again
+ * then, it only repeats itself, a turn and a line each time, up to MAX_GOAL_NUDGES (session engine audit, 2026-12-14): the goal's
+ * check line says it isn't met, and the person takes it from there.
+ */
+export function goalStalled(events: readonly SessionEvent[], lane: string): boolean {
+  const mine = (e: SessionEvent) => (e.lane ?? MAIN_LANE) === lane;
+  const last = events.findLast((e) => mine(e) && e.body.type === "instruction" && e.actor.id === GOAL.id);
+  if (!last) return false;
+  const busy = new Set(["todo", "update_plan", "TodoWrite", "post_update", "check_messages"]);
+  return !events.some((e) => e.seq > last.seq && mine(e) && e.body.type === "agent.message" && e.body.toolCalls.some((c) => !busy.has(c.name)));
+}
+
+/**
+ * What the agent is told when the goal isn't met yet. The goal and its proof with the first nudge only (`nudge`: how many came
+ * before): after that, what is missing (Arun, 2026-12-16: "all of these nudges are just getting in the way and slowing things down").
+ */
 export function goalNudge(goal: Pick<GoalState, "text" | "check">, v: Verdict, nudge: number): string {
+  const missing = `What's missing: ${v.why}${v.next ? ` Next: ${v.next}` : ""}`;
+  const last = nudge >= MAX_GOAL_NUDGES - 1 ? "This is the last time you'll be asked: if it can't be met, say exactly why." : "";
+  if (nudge > 0) return [`The goal isn't met yet. ${missing}`, last].filter(Boolean).join("\n\n");
   return [
     `The goal for this work isn't met yet: ${goal.text.trim()}`,
-    `What's missing: ${v.why}${v.next ? ` Next: ${v.next}` : ""}`,
+    missing,
     goal.check ? `The proof is \`${goal.check}\` succeeding: run it, and don't say the goal is met until it does.` : "When you believe it is met, say so and say how you checked.",
-    `Carry on until it is met${nudge >= MAX_GOAL_NUDGES - 1 ? "; this is the last time you'll be asked, so if it can't be, say exactly why" : ""}.`,
-  ].join("\n\n");
+    last,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
 }
 
 /** Whether a finished turn should be read against the goal at all. */

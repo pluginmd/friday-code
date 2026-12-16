@@ -860,7 +860,9 @@ const css = /* css */ `
   min-height: 32px;
   padding: 0 10px;
   border-radius: var(--ui-ctxc-row-radius);
-  color: var(--ui-ctxc-text);
+  /* Full-strength ink: a muted label read as disabled beside the checked one (Friday, 2026-12-14). Muted is for the second line
+     and the shortcut; disabled rows keep the faint colour below. */
+  color: var(--ui-ctxc-ink);
   white-space: nowrap;
   cursor: pointer;
   user-select: none;
@@ -887,9 +889,9 @@ const css = /* css */ `
 /* Long names stay on one line – the full name on hover */
 .ui-ctxc__label { display: grid; flex: 1; gap: 1px; min-width: 0; }
 .ui-ctxc__text, .ui-ctxc__desc { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.ui-ctxc__desc { font-size: 12px; line-height: 16px; font-weight: 400; color: var(--ui-ctxc-faint); }
+.ui-ctxc__desc { font-size: 12px; line-height: 16px; font-weight: 400; color: var(--ui-ctxc-text); }
 
-.ui-ctxc__kbd { flex: none; padding-left: 16px; font: inherit; font-size: 12px; font-weight: 400; letter-spacing: 0.04em; color: var(--ui-ctxc-faint); }
+.ui-ctxc__kbd { flex: none; padding-left: 16px; font: inherit; font-size: 12px; font-weight: 400; letter-spacing: 0.04em; color: var(--ui-ctxc-text); }
 .ui-ctxc__more, .ui-ctxc__check { display: grid; flex: none; place-items: center; width: 14px; height: 14px; }
 .ui-ctxc__more { color: var(--ui-ctxc-faint); }
 .ui-ctxc__check { color: var(--ui-ctxc-ink); }

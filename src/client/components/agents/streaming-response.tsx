@@ -180,7 +180,7 @@ export function StreamingResponse({
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0 }}
             transition={{ duration: reduce ? 0.12 : 0.22, ease: EASE_OUT }}
-            className="mt-3"
+            className="mt-3 rsp-actions-row"
           >
             <div className={cn("flex items-center gap-0.5", actionsClassName)}>
               {/* Quote beside Copy (Arun, 2026-11-04: "make clicking quote easier too"), in the bar's own 28px ghost style. */}
@@ -234,8 +234,8 @@ export function StreamingResponse({
                   </motion.span>
                 </button>
               ) : null}
-              {extraActions ? <div className="ml-1 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">{extraActions}</div> : null}
-              {actionsEnd ? <span className="ml-auto shrink-0 pl-3">{actionsEnd}</span> : null}
+              {extraActions ? <div className="rsp-extras ml-1 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">{extraActions}</div> : null}
+              {actionsEnd ? <span className="rsp-end ml-auto shrink-0 pl-3">{actionsEnd}</span> : null}
             </div>
 
             {hasSources ? (

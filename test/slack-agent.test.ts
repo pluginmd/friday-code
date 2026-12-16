@@ -10,6 +10,7 @@ import path from "node:path";
 import test from "node:test";
 import { WebSocketServer, type WebSocket } from "ws";
 import { SlackApi, SlackError, askedOf, channelProject, channelRunAsk, cutForSlack, plainIntent, plainSlack, raceAsk, runLine, runWords, slackManifest, toMrkdwn, took, withoutMention } from "../src/channels/slack.js";
+import { ENGINE_TOOLS } from "../src/types.js";
 import { writeFakeClaude } from "./fake-claude.js";
 
 const root = await mkdtemp(path.join(tmpdir(), "friday-slack-"));
@@ -40,6 +41,10 @@ await (await import("node:fs/promises")).writeFile(process.env.GIT_CONFIG_GLOBAL
   await writeFile(path.join(bin, "gh.cmd"), "@echo not logged in 1>&2\r\n@exit /b 1\r\n");
   process.env.PATH = [bin, process.env.PATH].join(path.delimiter);
 }
+// The stand-in Claude Code is the only coding tool here: one installed on this computer (Codex, Kilo, Cursor) was ready until
+// its sign-in check answered, so a race that picks its second racer from the ready ones got "B · Kilo" or "B · Claude Code"
+// by timing. A path to nothing is a tool not found (findBin).
+for (const t of ENGINE_TOOLS) if (t !== "claude") process.env[`FRIDAY_${t.toUpperCase()}_BIN`] = path.join(root, "none", t);
 process.env.FRIDAY_CLAUDE_BIN = await writeFakeClaude(root);
 
 // ── Slack's stand-in ───────────────────────────────────────────────────────────────────────────────────────────────────

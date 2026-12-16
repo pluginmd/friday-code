@@ -45,7 +45,6 @@ html.glass .wn { -webkit-backdrop-filter: blur(28px) saturate(1.6); backdrop-fil
 .wn-foot .ob-foot-acts { display: flex; align-items: center; gap: 8px; }
 .wn-foot .ob-foot-acts .btn.small.primary { display: inline-flex; align-items: center; gap: 6px; }
 .wn-foot .wn-back svg { width: 14px; height: 14px; }
-.wn-foot-end { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; }
 .wn-notes { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: none; color: var(--text-muted); font: inherit; font-size: 12px; line-height: 16px; font-weight: 500; white-space: nowrap; cursor: pointer; }
 .wn-notes:hover { color: var(--ink); }
 .wn-got { white-space: nowrap; }
@@ -114,7 +113,6 @@ html.desktop .wn.ob { max-height: min(536px, calc(100dvh - 76px)); }
 .ob-tools .mb-welcome .btn.small.mb-tool-go { height: 28px; padding: 0 12px; border-radius: var(--r-md, 8px); font-size: 13px; }
 .ob-tools .mb-welcome .mb-more { border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
 .ob-tools .mb-welcome .mb-more .more-tools { justify-content: flex-start; padding: 10px 0 2px 43px; }
-
 
 /* Buttons and chips are rounded squares, never pills, everywhere (Arun, 2026-11-14: "stop switching between like completely
    rounded buttons and only stick the square ones ... FOLLOW MY DESIGN LANGUAGE"). Dots, faces, switches and counts stay round. */

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { sameLaneBody } from "./switch-in-place.js";
 import type { Plan } from "../plan-types.js";
 import { AgentModelPicker, type AccountChoice, type EffortChoice } from "./AgentModelPicker.js";
 import { createPortal } from "react-dom";
@@ -7,9 +8,9 @@ import { ENGINE_NAMES, ENGINE_TOOLS, MAIN_LANE, type EngineTool, type Member, ty
 import { EngineMark } from "./BrandMarks.js";
 import { Icon } from "./icons.js";
 import { hostApi, useMachine } from "./local.js";
-import { carryInto } from "./carried.js";
-import { quickConnect } from "./quickConnect.js";
 import type { Identity } from "./storage.js";
+import type { Send } from "./useSession.js";
+import type { ToolChoice } from "./AgentChip.js";
 import { MoreTools, placeCard, useDismiss } from "./ui.js";
 import { splitTools } from "./engines.js";
 import { laneOwnModel } from "../model-lane.js";
@@ -41,11 +42,13 @@ type SwitchProps = {
   sid: string;
   invite: string;
   lane: string;
-  /** The session's log: bringing a tool in on a lane of its own reads what it can carry on from. */
+  /** The session's log. */
   events?: SessionEvent[];
   notify: (m: string) => void;
   /** Opens the connect dialog, on this tool if one was chosen ("" is just a folder for Friday Code). */
   onSetup?: (lane: string, tool?: EngineTool | "") => void;
+  /** The session's commands: a switch picked while a turn runs stops that turn first (run.pause), then switches. */
+  send?: Send;
   /** What the picker needs to be the model's picker as well: the plan, and what to do when Friday's model or reasoning is chosen. */
   plan: Plan;
   onFridayModel: (id: string) => void;
@@ -164,7 +167,15 @@ function Bring({ identity, onSetup }: { identity: Identity; onSetup: (lane: stri
   );
 }
 
-function Switch({ state, me, identity, sid, invite, lane, events = [], notify, onSetup, plan, onFridayModel, onThinking, effort, modelOnly = false, accounts = null }: SwitchProps) {
+/**
+ * Changing the coding tool of a lane: its runner restarts as the other tool on the same lane and folder, whether or not it has
+ * worked yet. The thread keeps its one agent and changes what runs it (Arun, 2026-12-16: "the threads dont need to be confined to
+ * one tool"); the tool coming in is told what the one before it did here with its next turn (handoff.ts toolTakeover). It used to
+ * bring the new tool in on a lane of its own and leave the old one in the thread reading, two agents where there should be one, and
+ * everything that spoke to "the thread's agent" (the main lane) reached the one that could no longer write. Shared by the agent
+ * picker and the composer's tool and model picker.
+ */
+function useSwitchTool({ state, identity, sid, invite, lane, notify, onSetup, send }: Pick<SwitchProps, "state" | "identity" | "sid" | "invite" | "lane" | "notify" | "onSetup" | "send">) {
   const engine = state.engines[lane];
   const current: EngineTool | "" = engine?.tool ?? "";
   const { state: machine } = useMachine(identity);
@@ -186,10 +197,7 @@ function Switch({ state, me, identity, sid, invite, lane, events = [], notify, o
     try {
       // The same call a restart to change permissions makes, with a different
       // agent or model: the host's runner replaces itself on the same folder and lane.
-      await hostApi(identity, "/api/runner/start", {
-        method: "POST",
-        body: JSON.stringify({ sid, invite, ...(tool ? { tool } : {}), cwd: engine.cwd, mode: engine.mode, lane, ...(model ? { model } : {}), ...(engine.shared ? { share: true } : {}) }),
-      });
+      await hostApi(identity, "/api/runner/start", { method: "POST", body: sameLaneBody({ sid, invite, lane, e: engine, tool, ...(model ? { model } : {}) }) });
       notify(!tool && isOwnModel(model) ? `Now on ${ownName(model)}` : `Now working with ${tool ? ENGINE_NAMES[tool] : "Friday Code"}${model ? ` · ${model}` : ""}`);
     } catch (e) {
       notify(`Couldn't switch: ${(e as Error).message}`);
@@ -199,62 +207,76 @@ function Switch({ state, me, identity, sid, invite, lane, events = [], notify, o
   };
 
   /**
-   * Another coding tool, once this one has done some work: brought in on a lane of its own, on the same code, rather than put
-   * in this one's place. Swapping in place threw away which tool did what, and the new one started blind on a lane whose
-   * history it hadn't seen. The box moves to the new lane, and the first message there goes as a handoff (carried.ts).
+   * A switch picked while a turn runs: that turn is stopped (as Stop does), and the switch made once it has, rather than the person
+   * told to wait (Arun, 2026-12-16: "make it very easy to switch tools"). The new tool is told what was done (carried.ts).
    */
-  const [joining, setJoining] = useState<{ tool: EngineTool; before: Set<string> } | null>(null);
-  const worked = runOf(state, lane).sinceSeq > 0;
-  const bringIn = (tool: EngineTool) => {
-    setJoining({ tool, before: new Set(state.lanes.map((l) => l.id)) });
-    notify(`Bringing in ${ENGINE_NAMES[tool]} as an agent of its own, on the same code…`);
-    void quickConnect({ identity, state, events, sid, invite, tool, from: lane }).then((r) => {
-      if (r.ok) return void (r.note && notify(r.note));
-      setJoining(null);
-      // Something has to be asked first (signed out, no code to go on): the setup, at that step, for the new lane.
-      if (r.error) notify(r.error);
-      else onSetup?.(lane, tool);
-    });
-  };
+  const after = useRef<{ tool: EngineTool | "" } | { model: string; own?: true } | null>(null);
   useEffect(() => {
-    if (!joining) return;
-    const fresh = state.lanes.find((l) => !joining.before.has(l.id) && state.engines[l.id]?.tool === joining.tool);
-    if (!fresh) return;
-    setJoining(null);
-    const fromName = current ? ENGINE_NAMES[current] : "Friday Code";
-    carryInto(sid, fresh.id, lane, fromName);
-    window.dispatchEvent(new CustomEvent("friday:focus-lane", { detail: { lane: fresh.id } }));
+    const next = after.current;
+    if (!next || running) return;
+    after.current = null;
+    if ("tool" in next) choose(next.tool);
+    else void swap(next.own ? "" : current, next.model);
   });
-
-  const wait = () => notify("Let the current run finish, or pause it, before changing this.");
+  const stopThen = (next: NonNullable<typeof after.current>, words: string) => {
+    if (!send) return void notify("Let the current run finish, or pause it, before changing this.");
+    after.current = next;
+    notify(`Stopping this turn, then ${words}…`);
+    void send({ type: "run.pause", lane });
+  };
+  const wait = (next?: NonNullable<typeof after.current>) => (next ? stopThen(next, "tool" in next ? `switching to ${next.tool ? ENGINE_NAMES[next.tool] : "Friday Code"}` : "changing the model") : notify("Let the current run finish, or pause it, before changing this."));
   const choose = (tool: EngineTool | "") => {
     if (tool === current && engine) return;
     if (!engine) return onSetup?.(lane, tool);
-    if (running) return wait();
     if (tool && !status(tool).ready) return onSetup?.(lane, tool);
-    if (tool && worked) return joining ? undefined : bringIn(tool);
+    if (running) return wait({ tool });
     void swap(tool);
   };
+  return { engine, current, machine, busy, running, status, swap, wait, choose };
+}
+
+/**
+ * The composer's Tool row (AgentMenu.tsx): the coding tools on this computer, the one in use first. Null when this person can't
+ * rewire the lane (not their computer's, or a crew's room).
+ */
+export function useToolChoice(p: Omit<SwitchProps, "plan" | "onFridayModel" | "onThinking" | "effort" | "modelOnly" | "accounts">): ToolChoice | null {
+  const t = useSwitchTool(p);
+  if (!switchesAgent(p) || !t.engine?.tool || p.state.options.team) return null;
+  const known = t.machine.mode !== "checking" && t.machine.mode !== "none";
+  const { here } = splitTools(known ? (x) => !!t.machine.tools.find((m) => m.tool === x)?.path : null);
+  const list = [t.current as EngineTool, ...here.filter((x) => x !== t.current)];
+  return {
+    now: t.current,
+    rows: list.map((x) => ({ id: x, name: ENGINE_NAMES[x], mark: <EngineMark tool={x} size={14} />, ...(x === t.current ? { word: "", ready: true } : t.status(x)) })),
+    pick: (id) => t.choose(id as EngineTool),
+    // Running, a pick stops the turn and then switches (stopThen); only without the session's commands is it held until the run ends.
+    ...(t.running && !p.send ? { locked: "Let the current run finish, or stop it, before changing the tool." } : t.busy ? { locked: "Switching…" } : {}),
+    ...(p.onSetup ? { more: () => p.onSetup!(p.lane) } : {}),
+  };
+}
+
+function Switch({ state, me, identity, sid, invite, lane, events = [], notify, onSetup, plan, onFridayModel, onThinking, effort, modelOnly = false, accounts = null, send }: SwitchProps) {
+  const { engine, current, busy, running, status, swap, wait, choose } = useSwitchTool({ state, identity, sid, invite, lane, notify, ...(onSetup ? { onSetup } : {}), ...(send ? { send } : {}) });
 
   // The agent a lane carries keeps its name; a bare Friday lane is Friday Code.
   const fridayName = (lane === MAIN_LANE ? state.options.agent?.name : state.lanes.find((l) => l.id === lane)?.agent?.name) ?? "Friday Code";
   // An agent added on one of your own models (model-lane.ts): its model is its lane's, and another of yours is swapped in on the same
   // folder and lane, never the session's model changed under the other agents.
   const laneModel = laneOwnModel(state, lane);
-  const onLaneModel = (id: string) => (running ? wait() : id !== laneModel && isOwnModel(id) ? void swap("", id) : undefined);
+  const onLaneModel = (id: string) => (id === laneModel || !isOwnModel(id) ? undefined : running ? wait({ model: id, own: true }) : void swap("", id));
 
   return (
     <AgentModelPicker
       engine={current}
       onEngine={choose}
       model={engine?.model ?? ""}
-      onModel={(m) => (running ? wait() : m !== (engine?.model ?? "") && void swap(current, m))}
+      onModel={(m) => (m === (engine?.model ?? "") ? undefined : running ? wait({ model: m }) : void swap(current, m))}
       fridayModelId={laneModel ?? state.options.model ?? ""}
       onFridayModel={laneModel ? onLaneModel : onFridayModel}
       fridayName={fridayName}
       plan={plan}
       identity={identity}
-      toolState={(t) => ({ disabled: !!engine && ((running && t !== current) || busy), hint: engine ? status(t).word : "on your computer", ...(engine ? { ready: status(t).ready, absent: status(t).word === "not installed" } : {}) })}
+      toolState={(t) => ({ disabled: !!engine && ((running && !send && t !== current) || busy), hint: engine ? status(t).word : "on your computer", ...(engine ? { ready: status(t).ready, absent: status(t).word === "not installed" } : {}) })}
       machineName={engine?.hostName}
       thinking={state.options.thinking}
       onThinking={onThinking}

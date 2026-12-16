@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { homedir } from "node:os";
 import path from "node:path";
 import { app, BrowserWindow, dialog, ipcMain, powerMonitor, powerSaveBlocker } from "electron";
-import { crewInHand, loginItemPlan, quitDecision, quitDetail, startedHidden, wantsPluggedAwake, machineWord, HIDDEN_ARG, type CrewNow, type QuitPref } from "../crew-always-on.js";
+import { busyQuit, crewInHand, loginItemPlan, quitDecision, quitDetail, startedHidden, wantsPluggedAwake, machineWord, HIDDEN_ARG, type CrewNow, type QuitPref } from "../crew-always-on.js";
 import { logLine } from "../diagnostics.js";
 
 /**
@@ -50,6 +50,10 @@ export function registerAlwaysOn(deps: {
   showMain: () => Promise<BrowserWindow | null>;
   /** The menu bar or tray told what the crew has in hand. */
   onCrew?: (n: CrewNow | null) => void;
+  /** How many agents are at work in the person's own sessions now. */
+  running?: () => Promise<number>;
+  /** Whether Friday wants the computer awake whatever the power: away mode on with work in hand (app.ts wantsAwake). */
+  awake?: () => Promise<boolean>;
 }) {
   const file = () => path.join(app.getPath("userData"), "always-on.json");
   const read = (): Prefs => {
@@ -121,8 +125,10 @@ export function registerAlwaysOn(deps: {
   /** caffeinate -s on a Mac: the system kept from sleeping while on power, as `pmset` has it, alongside Electron's blocker. */
   let caffeinate: ChildProcess | null = null;
   const pluggedWanted = () => wantsPluggedAwake({ setting: read().plugged !== false, onBattery: powerMonitor.isOnBatteryPower(), crew });
+  // The one keep-awake on this computer (overview audit, 2026-12-12: desktop.ts held a second blocker of its own for away mode).
+  let awayWants = false;
   const syncPlugged = () => {
-    const want = pluggedWanted();
+    const want = pluggedWanted() || awayWants;
     if (want && blocker === null) {
       blocker = powerSaveBlocker.start("prevent-app-suspension");
       if (process.platform === "darwin" && !caffeinate) {
@@ -140,6 +146,7 @@ export function registerAlwaysOn(deps: {
   };
   const tick = async () => {
     await look();
+    awayWants = !!(await deps.awake?.().catch(() => false));
     syncPlugged();
   };
   setInterval(() => void tick(), 30_000).unref();
@@ -219,6 +226,14 @@ export function registerAlwaysOn(deps: {
         const prefs = read();
         const what = quitDecision(n, prefs.quit);
         if (what === "quit") {
+          // No crew in hand, but agents mid-turn in the person's own sessions: asked, as a sheet, before they are stopped.
+          const busy = busyQuit(await (deps.running?.() ?? Promise.resolve(0)).catch(() => 0));
+          const parent = busy ? await deps.showMain() : null;
+          if (busy && parent && !parent.isDestroyed()) {
+            if (process.platform === "darwin") app.focus({ steal: true });
+            const got = await dialog.showMessageBox(parent, { type: "question", message: busy.message, detail: busy.detail, buttons: busy.buttons, defaultId: 0, cancelId: 0 });
+            if (got.response !== 1) return;
+          }
           allowQuit();
           app.quit();
           return;

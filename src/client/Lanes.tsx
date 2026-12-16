@@ -16,6 +16,9 @@ import { raceBase } from "./Race.js";
 import { useCrewAddRows } from "./crew-add-local.js";
 import { useModelLaneRows } from "./model-lane-add.js";
 import type { Send } from "./useSession.js";
+import { drivingLane, linksInstead } from "./group-data.js";
+import { agentsOf } from "../orchestration.js";
+import { switchToFriday } from "./swap-friday.js";
 
 /** The most lanes one session can run, as the server enforces it: it said 6 while the server takes 12 (SESSION_LANES). */
 const MAX_LANES = SESSION_LANES;
@@ -108,19 +111,31 @@ export function Lanes({
   const crewRows = useCrewAddRows(state, me, identity);
   /** Your own models, after the coding tools (model-lane-add.tsx). */
   const modelRows = useModelLaneRows(state, me, identity, invite);
+  // One agent per thread (spec 31 rule 1): in a Code thread with its coding tool, Friday Code takes the one agent's place (a swap, as
+  // the composer's tool picker does) rather than a lane beside it, which the server refuses. A coding tool opens a linked thread.
+  const oneAgent = linksInstead(state);
+  const [swapNote, setSwapNote] = useState("");
+  const toFriday = async () => setSwapNote((await switchToFriday(identity, state, invite)) ?? "");
+  useEffect(() => {
+    if (!swapNote) return;
+    const t = setTimeout(() => setSwapNote(""), 6000);
+    return () => clearTimeout(t);
+  }, [swapNote]);
   if (lanes.length === 0 && !owner && !bringOwn && !state.engines[MAIN_LANE]) return null;
 
 
   const items = (): MenuItem[] => {
     // Who is driving which agent is read off the tabs and the composer; this menu is for adding agents.
-    const rows: MenuItem[] = [...crewRows()];
+    // A crew mate is a lane beside the agent, which a one-agent thread refuses: not offered there.
+    const rows: MenuItem[] = oneAgent ? [] : [...crewRows()];
     if (owner) {
       // What the workspace has already built comes first: a saved agent is the likeliest thing someone
       // wants to add, and it used to be reachable only through "Custom agent…" and a three-step form.
       // Each one becomes a lane of its own, so it works at the same time as whatever else is running.
       const here = new Set(lanes.map((l) => l.agent?.id).filter((id): id is string => !!id));
       // On Solo a saved agent runs on your coding tool, which the next row does; as a Friday lane of its own it would be refused.
-      if (agents.length && !solo) {
+      // A saved agent is a Friday lane of its own: not in a one-agent thread.
+      if (agents.length && !solo && !oneAgent) {
         rows.push({ heading: "Your agents" });
         for (const a of agents) {
           rows.push({
@@ -141,28 +156,33 @@ export function Lanes({
       // own agent beside a coding CLI, or someone's CLI beside Friday.
       const friday: MenuItem = solo
         ? { label: "Friday Code · Team", icon: "agent", dim: true, onSelect: () => startTeam() }
-        : { label: "Friday Code", icon: "agent", onSelect: () => send({ type: "lane.add", name: "Friday", control: { kind: "open" }, trigger: { kind: "manual" } }) };
+        : oneAgent
+          ? { label: "Switch to Friday Code", icon: "agent", hint: runOf(state, drivingLane(state)).status === "running" ? "after this run" : undefined, onSelect: () => void toFriday() }
+          : { label: "Friday Code", icon: "agent", onSelect: () => send({ type: "lane.add", name: "Friday", control: { kind: "open" }, trigger: { kind: "manual" } }) };
       // On Solo your coding tools come first, and Friday Code sits under them, greyed: it is Team's.
       if (!solo) rows.push(friday);
       // Full, it says so here rather than in a setup that opens only to be refused.
       const full = lanes.length >= MAX_LANES;
       for (const t of ENGINE_TOOLS) rows.push({ label: ENGINE_NAMES[t], mark: <EngineMark tool={t} size={14} />, ...(full ? { hint: `${MAX_LANES} is the most`, disabled: true } : {}), onSelect: () => onConnect(t) });
-      if (invite) rows.push(...modelRows());
+      // One of your own models is a lane beside the agent, which a one-agent thread refuses (no linked thread is offered for it).
+      if (invite && !oneAgent) rows.push(...modelRows());
       // The tools first, a line each; the rest after them, a line each too, with no second lines to read through.
       const more: MenuItem[] = [
         // Two agents on one task, each in a copy of its own; needs a connected git folder.
         onRace && raceBase(state, me) ? { label: "Race agents", icon: "zap" as const, onSelect: onRace } : null,
-        agents.length ? { label: "Run a saved agent…", icon: "agent" as const, onSelect: () => setOnTool(true) } : null,
+        agents.length && !oneAgent ? { label: "Run a saved agent…", icon: "agent" as const, onSelect: () => setOnTool(true) } : null,
         solo ? friday : null,
-        // A custom agent is a Friday lane; on Solo there is only managing the ones already here.
-        lanes.length || !solo ? { label: lanes.length ? "Manage agents" : "Custom agent", icon: "settings" as const, onSelect: () => setManaging(true) } : null,
+        // A custom agent is a Friday lane; on Solo there is only managing the ones already here. Not in a one-agent thread.
+        (lanes.length || !solo) && !oneAgent ? { label: lanes.length ? "Manage agents" : "Custom agent", icon: "settings" as const, onSelect: () => setManaging(true) } : null,
       ].filter(Boolean);
       if (more.length) rows.push({ heading: "More" }, ...more);
     }
+    // A teammate's own agent is a lane beside the thread's one too: in a one-agent thread their coding tool opens a linked thread
+    // (onConnect, second-writer-offer.tsx), and a saved agent isn't offered.
     if (bringOwn) {
       // A teammate who can steer uses the agents they have access to as a lane of their own, which only they drive.
       const hereAgents = new Set(lanes.map((l) => l.agent?.id).filter((id): id is string => !!id));
-      if (agents.length) {
+      if (agents.length && !oneAgent) {
         rows.push({ heading: "Your agents" });
         for (const a of agents) {
           rows.push({
@@ -184,7 +204,7 @@ export function Lanes({
     return rows;
   };
 
-  const here = [MAIN_LANE, ...lanes.map((l) => l.id)].filter((id) => id !== MAIN_LANE || !!state.engines[MAIN_LANE]?.tool || !!state.options.agent || lanes.length === 0);
+  const here = agentsOf(state).filter((id) => id !== MAIN_LANE || !!state.engines[MAIN_LANE]?.tool || !!state.options.agent || lanes.length === 0);
   // In the words every view uses (agent-state.ts): "Needs you" only for whoever it waits on.
   const stateOf = (id: string): string => agentState(state, id, me.id).word;
   return (
@@ -193,6 +213,11 @@ export function Lanes({
       <MenuButton end className="icon-btn agent-plus" label={`Add an agent · here: ${here.map((id) => `${laneLabel(state, id)} (${stateOf(id).toLowerCase()})`).join(", ")}`} items={items} width={252}>
         <Icon name="plus" size={18} />
       </MenuButton>
+      {swapNote && (
+        <span className="lanes-swap-note" role="status">
+          {swapNote}
+        </span>
+      )}
       {onTool && <AgentOnTool state={state} agents={agents} send={send} own={!owner} onClose={() => setOnTool(false)} />}
       {managing && (
         <ManageLanes

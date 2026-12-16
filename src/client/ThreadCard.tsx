@@ -1,4 +1,9 @@
 import { lazy, Suspense, useContext, useEffect, useRef, useState } from "react";
+import { codeThread, oldMultiLane } from "../orchestration.js";
+import { checkingNow, checkingWord } from "../checking-now.js";
+import { drivingLane, linksInstead } from "./group-data.js";
+const GroupDetails = lazy(() => import("./group-strip.js").then((m) => ({ default: m.GroupDetails })));
+const SharedRows = lazy(() => import("./group-strip.js").then((m) => ({ default: m.SharedRows })));
 import { createPortal } from "react-dom";
 import { cn } from "@/lib/utils";
 import { focusAgent, useAgents, useFocusedAgent } from "./agentFocus.js";
@@ -11,7 +16,7 @@ import { tabState } from "./agent-tab.js";
 import { Icon } from "./icons.js";
 import { EngineMark } from "./BrandMarks.js";
 import { LinearMark, SlackMark } from "./BrandMarks.js";
-import { ContextMenu, type MenuItem } from "./ui.js";
+import { ContextMenu, MenuButton, type MenuItem } from "./ui.js";
 import { shortTokens } from "../tool-usage.js";
 import { useNow } from "./presence.js";
 import { useProofClips } from "./proof-clips.js";
@@ -21,6 +26,7 @@ import { FlowRow, useFlow } from "./GitFlow.js";
 import { checkNeed } from "../check-need.js";
 import { changeTotals } from "./change-totals.js";
 import { EnvironmentPanel } from "./Environment.js";
+import { WorkspaceRow } from "./workspace-sheet.js";
 import { openIn, openInItems, openTargets, preferredEditor, type OpenTarget } from "./openIn.js";
 import { useCrewAddRows } from "./crew-add-local.js";
 import { useModelLaneRows } from "./model-lane-add.js";
@@ -28,7 +34,8 @@ import { installedOn } from "./local.js";
 import { splitTools } from "./engines.js";
 import { useStarting } from "./quickConnect.js";
 import { setIntake, useIntakes } from "./issue-intake.js";
-import { ENGINE_NAMES, MAIN_LANE, type EngineTool, type Member, type SessionEvent } from "../types.js";
+import { ENGINE_NAMES, MAIN_LANE, type DiffFile, type EngineTool, type Member, type SessionEvent } from "../types.js";
+import { turnFilesOf } from "./activity/messages.js";
 import type { SessionState } from "../session/projection.js";
 import type { Identity } from "./storage.js";
 import type { Send } from "./useSession.js";
@@ -198,12 +205,37 @@ export function ThreadCard({ state, events, me, sid, invite, send, identity, onO
   if (!inTab && !cardShown(c)) return null;
   return (
     <aside ref={ref} className={cn("tc", !inTab && !c.wide && "over")} aria-label="This thread">
+      {/* Reshaped for one agent per thread and shared worktrees (Arun, 2026-12-14: "So then we should keep the details side panel"):
+          the workspace as a whole, the one agent, the linked threads. */}
+      <div className="tc-cap tc-cap-first">Workspace</div>
       <Place state={state} me={me} sid={sid} invite={invite} identity={identity} onOpen={onOpen} />
-      <Origin sid={sid} />
+      <WorkspaceRow state={state} sid={sid} identity={identity} invite={invite} />
       <Git state={state} events={events} me={me} sid={sid} invite={invite} send={send} onOpen={onOpen} />
+      <Suspense fallback={null}>
+        <SharedRows sid={sid} invite={invite} events={events} />
+      </Suspense>
+      <Origin sid={sid} />
+      {/* The old Agents list, back as Details' agent (Arun, 2026-12-14: "That agent card on the right side I don't like that design bring
+          back the old one we have"): it lists the one driver on a Code thread, an old thread's several. */}
       <Agents state={state} events={events} me={me} sid={sid} invite={invite} send={send} identity={identity} onConnect={onConnect} onChanges={() => onOpen("files")} />
+      <Suspense fallback={null}>
+        <GroupDetails sid={sid} invite={invite} events={events} send={send} me={me} />
+      </Suspense>
       <div className="tc-slot" ref={slot} />
     </aside>
+  );
+}
+
+/** How far the branch is ahead of and behind its upstream: "↑2 ↓1", only when it is either. */
+function AheadBehind(p: { state: SessionState; events: SessionEvent[]; me: Member; sid: string; invite: string; send: Send }) {
+  const f = useFlow(p);
+  const s = f.s;
+  if (!s?.upstream || (!s.ahead && !s.behind)) return null;
+  return (
+    <span className="tb2-ab" title={`${s.ahead} ${s.ahead === 1 ? "commit" : "commits"} to push, ${s.behind} to pull, against ${s.upstream}`}>
+      {s.ahead ? <span>↑{s.ahead}</span> : null}
+      {s.behind ? <span>↓{s.behind}</span> : null}
+    </span>
   );
 }
 
@@ -314,13 +346,14 @@ function Git({ state, events, me, sid, invite, send, onOpen }: { state: SessionS
   const lane = mainLane(state);
   const engine = state.engines[lane];
   if (!engine?.cwd) return null;
-  const all = changeTotals(state);
-  const files = all.files.length;
+  // Its worktree removed (spec 32): the Workspace row says so and its sheet names the branch kept; nothing here to commit or switch.
+  if (engine.workspace ? engine.workspace.state === "gone" : state.workspaceGone && engine.cwd === state.workspaceGone.path) return null;
   const running = state.run.status === "running" || Object.values(state.laneRuns).some((r) => r.status === "running");
   return (
     <div className="tc-sec">
       <div className="tc-row-wrap tc-branch">
         <BranchButton sid={sid} invite={invite} send={send} lane={lane} idle={!running} {...(engine.branch ? { branch: engine.branch } : {})} />
+        <AheadBehind state={state} events={events} me={me} sid={sid} invite={invite} send={send} />
       </div>
       {/* The same next step as the Changes tab's button (Arun, 2026-12-05, item 2: "the thread card's 'Commit, push & PR' row
           shows the same next step"); the git menu it opened stays a right-click on it. */}
@@ -329,20 +362,34 @@ function Git({ state, events, me, sid, invite, send, onOpen }: { state: SessionS
           {row}
         </GitMenu>
       )} />
-      <button type="button" className="tc-row" onClick={() => onOpen("files")} disabled={!files} title={files ? "Open the changes" : undefined}>
-        <span className="tc-ic">
-          <Icon name="file" size={14} />
-        </span>
-        <span className="tc-text">{files ? <>Changes <span className="tc-dim">· {files} {files === 1 ? "file" : "files"}</span></> : events.some((e) => e.body.type === "folder.committed") ? "All committed" : "No changes yet"}</span>
-        {files > 0 && (
-          <span className="tc-nums">
-            <span className="tc-add">+{all.adds}</span>
-            <span className="tc-del">−{all.dels}</span>
-          </span>
-        )}
-      </button>
+      <ChangesRow state={state} events={events} me={me} sid={sid} invite={invite} send={send} onOpen={onOpen} />
       <IntakeRow state={state} events={events} me={me} sid={sid} invite={invite} send={send} />
     </div>
+  );
+}
+
+/**
+ * The changes: the agent's, or, when it has made none, what git has changed in the folder all the same, so this line and Commit
+ * above it never disagree (Arun, 2026-12-14: "fix the commit 1 file thing too": a fork showed "Commit 1 file" over "No changes
+ * yet", the file being the work it carried from the thread it was forked from).
+ */
+function ChangesRow({ state, events, me, sid, invite, send, onOpen }: { state: SessionState; events: SessionEvent[]; me: Member; sid: string; invite: string; send: Send; onOpen: (tab: "files") => void }) {
+  const flow = useFlow({ state, events, me, sid, invite, send });
+  const all = changeTotals(state);
+  const files = all.files.length || flow.changed;
+  return (
+    <button type="button" className="tc-row" onClick={() => onOpen("files")} disabled={!files} title={files ? "Open the changes" : undefined}>
+      <span className="tc-ic">
+        <Icon name="file" size={14} />
+      </span>
+      <span className="tc-text">{files ? <>Changes <span className="tc-dim">· {files} {files === 1 ? "file" : "files"}</span></> : events.some((e) => e.body.type === "folder.committed") ? "All committed" : "No changes yet"}</span>
+      {all.files.length > 0 && (
+        <span className="tc-nums">
+          <span className="tc-add">+{all.adds}</span>
+          <span className="tc-del">−{all.dels}</span>
+        </span>
+      )}
+    </button>
   );
 }
 
@@ -384,7 +431,12 @@ function IntakeRow({ state, events, me, sid, invite, send }: { state: SessionSta
 
 /** The agents in this thread: each one's state, step and time; Answer; Add agent; Stop all. Folds to its line. */
 function Agents({ state, events, me, sid, invite, send, identity, onConnect, onChanges }: { state: SessionState; events: SessionEvent[]; me: Member; sid: string; invite: string; send: Send; identity: Identity; onConnect: (tool?: EngineTool) => void; onChanges: () => void }) {
-  const agents = useAgents();
+  // One agent per thread (Arun, 2026-12-14): a Code thread lists its one agent, the driver; an old thread with several from before
+  // keeps them all. Helpers it calls are cards in its turn, never agents here. Its linked threads are listed under it.
+  const all = useAgents();
+  const one = codeThread(state) && !oldMultiLane(state);
+  const agents = one ? all.filter((a) => a.lane === drivingLane(state)) : all;
+  const linking = linksInstead(state);
   const starting = useStarting(sid).filter((s) => !s.lane || !agents.some((a) => a.lane === s.lane));
   const focused = useFocusedAgent(sid);
   const [folded, setFolded] = useState(() => read(FOLD_KEY, false));
@@ -397,7 +449,10 @@ function Agents({ state, events, me, sid, invite, send, identity, onConnect, onC
   // Each agent's subagents at work, nested under it (Tasks.tsx subTasksIn: the tray's own list).
   const subsOf = new Map<string, SubTask[]>();
   for (const t of subTasksIn(events)) if (t.opened && t.agentType !== "command" && t.status === "running") subsOf.set(t.lane, [...(subsOf.get(t.lane) ?? []), t]);
-  const now = useNow(working || subsOf.size ? 1000 : 30_000);
+  // Each agent's work being checked now, its turn over (checking-now.ts): Checking with a clock on its row, never Done.
+  const allTasks = subTasksIn(events);
+  const checkingOf = new Map(agents.flatMap((a) => ((c) => (c ? [[a.lane, c] as const] : []))(checkingNow(events, a.lane, Date.now(), allTasks))));
+  const now = useNow(working || subsOf.size || checkingOf.size ? 1000 : 30_000);
   // A run that just ended with changes, in a session that checks its runs: "Checking…" until its verdict's first event lands, as the
   // reply says it (Activity checkSoon), never "Done" beside a reply still checking. Drawn again once the 20 seconds are up.
   const verifies = useProofClips(identity)?.verify !== false && !state.options.team && !state.options.work;
@@ -527,17 +582,20 @@ function Agents({ state, events, me, sid, invite, send, identity, onConnect, onC
               // A run whose own change set hasn't landed yet (it comes a moment after the run ends) goes by what the lane has changed so
               // far, as the reply does: a fix sent back by a review said "Done" here beside a reply already saying "Checking…" (the
               // 2026-12-10 sweep; local-check-live had caught it).
-              const standing = state.diffs[a.lane]?.files ?? [];
-              const touched = proof?.changed.files.length ? proof.changed.files.map((f) => ({ path: f.path, additions: f.add, deletions: f.del })) : standing.map((f) => ({ path: f.path, additions: f.additions, deletions: f.deletions }));
-              const needed = !!proof && checkNeed({ files: touched, claims: [], hasTests: true }).need !== "none";
-              const soon = !!proof && needed && verifies && proof.check.phase === "none" && proof.run.done && (proof.run.changes || standing.length > 0) && Date.now() - proof.run.at < CHECK_SOON_MS;
+              // This run's own change (activity/messages.ts turnFilesOf, as the reply reads it): the lane's whole change set held a file
+              // an earlier turn wrote, so a docs-only turn read "Checking…" here while the reply, and the server, checked nothing (the
+              // spec 31 phase 1/2 shots: "Checking…" beside a finished turn).
+              const own = ownTurnFiles(events, a.lane, state.diffs[a.lane]?.files);
+              const needed = !!proof && checkNeed({ files: own, claims: [], hasTests: true }).need !== "none";
+              const soon = !!proof && needed && verifies && proof.check.phase === "none" && proof.run.done && own.length > 0 && Date.now() - proof.run.at < CHECK_SOON_MS;
               // Said as the reply's badge says it, a check after it included (check-state.ts): never "no tests run" over "Checked".
               const told = proof ? proofLine(proof, soon ? { phase: "checking" } : proof.check) : null;
               const said = told && !needed && told.tone === "warn" && !told.checked ? (((t): { text: string; tone?: "bad" | "warn" | "wait"; checked?: true } | null => (t ? { text: t } : null))(told.text.replace(/^not checked(?: · )?/, ""))) : told;
               const sub = tone === "done" ? (said ? (said.checked ? said.text : `Done · ${said.text}`) : line ? `Done · ${line.replace(/^done[:.\s—-]*/i, "")}` : "Done") : line || a.now.word;
               const ms = spentOf(a, now);
               const time = ms == null ? "" : clock(ms);
-              const w = tone === "done" ? doneWord(said) : { text: TONE_WORD[tone], tone };
+              const ck = tone === "done" ? checkingOf.get(a.lane) : undefined;
+              const w = ck ? { text: checkingWord(ck, now), tone: "wait" as const } : tone === "done" ? doneWord(said) : { text: TONE_WORD[tone], tone };
               const on = focused === a.lane;
               const subs = subsOf.get(a.lane) ?? [];
               // Its controls in the card's head, by the fold: lead's crown, Answer when it asks, its ⋯ (Arun, 2026-11-17).
@@ -652,13 +710,14 @@ function Agents({ state, events, me, sid, invite, send, identity, onConnect, onC
           <Suspense fallback={null}>
             <HandedRows state={state} events={events} onPick={() => {}} />
           </Suspense>
+          {/* Linked threads are Details' own section (GroupDetails), not rows here: they showed twice. */}
           {/* No "Threads they opened" list here (Arun, 2026-12-06: "get rid of this"): those threads are in the sidebar. */}
-          {may && (
+          {may && !(linking && state.options.parent && !working) && (
             <div className="tc-foot">
-              <button type="button" className="tc-foot-btn" aria-label="Add an agent" onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setAdd(add ? null : { x: r.left, y: r.bottom + 4 }); }} aria-expanded={!!add}>
-                <Icon name="plus" size={13} />
-                Add agent
-              </button>
+              {!(linking && state.options.parent) && <button type="button" className="tc-foot-btn" aria-label={linking ? "Open a linked thread" : "Add an agent"} onClick={(e) => { if (linking) return onConnect(); const r = e.currentTarget.getBoundingClientRect(); setAdd(add ? null : { x: r.left, y: r.bottom + 4 }); }} aria-expanded={!!add}>
+                <Icon name={linking ? "gitBranch" : "plus"} size={13} />
+                {linking ? "Linked thread" : "Add agent"}
+              </button>}
               {working > 0 && (
                 <button type="button" className="tc-foot-btn" onClick={stopAll} disabled={allStopping} aria-busy={allStopping || undefined} title={allStopping ? "Waiting for them to stop" : "Stop every agent at work: each stays here for the next task"}>
                   <Icon name="stop" size={12} />
@@ -674,11 +733,11 @@ function Agents({ state, events, me, sid, invite, send, identity, onConnect, onC
           at={add}
           onClose={() => setAdd(null)}
           items={() => [
-            ...crewRows(),
-            { heading: "Add an agent" },
+            ...(linking ? [] : crewRows()),
+            { heading: linking ? "Open a linked thread" : "Add an agent" },
             ...splitTools(installedOn(identity)).here.map((t) => ({ label: ENGINE_NAMES[t], mark: <EngineMark tool={t} size={14} />, onSelect: () => onConnect(t) })),
             { label: "Other agents…", icon: "plus" as const, onSelect: () => onConnect() },
-            ...modelRows(),
+            ...(linking ? [] : modelRows()),
           ]}
         />
       )}
@@ -708,8 +767,18 @@ function diffSince(events: readonly SessionEvent[], lane: string, start: number)
   }
   return false;
 }
-/** How long after a run ends its check is said to be under way before its verdict's first event (Activity.tsx checkSoon). */
-const CHECK_SOON_MS = 20_000;
+/** How long after a run ends its check is said to be under way before its verdict's first event: the reply's own wait (run-block.tsx). */
+const CHECK_SOON_MS = 12_000;
+/** The files the lane's last run changed itself: its change set as it ended, less what was the same before it began. */
+function ownTurnFiles(events: readonly SessionEvent[], lane: string, standing: DiffFile[] | undefined): DiffFile[] {
+  const on = (e: SessionEvent) => (e.lane ?? MAIN_LANE) === lane;
+  const end = events.findLast((e) => on(e) && e.body.type === "run.ended");
+  if (!end) return [];
+  const start = events.findLast((e) => e.seq < end.seq && on(e) && e.body.type === "run.started");
+  if (!start) return [];
+  const diff = events.findLast((e) => e.seq > start.seq && on(e) && e.body.type === "agent.diff");
+  return turnFilesOf(diff?.body.type === "agent.diff" ? diff.body.files : standing, events, lane, start.seq);
+}
 function findProof(events: readonly SessionEvent[], lane: string, name: string, sid: string): RunProof | null {
   let end: SessionEvent | null = null;
   let said = "";

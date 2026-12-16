@@ -296,11 +296,13 @@ test("a lane since taken away keeps its name from the log: never \"Agent\" in wh
 });
 
 test("every kind of event is drawn in the feed or left out of it: one drawn as nothing would still cut a run in two", async () => {
-  const { readFileSync } = await import("node:fs");
+  const { readFileSync, readdirSync } = await import("node:fs");
   const types = readFileSync(new URL("../src/types.ts", import.meta.url), "utf8");
   const union = types.slice(types.indexOf("export type EventBody"));
   const all = new Set([...union.slice(0, union.indexOf("\n\n")).matchAll(/\{ type: "([\w.]+)"/g)].map((m) => m[1]!));
-  const src = readFileSync(new URL("../src/client/Activity.tsx", import.meta.url), "utf8");
+  // The session feed, split by area into src/client/activity/ (overview audit, 2026-12-12), read as one.
+  const dir = new URL("../src/client/activity/", import.meta.url);
+  const src = readdirSync(dir).map((f) => readFileSync(new URL(f, dir), "utf8")).join("\n");
   const between = (from: string, to: string) => {
     const i = src.indexOf(from);
     return src.slice(i, src.indexOf(to, i));

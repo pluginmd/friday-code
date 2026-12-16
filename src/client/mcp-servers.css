@@ -1,8 +1,5 @@
 /* MCP servers (McpServers.tsx): the directory, with the Claude Code switch and Custom server beside its search. */
 .msv { display: flex; flex-direction: column; gap: 22px; width: 100%; max-width: 760px; margin: 0 auto; padding: 24px 0 48px; }
-.msv-h2 { display: flex; align-items: baseline; gap: 7px; margin: 0 0 8px; color: var(--ink); font-size: 13px; font-weight: 600; }
-.msv-h2 > span { color: var(--text-muted); font-weight: 400; font-variant-numeric: tabular-nums; }
-.msv-card { margin: 0; padding: 0; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--card); list-style: none; }
 
 /* Custom server's sheet: Remote or Runs here, then plain fields, each with a line under it; a config pasted whole one link away. */
 .msv-fields { display: flex; flex-direction: column; gap: 14px; }
@@ -70,7 +67,6 @@ html.dark { --cz-ring: 0 0 0 var(--hair) rgb(255 255 255 / .1), 0 1px 2px rgb(0 
 .msv-page .msv { padding-top: 0; }
 .mdir { display: flex; flex-direction: column; gap: 18px; }
 .mdir-head { display: flex; align-items: center; gap: 12px; min-width: 0; }
-.mdir-head .msv-h2 { margin: 0; }
 /* The page's actions at the end of the line: the Claude Code switch as a quiet button, then Custom server, the white one. */
 .mdir-head-acts { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .mdir-cc { display: inline-flex; flex: none; align-items: center; gap: 8px; height: 28px; padding: 0 6px 0 10px; border-radius: var(--r-sm); background: var(--card); box-shadow: var(--cz-ring); color: var(--ink); font-size: 13px; font-weight: 500; white-space: nowrap; cursor: pointer; transition: box-shadow var(--t-hover) var(--ease-out); }
@@ -212,8 +208,6 @@ html.dark .mdir-mark.mdir-own { background: color-mix(in srgb, var(--ink) 8%, va
 .mdir-why { margin: 0; padding: 8px 10px; border-radius: var(--r-md); background: color-mix(in srgb, var(--amber) 10%, transparent); color: var(--ink-2); font-size: 13px; line-height: 18px; }
 .mdir-manage-acts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
 .mdir-grow { flex: 1; }
-.mdir-danger { color: var(--red); }
-.mdir-danger:hover { background: color-mix(in srgb, var(--red) 10%, transparent); color: var(--red); }
 /* Disconnect, asked first: a quiet red panel in the actions' place, the question and what it does, then Keep and Disconnect. */
 .mdir-confirm { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid color-mix(in srgb, var(--red) 28%, var(--border)); border-radius: var(--r-lg); background: color-mix(in srgb, var(--red) 6%, var(--card)); }
 .mdir-confirm-text { display: flex; flex-direction: column; gap: 3px; min-width: 0; }

@@ -1,0 +1,114 @@
+/* Every picture in the chat, one look (ChatPictures PictureFrame; Arun, 2026-12-15: "make the images and stuff more cleaner"): a step's
+   screenshot, a picture in a reply, one attached to a message, the one in a side panel. A fixed height and the picture's own shape
+   (--pic-shape, its width over its height, set once it has loaded), a hairline drawn over it, the space held while it loads. */
+:root { --pic-h: 140px; }
+@media (max-width: 560px) { :root { --pic-h: 112px; } }
+
+/* The frame is the picture's own shape at the chat's height, narrowed to 320px or the picture's own width (--pic-w) and then
+   as tall as that shape makes it: a wide screenshot (a sidebar row, 313×49) sat small in a 320×140 box with empty bands over and
+   under it (Arun, 2026-12-16: "this is messed up"). A tall one still stops at the chat's height. */
+.cpic { position: relative; display: inline-block; vertical-align: top; box-sizing: border-box; width: min(calc(var(--pic-h) * var(--pic-shape, 1.6)), 320px, var(--pic-w, 320px)); height: auto; aspect-ratio: var(--pic-shape, 1.6); min-width: 56px; min-height: 40px; max-width: 100%; max-height: var(--pic-h); margin: 6px 0; border-radius: var(--r-md); background: var(--card-2, var(--hover)); }
+.cpic::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px var(--border); pointer-events: none; transition: box-shadow .12s; }
+.cpic:hover::after { box-shadow: inset 0 0 0 1px var(--border-strong, var(--text-muted)); }
+.cpic.vector { background: #fff; }
+.pic-open { display: block; width: 100%; height: 100%; padding: 0; border: 0; border-radius: inherit; overflow: hidden; background: none; cursor: zoom-in; }
+.pic-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.pic-open img { display: block; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; border: 0; border-radius: 0; box-sizing: border-box; object-fit: scale-down; transition: opacity .18s var(--ease-out, ease-out); }
+.cpic.vector .pic-open img { padding: 10px; object-fit: contain; }
+
+/* Loading: the frame's own place, breathing quietly; the picture fades in over it. */
+.cpic.wait { animation: pic-wait 1.6s ease-in-out infinite; }
+.cpic.wait .pic-open img { opacity: 0; }
+@keyframes pic-wait { 50% { opacity: .55; } }
+/* Named in passing: nothing shows until it has loaded, so a name that is no picture never flashes one. */
+.cpic.pic-quiet { position: absolute; width: 0; min-width: 0; height: 0; min-height: 0; margin: 0; opacity: 0; overflow: hidden; pointer-events: none; animation: none; }
+
+/* Not there: the frame's height, what it is, why, and Try again. */
+.cpic.pic-gone { display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; width: 220px; height: var(--pic-h); aspect-ratio: auto; padding: 12px 14px; color: var(--text-muted); background: transparent; font: 400 12px/1.4 var(--font); text-align: center; }
+.cpic.pic-gone::after { box-shadow: inset 0 0 0 1px var(--border); border: 0; }
+.cpic.pic-gone svg { margin-bottom: 2px; opacity: .7; }
+.pic-gone-name { max-width: 100%; overflow: hidden; color: var(--ink-2); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.cpic.pic-gone .link-btn { margin-top: 2px; font-size: 12px; }
+
+/* Pointed at: Copy image, Save and ⋯ in the corner, on the picture's own card. */
+.pic-tools { position: absolute; top: 6px; right: 6px; z-index: 1; display: flex; gap: 1px; padding: 2px; border-radius: var(--r-md); background: color-mix(in srgb, var(--card) 90%, transparent); box-shadow: 0 0 0 1px var(--border), 0 4px 14px rgb(0 0 0 / .18); backdrop-filter: blur(8px); opacity: 0; transform: translateY(-2px); transition: opacity .12s, transform .12s; }
+.cpic:hover .pic-tools, .cpic:focus-within .pic-tools, .pic-tools:has(.on) { opacity: 1; transform: none; }
+.pic-tools .pic-tool, .pic-tools .pic-tool.icon-btn { display: grid; place-items: center; width: 24px; height: 24px; min-width: 0; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--ink-2); cursor: pointer; }
+.pic-tools .pic-tool:hover, .pic-tools .pic-tool.on { background: var(--hover); color: var(--ink); }
+.pic-tools .pic-tool:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
+/* A touch screen has no pointing at: the menu stays, the rest are in it. */
+@media (hover: none) {
+  .pic-tools { opacity: 1; transform: none; }
+  .pic-tool-copy, .pic-tool-save { display: none !important; }
+}
+
+/* Several in a row, lined up along the top; the rest folded into a count. */
+.pic-row { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; margin: 8px 0 4px; }
+.pic-cell { display: block; min-width: 0; max-width: 100%; }
+.pic-row .cpic { margin: 0; }
+.rsp-output + .pic-row { margin-top: 6px; }
+.pic-rest { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; width: 72px; height: var(--pic-h); padding: 0; border: 0; border-radius: var(--r-md); background: var(--card-2, var(--hover)); box-shadow: inset 0 0 0 1px var(--border); color: var(--ink); cursor: pointer; font-family: var(--font); }
+.pic-rest:hover { box-shadow: inset 0 0 0 1px var(--border-strong, var(--text-muted)); }
+.pic-rest:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.pic-rest-count { font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.pic-rest-word { color: var(--text-muted); font-size: 11px; }
+/* Narrow: still one row, moved along sideways, never a count alone on a line of its own. */
+@media (max-width: 560px) {
+  .pic-row { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
+  .pic-row::-webkit-scrollbar { display: none; }
+  .pic-cell { flex: none; }
+}
+
+/* In an answer, under the name of the file it is (AnswerParts MediaChip). */
+.chat-media-view .cpic { margin: 0; }
+
+/* In a side panel: as large as the panel lets it be, on a checkerboard for a picture with no background of its own. */
+.cpic.panel { display: block; width: fit-content; height: auto; aspect-ratio: auto; min-width: 0; min-height: 0; max-height: none; max-width: 100%; margin: 0 auto; background: linear-gradient(45deg, var(--hover) 25%, transparent 25%, transparent 75%, var(--hover) 75%) 0 0 / 16px 16px, linear-gradient(45deg, var(--hover) 25%, transparent 25%, transparent 75%, var(--hover) 75%) 8px 8px / 16px 16px, var(--card); }
+.cpic.panel.vector { background: #fff; }
+.cpic.panel .pic-open img { width: auto; height: auto; max-width: 100%; max-height: min(70vh, 640px); object-fit: contain; }
+.cpic.panel.vector .pic-open img { width: min(420px, 100%); padding: 16px; }
+.cpic.panel.wait { width: min(420px, 100%); height: 240px; }
+.cpic.panel.pic-gone { width: min(420px, 100%); height: 200px; }
+
+/* ── Large (Lightbox) ─────────────────────────────────────────────────────────────────────────────────────────────────────── */
+.pbox { position: fixed; inset: 0; z-index: 130; overflow: hidden; background: rgb(10 10 12 / .9); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); color: #fff; overscroll-behavior: contain; touch-action: none; user-select: none; animation: pbox-in .16s var(--ease-out, ease-out); }
+html.desktop .pbox, html.desktop .pbox * { -webkit-app-region: no-drag; }
+/* A menu opened from it shows over it: both are drawn into the page's body, the menu after it (never the page as a :has() subject). */
+.pbox ~ .menu { z-index: 140; }
+.pbox-bar { position: absolute; top: 0; left: 0; right: 0; z-index: 2; display: flex; align-items: center; gap: 16px; height: 56px; padding: 0 12px 0 20px; background: linear-gradient(rgb(0 0 0 / .5), transparent); }
+html.desktop-mac .pbox-bar { padding-left: 88px; }
+.pbox-title { display: flex; flex: 1; flex-direction: column; min-width: 0; line-height: 1.35; }
+.pbox-name { overflow: hidden; color: rgb(255 255 255 / .92); font: 500 13px var(--font); text-overflow: ellipsis; white-space: nowrap; user-select: text; }
+.pbox-facts { color: rgb(255 255 255 / .55); font: 400 12px var(--font); font-variant-numeric: tabular-nums; }
+.pbox-facts:empty { display: none; }
+.pbox-tools { display: flex; flex: none; align-items: center; gap: 2px; }
+.pbox-group { display: flex; align-items: center; margin-right: 8px; padding: 2px; border-radius: var(--r-md); background: rgb(255 255 255 / .08); }
+.pbox .pbox-btn, .pbox .pbox-btn.icon-btn { display: grid; place-items: center; width: 32px; height: 32px; min-width: 0; padding: 0; border: 0; border-radius: var(--r-md); background: transparent; color: rgb(255 255 255 / .82); cursor: pointer; text-decoration: none; }
+.pbox .pbox-group .pbox-btn { width: 28px; height: 28px; }
+.pbox .pbox-btn.pbox-pct { width: auto; min-width: 54px; padding: 0 6px; font: 500 12px var(--font); font-variant-numeric: tabular-nums; }
+.pbox .pbox-btn:hover:not(:disabled), .pbox .pbox-btn.on { background: rgb(255 255 255 / .14); color: #fff; }
+.pbox .pbox-btn:disabled { opacity: .35; cursor: default; }
+.pbox .pbox-btn:focus-visible, .pbox-nav:focus-visible, .pbox-again:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
+.pbox-nav { position: absolute; top: 50%; z-index: 2; display: grid; place-items: center; width: 40px; height: 40px; margin-top: -20px; padding: 0; border: 0; border-radius: 50%; background: rgb(255 255 255 / .1); color: #fff; cursor: pointer; }
+.pbox-nav:hover { background: rgb(255 255 255 / .2); }
+.pbox-nav.prev { left: 16px; }
+.pbox-nav.next { right: 16px; }
+.pbox-stage { position: absolute; inset: 0; overflow: hidden; }
+.pbox-img { position: absolute; top: 50%; left: 50%; max-width: none; max-height: none; margin: 0; border-radius: 6px; box-shadow: 0 24px 70px rgb(0 0 0 / .55); background: linear-gradient(45deg, #e8e8e8 25%, transparent 25%, transparent 75%, #e8e8e8 75%) 0 0 / 16px 16px, linear-gradient(45deg, #e8e8e8 25%, transparent 25%, transparent 75%, #e8e8e8 75%) 8px 8px / 16px 16px, #fff; cursor: zoom-in; transform-origin: center; will-change: transform; animation: pbox-pic .2s var(--ease-out, ease-out); }
+.pbox-img.vector { background: #fff; }
+.pbox-img.sizing { max-width: 80vw; max-height: 70vh; opacity: 0; transform: translate(-50%, -50%); }
+.pbox.zoomed .pbox-img { cursor: grab; }
+.pbox.dragging .pbox-img { cursor: grabbing; }
+.pbox-video { position: absolute; top: 50%; left: 50%; max-width: calc(100vw - 144px); max-height: calc(100vh - 128px); border-radius: var(--r-lg); background: #000; transform: translate(-50%, calc(-50% + 6px)); }
+.pbox-gone { position: absolute; top: 50%; left: 50%; display: flex; flex-direction: column; align-items: center; gap: 10px; width: min(360px, calc(100vw - 48px)); color: rgb(255 255 255 / .78); font: 400 13px/1.5 var(--font); text-align: center; transform: translate(-50%, -50%); }
+.pbox-again { padding: 6px 14px; border: 1px solid rgb(255 255 255 / .25); border-radius: var(--r-md); background: transparent; color: #fff; font: 500 12px var(--font); cursor: pointer; }
+.pbox-again:hover { background: rgb(255 255 255 / .1); }
+@media (max-width: 560px) {
+  .pbox-bar { gap: 8px; padding: 0 6px 0 14px; }
+  .pbox-group { margin-right: 2px; }
+  .pbox-nav { top: auto; bottom: 16px; margin: 0; }
+  .pbox-video { max-width: calc(100vw - 24px); }
+}
+@keyframes pbox-in { from { opacity: 0; } }
+@keyframes pbox-pic { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .pbox, .pbox-img, .cpic.wait { animation: none; } .pic-tools, .pic-open img { transition: none; } }

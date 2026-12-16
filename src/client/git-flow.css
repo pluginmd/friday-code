@@ -16,20 +16,18 @@
 
 /* ── the foot: the note, the message box, the split button ── */
 .gf-foot { position: static; display: flex; flex-direction: column; gap: 10px; flex: none; padding: 12px 14px 14px; border-top: 1px solid var(--border); background: var(--bg); }
-.gf-box { position: relative; }
-/* One line until it is used: it grows with what is written, and has two lines' room while it has the keyboard (Arun, 2026-12-10:
-   "making it collapsable or something", on a box two lines tall under every state of the tab). */
-.gf-box .gf-msg { display: block; field-sizing: content; min-height: 36px; max-height: 40vh; padding: 8px 34px 8px 10px; border-radius: var(--r-md); border-color: var(--border-strong); background: var(--card); color: var(--ink); font: 400 13px/19px var(--font); resize: none; }
-.gf-box .gf-msg:focus { min-height: 58px; }
-.gf-box .gf-msg:focus-visible { border-color: color-mix(in srgb, var(--ink) 40%, transparent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ink) 7%, transparent); }
-.gf-spark { position: absolute; top: 6px; right: 6px; width: 24px; height: 24px; border-radius: var(--r-sm); color: var(--text-muted); }
+.gf-box { display: flex; flex-direction: column; gap: 6px; }
+.gf-box-head { display: flex; align-items: center; justify-content: space-between; min-height: 24px; }
+.gf-box-head label { color: var(--ink); font-size: 13px; font-weight: 600; }
+.gf-box .gf-msg { width: 100%; font-size: 13px; }
+.gf-spark { gap: 6px; color: var(--text-muted); }
 .gf-spark:hover:not(:disabled) { color: var(--ink); }
-/* Commit, Commit and open PR, and the ▾, three buttons of their own (Arun, 2026-12-11: "make it two separate buttons"). */
-.gf-actions { display: flex; gap: 8px; }
-.gf-foot .gf-actions > button { height: 34px; gap: 7px; font-size: 13px; }
-.gf-foot .gf-actions > .gf-go { flex: 1 1 auto; min-width: 0; justify-content: center; padding: 0 12px; }
-.gf-foot .gf-actions > .gf-plain { flex: 0 0 auto; padding: 0 12px; }
-.gf-foot .gf-actions > .gf-caret { flex: none; width: 34px; padding: 0; }
+/* The one big button and its ▾ joined by a hairline, 40 high (the Changes mock, 2026-12-13: Commit N files, Push, Create PR, Merge). */
+.gf-actions { display: flex; gap: 0; }
+.gf-foot .gf-actions > button, .gf-pr-foot .gf-actions > button { height: 40px; gap: 8px; font-size: 14px; font-weight: 500; }
+.gf-foot .gf-actions > .gf-go, .gf-pr-foot .gf-actions > .gf-go { flex: 1 1 auto; min-width: 0; justify-content: center; padding: 0 12px; border-radius: var(--r-md) 0 0 var(--r-md); }
+.gf-foot .gf-actions > .gf-caret, .gf-pr-foot .gf-actions > .gf-caret { flex: none; width: 40px; padding: 0; border-radius: 0 var(--r-md) var(--r-md) 0; border-left: 1px solid color-mix(in srgb, #fff 28%, transparent); }
+.gf-foot .gf-actions > .gf-go:disabled { opacity: .62; }
 /* One button in two parts: the step, and the menu's caret joined to it by a hairline. Written past the one-button-face rule
    (style.css), which gave each part its own four corners and took the hairline's colour (Arun, 2026-12-10: "fix this button
    design", on two blue buttons side by side). */
@@ -49,32 +47,38 @@
 [data-slot="badge"].gf-green { border-radius: var(--r-sm); padding: 2px 6px; background: color-mix(in srgb, var(--green) 13%, transparent); color: var(--green); font-weight: 500; }
 [data-slot="badge"].gf-red { border-radius: var(--r-sm); padding: 2px 6px; background: color-mix(in srgb, var(--red) 11%, transparent); color: var(--red); font-weight: 500; }
 
-/* ── the PR form, over the whole tab (mock git-c4) ── */
+/* ── the PR form, over the whole tab (the Changes mock p05): its branch line, New PR with Write it for me, title, description, base
+   and Draft, the big Create PR ── */
 .chg { position: relative; }
 .gf-pr { position: absolute; inset: 0; z-index: 6; display: flex; flex-direction: column; min-height: 0; background: var(--bg); color: var(--ink); font-size: 13px; }
 .gf-pr-head { display: flex; align-items: center; gap: 8px; flex: none; padding: 12px 14px 8px; }
 .gf-chip { display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 60%; padding: 3px 7px; border-radius: var(--r-sm); background: var(--hover); color: var(--ink-2); font: 500 12px/16px var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .gf-chip svg { flex: none; }
-.gf-pr-body { display: flex; flex-direction: column; gap: 14px; flex: 1 1 auto; min-height: 0; overflow: auto; padding: 6px 14px 14px; }
+.gf-into { flex: none; color: var(--faint); font: 400 12px/1 var(--mono); white-space: nowrap; }
+.gf-pr-title { display: flex; align-items: center; justify-content: space-between; flex: none; padding: 4px 14px 0; }
+.gf-pr-acts { display: inline-flex; align-items: center; gap: 2px; }
+.gf-pr-title h3 { display: inline-flex; align-items: center; gap: 8px; margin: 0; color: var(--ink); font-size: 14px; font-weight: 600; }
+.gf-pr-body { display: flex; flex-direction: column; gap: 10px; flex: 1 1 auto; min-height: 0; overflow: auto; padding: 10px 14px 14px; }
 .gf-pr-wait { display: flex; flex-direction: column; gap: 12px; }
-.gf-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.gf-field > span:first-child { color: var(--ink-2); font-size: 12px; font-weight: 500; }
-.gf-input { position: relative; display: block; }
-.gf-input [data-slot="input"] { height: 32px; padding-right: 34px; border-radius: var(--r-md); font-size: 13px; }
-.gf-input .gf-spark { top: 4px; right: 4px; }
-.gf-desc { overflow: hidden; border: 1px solid var(--border-strong); border-radius: var(--r-md); }
-.gf-desc-head { display: flex; align-items: center; gap: 6px; width: 100%; padding: 7px 10px; border: 0; background: color-mix(in srgb, var(--ink) 2.5%, var(--bg)); color: var(--ink); font: 500 12px/18px var(--font); text-align: left; cursor: pointer; }
-.gf-desc-head:focus-visible { outline: none; box-shadow: inset var(--focus-ring, 0 0 0 2px var(--ink)); }
-.gf-desc[data-state="open"] .gf-desc-head { border-bottom: 1px solid var(--border); }
-.gf-desc-body [data-slot="textarea"] { min-height: 132px; padding: 8px 10px; border: 0; border-radius: 0; background: none; color: var(--ink-2); font: 13px/19px var(--font); resize: vertical; box-shadow: none; }
-.gf-clips { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 10px 10px; }
+.gf-pr-body [data-slot="textarea"], .gf-pr-body .ui-txa { width: 100%; }
+.gf-clips { display: flex; flex-wrap: wrap; gap: 6px; }
 [data-slot="badge"].gf-clip { gap: 5px; border-radius: var(--r-sm); padding: 3px 7px; background: var(--hover); color: var(--ink-2); font-size: 12px; font-weight: 400; }
-.gf-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
-.gf-select[data-slot="select-trigger"] { width: 100%; height: 32px; border-radius: var(--r-md); font-size: 13px; }
-.gf-select.gf-mono { font-family: var(--mono); font-size: 12px; }
-.gf-draft { display: inline-flex; align-items: center; gap: 8px; align-self: flex-start; font-size: 13px; cursor: pointer; }
-.gf-pr-foot { display: flex; align-items: center; gap: 8px; flex: none; padding: 12px 14px 14px; border-top: 1px solid var(--border); }
-.gf-pr-foot [data-slot="button"] { height: 32px; border-radius: var(--r-md); }
+.gf-base { display: flex; align-items: center; gap: 10px; min-width: 0; font-size: 13px; color: var(--ink); }
+.gf-base .gf-select { width: auto; min-width: 96px; }
+.gf-pr-foot { flex: none; padding: 10px 14px 14px; border-top: 1px solid var(--border); }
+.gf-why { margin: 0; color: var(--ink-2); font-size: 13px; }
+
+/* The open pull request over the button: its number and where its checks are (p06, p07). */
+.gf-prline { display: flex; align-items: center; gap: 12px; min-width: 0; font-size: 13px; color: var(--ink); }
+.gf-prnum { display: inline-flex; align-items: center; gap: 5px; color: var(--live); font-weight: 500; text-decoration: none; }
+.gf-prnum:hover { text-decoration: underline; }
+.gf-checks { display: inline-flex; align-items: center; gap: 7px; min-width: 0; }
+
+/* Force push, a row of its own and only when the branch and its remote went different ways (p09, p10). */
+.gf-force { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; font-size: 13px; color: var(--ink); }
+.gf-force-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gf-force-pop { position: relative; flex: none; }
+.gf-force-acts { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
 
 /* The thread card's row, the same next step (mock git-c2). */
 .gf-row-wrap > span:has(> .tc-row) { display: flex; flex: 1; min-width: 0; }

@@ -29,7 +29,6 @@
 .tc-ic { position: relative; display: grid; place-items: center; flex: none; width: 18px; color: var(--text-muted); }
 .tc-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tc-dim { color: var(--text-muted); }
-.tc-chev { flex: none; color: var(--text-muted); }
 .tc-end-btn { display: grid; place-items: center; flex: none; width: 28px; height: 28px; margin-left: 2px; border: 0; border-radius: var(--r-md); background: none; color: var(--text-muted); cursor: pointer; }
 .tc-end-btn:hover, .tc-end-btn:focus-visible { background: var(--hover); color: var(--ink); outline: none; }
 .tc-env-dot { position: absolute; right: -2px; bottom: -2px; width: 6px; height: 6px; border-radius: 50%; box-shadow: 0 0 0 2px var(--panel); background: var(--faint); }
@@ -72,28 +71,14 @@
 .tc-lead { display: inline-grid; place-items: center; flex: none; }
 /* The lead's crown, the gold the agent tabs gave it. */
 .tc .tc-lead .fi { color: var(--acc-text); }
-.tc-agent-sub { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); font-size: 12px; }
-.tc-agent.is-need .tc-agent-sub { color: var(--amber); }
-.tc-agent.is-done .tc-agent-sub { color: var(--text-muted); }
-.tc-agent.is-bad .tc-agent-sub { color: var(--red); }
 /* How long it took, beside its name (Arun, 2026-11-17: "move the time stamp around too"); the row's right end is its ⋯. */
 .tc-time { flex: none; white-space: nowrap; color: var(--faint); font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; }
-.tc-agent-end { display: flex; align-items: center; gap: 4px; }
-.tc-agent-end:empty { display: none; }
 /* Its ⋯ in the card's right column with the header's ⋯ and the chevrons: the same box, reaching the row's edge (Arun, 2026-11-17: "make sure the three dots are all lined up properly"). */
 .tc-agent .tc-agent-more { width: auto; height: 28px; margin: 0 -8px 0 0; padding: 0 8px 0 7px; }
 .tc-answer { height: 24px; padding: 0 9px; border: 0; border-radius: var(--r-md); background: color-mix(in srgb, var(--amber) 18%, transparent); color: var(--ink); font: 500 12px var(--font); cursor: pointer; }
 .tc-answer:hover { background: color-mix(in srgb, var(--amber) 28%, transparent); }
 
-/* Where an agent stands, the agent tabs' ring: turning at work, amber waiting on you, green done, red stopped, quiet at rest. */
-.tc-ring { justify-self: center; width: 11px; height: 11px; border-radius: 50%; border: 1.6px solid color-mix(in srgb, var(--ink) 18%, transparent); }
-.tc-ring.is-work { border-top-color: var(--live); border-right-color: var(--live); animation: tc-spin 1.1s linear infinite; }
-.tc-ring.is-need, .tc-ring.is-wait { border-color: var(--amber); }
-.tc-ring.is-need { background: color-mix(in srgb, var(--amber) 28%, transparent); }
-.tc-ring.is-done { border-color: var(--green); }
-.tc-ring.is-bad { border-color: var(--red); }
 @keyframes tc-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .tc-ring.is-work { animation: none; } }
 
 .tc-foot { display: flex; gap: 6px; padding: 6px 2px 2px; }
 .tc-foot-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex: 1; height: 28px; border: 1px solid var(--border); border-radius: var(--r-md); background: none; color: var(--ink-2); font: 500 12px var(--font); cursor: pointer; }
@@ -134,7 +119,6 @@ html.desktop .tc :is(button, [role="button"]):not(:disabled), html.desktop :is(.
 /* The rows' end marks in one column: the branch's ⇅, the git menu's chevron, the changes' count all end 8px in, 14px wide. */
 .tc-branch .branch-pill > svg:first-child { margin: 0 2px; }
 .tc-branch .branch-pill > svg:last-child:not(:first-child) { width: 14px; height: 14px; margin: 0; }
-.tc-chev { width: 14px !important; height: 14px !important; margin: 0; }
 
 /* Two columns down the card (Arun, 2026-11-16: "line up the chevron better with the other icons too, also the same for the
    three dot button"): on the left, every row's icon, the Agents chevron and the agents' rings centred in one 18px column 8px in;
@@ -147,7 +131,6 @@ html.desktop .tc :is(button, [role="button"]):not(:disabled), html.desktop :is(.
 .tc-head-btn b { margin-right: -2px; line-height: 16px; }
 .tc-head-btn > .tc-dim, .tc-head-btn .tc-head-sum { font-size: 13px; line-height: 16px; font-variant-numeric: tabular-nums; }
 .tc-agent { grid-template-columns: 18px 20px minmax(0, 1fr) auto; gap: 10px; }
-.tc-agent .tc-ring { justify-self: center; }
 
 /* The faces in the header: side by side, each its own state dot in its corner, none over another. */
 .tc-faces { display: flex; gap: 4px; }
@@ -167,14 +150,6 @@ html.desktop .tc :is(button, [role="button"]):not(:disabled), html.desktop :is(.
 .tc-switch.on::after { background: var(--on-acc); }
 .tc-switch.on::after { transform: translateX(10px); }
 @media (prefers-reduced-motion: reduce) { .tc-switch, .tc-switch::after { transition: none; } }
-
-/* A done agent's line is its proof (ThreadCard proofLine): pressed, the checks, changes, picture and its own review beside the card. */
-.tc-proof { display: block; max-width: 100%; padding: 0; border: 0; background: none; color: var(--green); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
-.tc-proof:hover, .tc-proof:focus-visible { text-decoration: underline; text-underline-offset: 2px; outline: none; }
-.tc-agent.is-done .tc-proof.is-warn { color: var(--amber); }
-.tc-agent.is-done .tc-proof.is-bad { color: var(--red); }
-/* Checking… is working blue, as in the chat (2026-12-07 audit: grey here, blue there). */
-.tc-agent.is-done .tc-proof.is-wait { color: var(--live-text); }
 
 /* The threads the agents opened (ThreadCard OpenedList), under the agents. */
 
@@ -251,8 +226,6 @@ html.desktop .tc :is(button, [role="button"]):not(:disabled), html.desktop :is(.
 .tpf-btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; flex: 1; height: 32px; border: 1px solid var(--border); border-radius: var(--r-md); background: color-mix(in srgb, var(--ink) 3%, transparent); color: var(--ink); font: 500 13px/1 var(--font); cursor: pointer; }
 .tpf-btn .fi { color: var(--text-muted); }
 .tpf-btn:hover, .tpf-btn:focus-visible { background: var(--hover); border-color: var(--border-strong); outline: none; }
-/* An agent's ring is the session tab's (presence.tsx TabRing), centred in its column. */
-.tc-ring-slot { display: grid; place-items: center; justify-self: center; }
 
 /* Folded, the agents' faces with their state's dot at the head's right end, small and apart (Arun, 2026-11-17: "compact and not
    crowding"), and a word when all are settled. */
@@ -267,8 +240,6 @@ html.desktop .tc :is(button, [role="button"]):not(:disabled), html.desktop :is(.
 .tc-settled.is-need { color: var(--amber); }
 .tc-settled.is-bad { color: var(--red); }
 
-
-
 /* The agents as a short log of who worked how long (Arun, 2026-11-24: "i kinda just want this", of the Ship path mock's agents):
    each one's mark, name and where it stands in a word; under it a bar of how long it worked beside the longest; its time at the
    right, where its ⋯ shows on hover. Its subagents at work sit under it on an elbow. */
@@ -280,11 +251,6 @@ html.desktop .tc :is(button, [role="button"]):not(:disabled), html.desktop :is(.
 .tc-word.is-work { color: var(--live); }
 .tc-word.is-need, .tc-word.is-wait { color: var(--amber); }
 .tc-word.is-bad { color: var(--red); }
-.tc-agent .tc-proof { display: inline; max-width: none; }
-.tc-agent .tc-proof.is-done { color: var(--ink-2); }
-.tc-agent .tc-proof.is-need { color: var(--amber); }
-.tc-agent .tc-proof.is-bad { color: var(--red); }
-.tc-agent .tc-proof.is-idle { color: var(--text-muted); }
 .tc-agent .tc-answer { margin-left: auto; height: 20px; padding: 0 8px; }
 .tc-bar { position: relative; display: block; height: 3px; margin-top: 7px; border-radius: 2px; background: var(--hover-strong); overflow: hidden; }
 .tc-agent:hover .tc-bar, .tc-agent.on .tc-bar { background: color-mix(in srgb, var(--ink) 10%, transparent); }
@@ -294,10 +260,8 @@ html.desktop .tc :is(button, [role="button"]):not(:disabled), html.desktop :is(.
 .tc-bar.is-need i, .tc-bar.is-wait i { --tone: var(--amber); }
 .tc-bar.is-bad i { --tone: var(--red); }
 @media (prefers-reduced-motion: reduce) { .tc-bar i { transition: none; } }
-.tc-agent .tc-agent-end { position: relative; display: flex; justify-content: flex-end; align-items: center; height: 100%; }
 .tc-agent .tc-time { min-width: 40px; text-align: right; color: var(--text-muted); font: 400 12px var(--mono); font-variant-numeric: tabular-nums; transition: opacity 120ms; }
 .tc-agent.is-work .tc-time { color: var(--ink-2); }
-.tc-agent .tc-agent-end .tc-agent-more { position: absolute; right: -4px; top: 50%; width: 28px; height: 28px; margin: 0; padding: 0; transform: translateY(-50%); opacity: 0; transition: opacity 120ms; }
 .tc-agent:is(:hover, :focus-within) .tc-agent-more { opacity: 1; }
 .tc-agent:is(:hover, :focus-within):has(.tc-agent-more) .tc-time { opacity: 0; }
 @media (hover: none) { .tc-agent .tc-agent-more { opacity: 1; } .tc-agent:has(.tc-agent-more) .tc-time { opacity: 0; } }
@@ -313,9 +277,6 @@ html.desktop .tc :is(button, [role="button"]):not(:disabled), html.desktop :is(.
 /* Said under their agents, the status bar's tray of them isn't said again in the card; folded, it is. */
 .tc:has(.tc-agents:not(.is-folded)) .tc-slot .subs-tray { display: none; }
 .tc:has(.tc-agents:not(.is-folded)) .tc-slot:not(:has(> :not(.subs-tray))) { display: none; }
-
-/* The picked agent's monitor (agent-viz Agent Monitor), under its row. */
-.tc-monitor { padding: 4px 2px 8px; }
 
 /* ── Each agent as the kit's Agent Monitor (Arun, 2026-11-27): folded to its top part, a press on the fold opens its steps. Cards
    a little apart, the one whose work alone the chat shows ringed; its ⋯ shows on hover, as the row's did. */
@@ -340,3 +301,37 @@ html.desktop .tc :is(button, [role="button"]):not(:disabled), html.desktop :is(.
 .tc-tok svg { width: 12px; height: 12px; flex: none; }
 .tc-tok:hover, .tc-tok:focus-visible { background: var(--hover); color: var(--ink); outline: none; }
 .tc-tok[data-state="open"] { background: var(--hover-strong); color: var(--ink); }
+
+/* The one agent's parts (AgentPop): its face with a state badge, its state word, and how far its branch is ahead or behind. */
+.tb2-face { position: relative; flex: none; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 6px; background: var(--hover); }
+.tb2-word { flex: none; color: var(--text-muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.tb2-word.is-needs { color: var(--ink); font-weight: 500; }
+.tb2-dim { color: var(--text-muted); }
+.tb2-ab { flex: none; display: inline-flex; gap: 6px; padding: 0 4px; color: var(--text-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+
+/* The one agent's card (AgentPop). */
+.tb2-agentpop { font: 400 13px/18px var(--font); color: var(--ink-2); }
+.tb2-ap-head { display: flex; align-items: center; gap: 10px; }
+.tb2-ap-who { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.tb2-ap-who b { color: var(--ink); font-weight: 500; }
+.tb2-ap-who .tb2-dim { overflow: hidden; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.tb2-ap-step { margin: 0; padding: 8px 10px; border-radius: var(--r-md); background: var(--hover); color: var(--ink); font-size: 12.5px; }
+.tb2-ap-facts { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 10px 0 0; font-size: 12.5px; }
+.tb2-ap-facts:empty { display: none; }
+.tb2-ap-facts dt { color: var(--text-muted); }
+.tb2-ap-facts dd { margin: 0; color: var(--ink); font-variant-numeric: tabular-nums; }
+.tb2-link { padding: 0; border: 0; background: none; color: var(--live); font: inherit; cursor: pointer; }
+.tb2-link:hover { text-decoration: underline; }
+.tb2-ap-acts { display: flex; align-items: center; gap: 6px; margin-top: 12px; }
+.tb2-ap-acts .btn { display: inline-flex; align-items: center; gap: 6px; }
+.tb2-ap-link { margin-left: auto; }
+
+/* Details, reshaped (spec 31 phase 3): a quiet caption over each part, the one agent as a row. */
+.tc-cap { padding: 10px 16px 2px; color: var(--text-muted); font-size: 11.5px; font-weight: 500; letter-spacing: .02em; }
+.tc-cap-first { padding-top: 12px; }
+.tc-sec > .tc-cap { padding: 2px 8px 4px; }
+.tb2-agentpop.is-inline { width: auto; }
+.tc-branch .tb2-ab { margin-left: 4px; }
+/* The Worktree row sits between sections, not in one: the same 6px in from the edge as the rows above and below it (Arun, 2026-12-14:
+   "line up the work tree properly"). */
+.tc > .tc-row-wrap { padding: 0 6px; }

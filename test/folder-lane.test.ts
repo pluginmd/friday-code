@@ -23,7 +23,7 @@ test("a commit, a command and a push for a lane go to that lane's own folder", a
     if (req.op === "shell") return { output: "$ npm test\n(exited 0)" };
     return { output: "" };
   };
-  const core = new SessionCore(store, () => {}, undefined, undefined, undefined, folder as never);
+  const core = new SessionCore(store, () => {}, undefined, undefined, folder as never);
   await store.create("s1", "t", { ...ada, role: "owner" }, {}, "w");
 
   assert.equal((await core.handle("s1", ada, { type: "lane.add", name: "SEO", control: { kind: "open" }, trigger: { kind: "manual" } })).ok, true);
@@ -55,7 +55,7 @@ test("a commit that isn't pushed records whether the folder has anywhere to push
     if (req.op === "remote") return { output: JSON.stringify(remote) };
     return { output: "" };
   };
-  const core = new SessionCore(store, () => {}, undefined, undefined, undefined, folder as never);
+  const core = new SessionCore(store, () => {}, undefined, undefined, folder as never);
   await store.create("s2", "t", { ...ada, role: "owner" }, {}, "w");
   const committed = async () => (await store.events("s2")).findLast((e) => e.body.type === "folder.committed")!.body as { local?: boolean };
   assert.equal((await core.handle("s2", ada, { type: "folder.commit", message: "One" })).ok, true);

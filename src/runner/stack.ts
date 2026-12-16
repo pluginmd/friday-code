@@ -1,12 +1,12 @@
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { copyFile, mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { homedir } from "node:os";
 import path from "node:path";
 import { childEnv, childPath } from "./adapters.js";
-import { contains } from "../folder-key.js";
+import { contains, folderKey } from "../folder-key.js";
 
 /**
  * Every agent its own app to run (Arun, 2026-11-03, of the shortlist: "Every agent gets its own app to run";
@@ -52,9 +52,31 @@ const LAST = 59980;
 const SHARED = new Set([5432, 5433, 3306, 3307, 6379, 6380, 27017, 9200, 9300, 11211, 5672, 15672, 1433, 1521, 2181, 9092, 8983, 4317, 4318, 26257, 8086]);
 
 const FILE = () => process.env.FRIDAY_STACKS ?? path.join(homedir(), ".friday", "stacks.json");
+/**
+ * The file as last parsed, with the size and time it had. A turn's start asks after the folder's stack (spawnOptions ->
+ * folderVars -> stackFor) and parsed the whole file each time, tens of milliseconds on a computer with many agent copies, ahead of
+ * every message a queue handed on (queue-send, 2026-12-14).
+ */
 function readAll(): Record<string, Stack> {
   try {
     return JSON.parse(readFileSync(FILE(), "utf8")) as Record<string, Stack>;
+  } catch {
+    return {};
+  }
+}
+/** For readers that don't change what they get (stackFor); a writer reads its own copy with readAll. */
+let kept: { file: string; mtimeMs: number; size: number; all: Record<string, Stack> } | null = null;
+/** Each stack folder's spelling on disk (folderKey), for as long as the file it came from is as it was. */
+let dirKeys = new Map<string, string>();
+function readAllCached(): Record<string, Stack> {
+  const file = FILE();
+  try {
+    const st = statSync(file);
+    if (kept && kept.file === file && kept.mtimeMs === st.mtimeMs && kept.size === st.size) return kept.all;
+    const all = JSON.parse(readFileSync(file, "utf8")) as Record<string, Stack>;
+    kept = { file, mtimeMs: st.mtimeMs, size: st.size, all };
+    dirKeys = new Map();
+    return all;
   } catch {
     return {};
   }
@@ -64,13 +86,23 @@ function writeAll(all: Record<string, Stack>): void {
   const tmp = `${FILE()}.${process.pid}.tmp`;
   writeFileSync(tmp, JSON.stringify(all, null, 2), { mode: 0o600 });
   renameSync(tmp, FILE());
+  kept = null;
 }
 
 /** The stack of the copy `cwd` is in (or is), if it has one. */
 export function stackFor(cwd: string | undefined): Stack | null {
   if (!cwd) return null;
   const at = path.resolve(cwd);
-  for (const s of Object.values(readAll())) if (at === path.resolve(s.dir) || contains(s.dir, at)) return s;
+  const all = Object.values(readAllCached());
+  // Every stack's folder spelled once per read of the file, and this one once: a computer with a thousand agent copies asked the
+  // disk twice for each of them at every turn's start (queue-send: 50 ms ahead of each queued message).
+  const k = folderKey(at);
+  for (const s of all) {
+    if (at === path.resolve(s.dir)) return s;
+    let sk = dirKeys.get(s.dir);
+    if (sk === undefined) dirKeys.set(s.dir, (sk = folderKey(s.dir)));
+    if (k === sk || k.startsWith(sk + "/")) return s;
+  }
   return null;
 }
 
@@ -187,11 +219,31 @@ const MAX_SQLITE_BYTES = 500 * 1024 ** 2;
  * into them, and its database. `env` is the env files copied into it, relative to its top. `ownDb`: the folder is set to give
  * each copy its own Postgres database. Never throws: whatever can't be done is its `note`.
  */
-export async function setupStack(root: string, dir: string, env: string[], opts: { ownDb?: boolean } = {}): Promise<Stack> {
+export function setupStack(root: string, dir: string, env: string[], opts: { ownDb?: boolean } = {}): Promise<Stack> {
+  // Only the block is picked one at a time, and written at once as taken: two copies made a few milliseconds apart (a split's threads, a
+  // race) both took 41000 when it was written only at the end (the review walk's test, 2 of 3 runs). The slow rest, env files and a
+  // database copy, runs side by side for every copy (Arun, 2026-12-14: "make the thread setup faster").
+  const got = making.then(() => reserve(root, dir));
+  making = got.catch(() => undefined);
+  return got.then((r) => setupOne(root, dir, env, opts, r));
+}
+let making: Promise<unknown> = Promise.resolve();
+
+/** The copy's block: the one it has, or the first free one, written into the file before anything else may pick. */
+async function reserve(root: string, dir: string): Promise<{ s: Stack; had: boolean }> {
   const all = readAll();
-  const had = all[dir];
+  if (all[dir]) return { s: all[dir]!, had: true };
+  const s: Stack = { dir, root, ports: await pickPorts(new Set(Object.values(all).map((x) => x.ports))), at: Date.now() };
+  const now = readAll();
+  now[dir] = s;
+  writeAll(now);
+  return { s, had: false };
+}
+
+async function setupOne(root: string, dir: string, env: string[], opts: { ownDb?: boolean }, r: { s: Stack; had: boolean }): Promise<Stack> {
+  const s = r.s;
+  const had = r.had ? s : undefined;
   if (had && (!opts.ownDb || had.db)) return had;
-  const s: Stack = had ?? { dir, root, ports: await pickPorts(new Set(Object.values(all).map((x) => x.ports))), at: Date.now() };
   // The env files it was given, or, a copy made before (a spare taken for a lane), the ones at its top and a level down.
   const named = env.length ? env : await envAt(dir);
   const files = (await Promise.all(named.filter((f) => /(^|\/)\.env(\.[\w.-]+)?$/.test(f)).map(async (f) => ({ file: f, text: await readFile(path.join(dir, f), "utf8").catch(() => "") })))).filter((f) => f.text);

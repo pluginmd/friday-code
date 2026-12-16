@@ -630,7 +630,7 @@ export const ARTIFACT_NOTE =
   "Everything you make for the person is an artifact, made with make_artifact, unless it is code (Arun, 2026-11-30: \"they should all default to artifacts except for when coding\"): a doc, brief, plan, spec, report, research, notes, a post, an email, a script, a table, a page or slides. It shows in the room's Work panel, where the person and the crew see it and work on it together. Never write it as a .md, .txt, .html, .csv or .docx file in a folder, even when they say \"doc\" or \"file\" and even if your memory or an old habit says to save it somewhere; only when they name a path, or the file belongs to a project (its README, CHANGELOG, docs folder, config). Code stays in files, and so do pictures, video and sound. Sources go in the artifact, in a Sources list at its foot, never in a sources.md. One thing, one artifact: list_artifacts first; the first of you makes it and says so, the rest add to it with edit_artifact (a passage at a time) or note_artifact, never a second copy. Say what you made in a sentence, by its title; don't paste it. When the person's ask has several parts, the room keeps one plan (room_plan): set it before handing the parts out, and mark your step done when it is.";
 
 /** Where an agent is, as the artifacts see it: the session its artifacts belong to, and who it is. Null: not a crew place. */
-export type ArtifactPlace = { sid: string; who: ArtifactAuthor; /** The crew here by name, for a plan's steps: lane by name. */ crew?: ArtifactAuthor[] } | null;
+export type ArtifactPlace = { sid: string; who: ArtifactAuthor; /** The crew here by name, for a plan's steps: lane by name. */ crew?: ArtifactAuthor[]; /** The crew's other rooms and threads, read-only from here (Arun's crew, 2026-12-12: Nova's list sat in a thread the room couldn't read). */ elsewhere?: string[] } | null;
 
 /** Its kind as the person sees it: "doc as email", "table as board". */
 export const shownAs = (a: Pick<Artifact, "kind" | "meta">) => {
@@ -659,8 +659,11 @@ export function artifactTools(store: ArtifactStore, place: (sid: string, lane: s
       return all.length === 1 ? all[0]! : null;
     };
     switch (name) {
-      case "list_artifacts":
-        return { output: listed(await store.list(p.sid)) };
+      case "list_artifacts": {
+        const here = listed(await store.list(p.sid));
+        const other = (await Promise.all((p.elsewhere ?? []).map((sid) => store.list(sid).catch(() => [] as Artifact[])))).flat();
+        return { output: other.length ? `${here}\n\nIn the crew's other rooms and threads (read them with read_artifact):\n${listed(other)}` : here };
+      }
       case "make_artifact": {
         const k = kindOf(args.kind);
         if (!k) return { output: "Say its kind: doc, table, canvas or app.", isError: true };
@@ -673,7 +676,9 @@ export function artifactTools(store: ArtifactStore, place: (sid: string, lane: s
         return { output: `Made "${a.title}" (${shownAs(a)}, id ${a.id}). It shows as a card in the chat and in the Work panel; refer to it by its id from now on. Say in a sentence what it is; don't paste it.` };
       }
       case "read_artifact": {
-        const a = await target();
+        let a = await target();
+        // Not here: one the crew made in another room or thread, read as it is there.
+        for (const sid of ref() && !a ? (p.elsewhere ?? []) : []) if ((a = await store.find(sid, ref()).catch(() => null))) break;
         if (!a) return { output: `${ref() ? `There's no artifact "${ref()}" here.` : "Say which artifact, by its id, as artifact."}\n${listed(await store.list(p.sid))}`, isError: true };
         const changes = a.changes.length ? `\n\nJust changed: ${a.changes.map((c) => `${c.name} ${c.whole ? "wrote it anew" : c.after ? `wrote "${clip(c.after, 60)}"` : `took out "${clip(c.before, 60)}"`}`).join("; ")}.` : "";
         const notes = a.notes.length ? `\n\nNotes:\n${a.notes.map((n) => `- [${n.id}] ${n.name}${n.kind === "question" ? " asks" : n.kind === "edit" ? ` asks ${n.to?.name ?? "for an edit"}` : ""}${n.quote ? ` on "${clip(n.quote, 60)}"` : ""}: ${n.text}${(n.replies ?? []).map((r) => `\n  - ${r.by.name}: ${r.text}`).join("")}`).join("\n")}` : "";

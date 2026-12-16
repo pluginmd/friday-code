@@ -81,7 +81,7 @@ export function ChecksSettings({ identity }: { identity: Identity }) {
         <SetRow
           label="Check finished work"
           setting="verify"
-          help="Only after a run that changed code: docs, comments and config are left alone, and work already checked isn't checked again. A pass is one line under the reply; a failure goes back to the agent, up to 3 tries."
+          help="Only after a run that changed code. A pass is one line under the reply; a failure goes back to the agent, up to 3 tries."
         >
           <Switch aria-label="Check finished work" checked={p.verify} onCheckedChange={(verify) => put({ verify })} />
         </SetRow>
@@ -89,7 +89,7 @@ export function ChecksSettings({ identity }: { identity: Identity }) {
           <SetRow
             label="Second review by"
             setting="review"
-            help="Another coding tool reads the change, read only, and real issues go back to the agent. It uses that tool's usage; docs-only changes are skipped. Auto picks one other than the tool that did the work."
+            help="Another coding tool reads the change and sends real issues back to the agent, on that tool's usage. Auto picks one other than the tool that did the work."
           >
             <ReviewControl identity={identity} />
           </SetRow>
@@ -102,7 +102,7 @@ export function ChecksSettings({ identity }: { identity: Identity }) {
           <SetRow
             label="Walk the change in a browser"
             setting="walks"
-            help="When a run changes a page and a dev server answers, the check presses, types and looks like a person would, and fails the run if the page doesn't do what it should. It keeps the steps and the frame it broke on, not a video. About a minute at most."
+            help="When a run changes a page, the check uses it as a person would and fails the run if it doesn't work. It keeps the steps and the frame it broke on. About a minute at most."
           >
             <WalkControl identity={identity} />
           </SetRow>

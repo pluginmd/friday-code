@@ -235,3 +235,11 @@ test("the card's tries line and the Check panel's try agree: a run's own try is 
   // Said as what went back: the same failures each time, or the review each time.
   assert.equal(triesWords(last, ladderOf(events, "main", last).map((x) => x.v), "Claude Code"), "Friday sent it back twice with the failures");
 });
+
+test("decide in a split's linked thread: Friday sends it back once, then its group's ladder decides; never Needs you from inside it", () => {
+  const bad = [check({ ok: false, failed: 1 })];
+  assert.deepEqual(decide({ claims: [], agent: [], friday: bad, tries: 1, group: true }), { phase: "failed", why: "1 test failed", send: true });
+  assert.deepEqual(decide({ claims: [], agent: [], friday: bad, tries: 2, group: true }), { phase: "failed", why: "1 test failed", send: false });
+  assert.deepEqual(decide({ claims: [], agent: [], friday: bad, tries: 3, group: true }), { phase: "failed", why: "1 test failed", send: false });
+  assert.equal(decide({ claims: [], agent: [], friday: bad, tries: 2 }).send, true, "a thread on its own still gets its three tries");
+});

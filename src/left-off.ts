@@ -1,5 +1,5 @@
 import { engineName, MAIN_LANE, type SessionEvent } from "./types.js";
-import { givenName, pendingFor, runOf, type SessionState } from "./session/projection.js";
+import { givenName, pendingFor, possessive, runOf, type SessionState } from "./session/projection.js";
 
 /**
  * "Where we left off": the note the next person, or the next day's agent, needs.
@@ -67,7 +67,8 @@ export const fmtTokens = (n: number): string => (n >= 1_000_000 ? `${(n / 1_000_
 export const laneLabel = (state: SessionState, lane: string): string => {
   const e = state.engines[lane];
   const given = givenName(state, lane);
-  if (e?.tool) return given ?? `${e.hostName}'s ${engineName(e.tool)}`;
+  // The thread owner's own tool is just its name; another person's says whose (and "Your", never "You's").
+  if (e?.tool) return given ?? (e.hostId === state.ownerId ? engineName(e.tool) : `${possessive(e.hostName)} ${engineName(e.tool)}`);
   if (lane === MAIN_LANE) return given ?? state.options.agent?.name ?? "Friday Code";
   const l = state.lanes.find((x) => x.id === lane);
   return l?.agent?.name ?? l?.name ?? "An agent";

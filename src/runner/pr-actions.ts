@@ -8,6 +8,8 @@ import { githubGraphql, githubRest, machineToken } from "./github.js";
 import { canonicalUrl, parseRepo } from "./repo.js";
 import { defaultCloneRoot, describe, findByName, recentReposCached, type FolderInfo } from "./workspace.js";
 import { untrusted, UNTRUSTED_NOTE } from "../untrusted.js";
+import { PANEL_ACTIONS, panelAct, type PanelAction } from "./pr-panel.js";
+import { forgeForUrl } from "../forge/index.js";
 
 /**
  * What Code Review does to a pull request, as the person, through this computer's GitHub login: merge it, review it,
@@ -16,7 +18,7 @@ import { untrusted, UNTRUSTED_NOTE } from "../untrusted.js";
  * Nothing here runs unless somebody pressed the button for it.
  */
 
-export type PrAction = "merge" | "approve" | "request_changes" | "ready" | "rerun" | "update_branch" | "draft_review";
+export type PrAction = "merge" | "approve" | "request_changes" | "ready" | "rerun" | "update_branch" | "draft_review" | PanelAction;
 
 export interface DraftComment {
   path: string;
@@ -44,6 +46,11 @@ export interface PrFile {
  * and poorly designed"): the tour walked file names alone. Three pages of GitHub's hundred at most, and each patch cut at 60 KB.
  */
 export async function prFiles(p: { url: string }): Promise<{ files: PrFile[] }> {
+  return (await forgeForUrl(p.url)).files(p);
+}
+
+/** GitHub's: the GitHub driver's `files` (forge/github.ts). */
+export async function githubFiles(p: { url: string }): Promise<{ files: PrFile[] }> {
   const r = ref(p.url);
   const files: PrFile[] = [];
   for (let page = 1; page <= 3; page++) {
@@ -69,6 +76,11 @@ export interface PrCommit {
  * within here for changes, summary, commits"). Two hundred and fifty commits at most, GitHub's own limit on this list.
  */
 export async function prDetail(p: { url: string }): Promise<{ body: string; commits: PrCommit[] }> {
+  return (await forgeForUrl(p.url)).detail(p);
+}
+
+/** GitHub's: the GitHub driver's `detail` (forge/github.ts). */
+export async function githubDetail(p: { url: string }): Promise<{ body: string; commits: PrCommit[] }> {
   const r = ref(p.url);
   const pr = await githubRest<{ body?: string | null }>("GET", r.route);
   const commits: PrCommit[] = [];
@@ -91,7 +103,14 @@ export async function prDetail(p: { url: string }): Promise<{ body: string; comm
   return { body: (pr.body ?? "").slice(0, 40_000), commits };
 }
 
-export async function prAct(p: { url: string; action: PrAction; method?: string; body?: string; head?: string; id?: string; comments?: DraftComment[] }): Promise<{ ok: true; note?: string; url?: string }> {
+export async function prAct(p: { url: string; action: PrAction; method?: string; body?: string; head?: string; id?: string; comments?: DraftComment[]; thread?: string; reviewers?: string[]; link?: string }): Promise<{ ok: true; note?: string; url?: string }> {
+  return (await forgeForUrl(p.url)).act(p);
+}
+
+/** GitHub's: the GitHub driver's `act` (forge/github.ts). */
+export async function githubAct(p: { url: string; action: PrAction; method?: string; body?: string; head?: string; id?: string; comments?: DraftComment[]; thread?: string; reviewers?: string[]; link?: string }): Promise<{ ok: true; note?: string; url?: string }> {
+  // The Pull request panel's own (pr-panel.ts): threads, auto-merge, the queue, close and reopen, draft, the branch, a revert.
+  if (PANEL_ACTIONS.includes(p.action)) return panelAct({ ...p, action: p.action as PanelAction });
   const r = ref(p.url);
   switch (p.action) {
     case "merge": {
@@ -182,6 +201,7 @@ export async function teamRules(repoRoute: string, ref: string): Promise<{ name:
 export async function prReview(p: { url: string; tool: string; model?: string }): Promise<{ tool: EngineTool; findings: ReviewFinding[]; head: string; files: number; cut: boolean; rules: string[] }> {
   if (!ENGINE_TOOLS.includes(p.tool as EngineTool)) throw new Error("Pick Claude Code, Codex or Cursor.");
   const tool = p.tool as EngineTool;
+  if ((await forgeForUrl(p.url)).kind !== "github") throw new Error("The agent review reads GitHub pull requests for now.");
   const r = ref(p.url);
   const [pr, files] = await Promise.all([
     githubRest<{ title?: string; body?: string | null; head?: { sha?: string }; base?: { ref?: string } }>("GET", r.route),

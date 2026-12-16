@@ -2,10 +2,8 @@
 
 import {
   isValidElement,
-  useEffect,
   useLayoutEffect,
   useRef,
-  useState,
   type ComponentPropsWithRef,
   type SyntheticEvent,
   type ReactNode,
@@ -54,11 +52,12 @@ export function Button({
   const scale = SIZES.includes(size) ? size : "md";
 
   // Morph: when label or icon change, the width glides to its new size and the new content blurs in.
-  // Nothing animates on the first render.
+  // Nothing animates on the first render, nor when the button is mounted again or shown again: the blur-in is played from here, for
+  // the part whose content changed, not by a CSS animation. That one started a frame after every mount (as data-ready landed on
+  // the spans) and again each time a hidden button was shown, so the box's tool and mode chips blurred in over and over while a
+  // run went on (Arun, 2026-12-14: "this is flickering").
   const inner = useRef<HTMLButtonElement | null>(null);
   const lastWidth = useRef(0);
-  const [ready, setReady] = useState(false);
-  useEffect(() => setReady(true), []);
   const labelKey = text ?? "label";
   const iconKey = loading && icon ? "spinner" : contentKey(icon);
   const iconRightKey = contentKey(iconRight);
@@ -66,21 +65,42 @@ export function Button({
   const content = `${labelKey}|${iconKey}|${iconRightKey}`;
   const lastContent = useRef(content);
 
-  // Runs after every render, so the remembered width is always current
+  // The remembered width kept current by a ResizeObserver, which reads it after layout, rather than read after every render: that
+  // read (getBoundingClientRect) forced a style and layout pass inside every commit, for every button on the page, and in a
+  // session streaming tool cards it was 41% of the page's script time (e2e/local-perf-stress.spec.ts, stress c).
+  useLayoutEffect(() => {
+    const el = inner.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver((entries) => {
+      const box = entries?.[0]?.borderBoxSize?.[0];
+      lastWidth.current = box ? box.inlineSize : el.getBoundingClientRect().width;
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  // After every render, but the page's layout is read only when the label or icon changed.
   useLayoutEffect(() => {
     const el = inner.current;
     if (!el) return;
-    const width = el.getBoundingClientRect().width;
-    const from = lastWidth.current;
+    const before = lastContent.current.split("|");
     const changed = lastContent.current !== content;
-    lastWidth.current = width;
     lastContent.current = content;
-    if (!changed || !from || Math.abs(from - width) < 0.5) return;
+    if (!changed) return;
+    const from = lastWidth.current;
+    const width = el.getBoundingClientRect().width;
+    lastWidth.current = width;
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    el.animate([{ width: `${from}px` }, { width: `${width}px` }], {
-      duration: 480,
-      easing: "cubic-bezier(0.25, 1, 0.5, 1)",
-    });
+    const ease = "cubic-bezier(0.25, 1, 0.5, 1)";
+    const parts = el.querySelectorAll<HTMLElement>(":scope > .ui-buttonc__icon, :scope > .ui-buttonc__label");
+    const left = icon ? parts[0] : undefined;
+    const label = hasLabel ? parts[icon ? 1 : 0] : undefined;
+    const right = iconRight ? parts[parts.length - 1] : undefined;
+    if (label && before[0] !== String(labelKey)) label.animate([{ opacity: 0, filter: "blur(3px)", transform: "translateY(25%)" }, {}], { duration: 480, easing: ease });
+    if (left && before[1] !== String(iconKey)) left.animate([{ opacity: 0, filter: "blur(2px)", transform: "scale(0.7)" }, {}], { duration: 520, easing: ease });
+    if (right && before[2] !== String(iconRightKey)) right.animate([{ opacity: 0, filter: "blur(2px)", transform: "scale(0.7)" }, {}], { duration: 520, easing: ease });
+    if (!from || Math.abs(from - width) < 0.5) return;
+    el.animate([{ width: `${from}px` }, { width: `${width}px` }], { duration: 480, easing: ease });
   });
 
   return (
@@ -98,7 +118,6 @@ export function Button({
         data-icon-only={iconOnly || undefined}
         data-icon-left={(!iconOnly && Boolean(icon)) || undefined}
         data-icon-right={(!iconOnly && Boolean(iconRight)) || undefined}
-        data-ready={ready || undefined}
         ref={(el) => {
           inner.current = el;
           if (typeof ref === "function") ref(el);
@@ -355,15 +374,9 @@ const css = /* css */ `
   object-fit: contain;
 }
 
-/* Morph: the button clips while its width glides; changed parts blur in */
+/* Morph: the button clips while its width glides; changed parts blur in (played by the component, only on a change) */
 .ui-buttonc {
   overflow: clip;
-}
-.ui-buttonc[data-ready] .ui-buttonc__label {
-  animation: ui-buttonc-label-in 480ms cubic-bezier(0.25, 1, 0.5, 1) both;
-}
-.ui-buttonc[data-ready] .ui-buttonc__icon {
-  animation: ui-buttonc-icon-in 520ms cubic-bezier(0.25, 1, 0.5, 1) both;
 }
 
 /* Loading: a light band sweeps across a copy of the dimmed label */
@@ -400,21 +413,6 @@ const css = /* css */ `
 }
 .ui-buttonc__spinner { display: inline-block; width: 14px; height: 14px; }
 
-@keyframes ui-buttonc-label-in {
-  from {
-    opacity: 0;
-    filter: blur(3px);
-    transform: translateY(25%);
-  }
-}
-@keyframes ui-buttonc-icon-in {
-  from {
-    opacity: 0;
-    filter: blur(2px);
-    transform: scale(0.7);
-  }
-}
-
 @keyframes ui-buttonc-spin {
   to {
     transform: rotate(1turn);
@@ -431,10 +429,6 @@ const css = /* css */ `
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ui-buttonc[data-ready] .ui-buttonc__label,
-  .ui-buttonc[data-ready] .ui-buttonc__icon {
-    animation: none;
-  }
   .ui-buttonc {
     transition-duration: 1ms;
   }

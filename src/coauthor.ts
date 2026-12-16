@@ -38,5 +38,5 @@ export function withFridayTrailer(message: string, on = coauthorOn()): string {
   return /^[A-Za-z-]+: .+/.test(last) && m.includes("\n\n") ? `${m}\n${FRIDAY_TRAILER}` : `${m}\n\n${FRIDAY_TRAILER}`;
 }
 
-/** For the agents' own commits: one line in what Friday tells them about their lane. */
+/** For the agents' own commits: one line in the lane's standing note (hub.ts importedNote), not ahead of a turn. */
 export const coauthorNote = () => (coauthorOn() ? ` End every git commit message you write with the line "${FRIDAY_TRAILER}" (after any other co-author lines).` : "");

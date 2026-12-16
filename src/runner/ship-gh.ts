@@ -2,6 +2,7 @@ import { homedir } from "node:os";
 import { failedChecks } from "../pr-checks.js";
 import { checksFrom, rollup } from "./ci-checks.js";
 import { gh } from "./git.js";
+import { deploysOf, releaseDefault, revertShipped } from "./ship-host.js";
 
 /**
  * The GitHub side of Ticket → PR and the CI fixer (tickets.ts, ci-fixer.ts), through the gh this computer is signed in with: an issue
@@ -19,7 +20,11 @@ export type ShipGh =
   | { do: "rerun"; repo: string; run: string }
   | { do: "merge"; repo: string; number: number }
   | { do: "mine"; repo: string }
-  | { do: "default"; repo: string };
+  | { do: "default"; repo: string }
+  // Ship (ship-run.ts): a commit's deployments, Undo as a revert of what shipped, and a release of the default branch.
+  | { do: "deploys"; repo: string; sha: string }
+  | { do: "revert"; repo: string; cwd: string; sha: string; toMain: boolean; title: string }
+  | { do: "release"; repo: string; cwd: string; tag?: string };
 
 const REPO = /^[\w.-]{1,100}\/[\w.-]{1,100}$/;
 const ID = /^\d{1,20}$/;
@@ -48,7 +53,7 @@ export async function shipGh(a: ShipGh): Promise<Record<string, unknown>> {
       return { url: String(r.html_url ?? "") };
     }
     case "pr": {
-      const v = JSON.parse(await gh(home, ["pr", "view", String(a.number), "--repo", a.repo, "--json", "number,title,url,state,headRefName,headRefOid,baseRefName,isCrossRepository,author"])) as Record<string, unknown>;
+      const v = JSON.parse(await gh(home, ["pr", "view", String(a.number), "--repo", a.repo, "--json", "number,title,url,state,headRefName,headRefOid,baseRefName,isCrossRepository,author,isDraft,mergeCommit,mergeable"])) as Record<string, unknown>;
       const state = String(v.state ?? "").toUpperCase();
       return {
         number: Number(v.number),
@@ -60,6 +65,9 @@ export async function shipGh(a: ShipGh): Promise<Record<string, unknown>> {
         base: String(v.baseRefName ?? ""),
         fork: v.isCrossRepository === true,
         author: who(v.author),
+        draft: v.isDraft === true,
+        merge: String((v.mergeCommit as { oid?: unknown } | null)?.oid ?? ""),
+        mergeable: typeof v.mergeable === "string" ? v.mergeable : "",
       };
     }
     case "checks": {
@@ -71,7 +79,8 @@ export async function shipGh(a: ShipGh): Promise<Record<string, unknown>> {
       });
       const json = JSON.parse(out || "[]") as unknown;
       const checks = checksFrom(json);
-      return { state: rollup(checks).state, failing: failedChecks(json), total: checks.length };
+      const r = rollup(checks);
+      return { state: r.state, failing: failedChecks(json), total: checks.length, counts: r.counts };
     }
     case "log": {
       if (!ID.test(a.run) || (a.job && !ID.test(a.job))) throw new Error("That isn't a run.");
@@ -92,6 +101,12 @@ export async function shipGh(a: ShipGh): Promise<Record<string, unknown>> {
       const v = JSON.parse(await gh(home, ["pr", "list", "--repo", a.repo, "--author", "@me", "--state", "open", "--json", "number,title,url,headRefName,baseRefName,isCrossRepository,author", "--limit", "30"])) as unknown;
       return { prs: rows(v).map((p) => ({ number: Number(p.number), title: String(p.title ?? "").slice(0, 300), url: String(p.url ?? ""), branch: String(p.headRefName ?? ""), base: String(p.baseRefName ?? ""), fork: p.isCrossRepository === true, author: who(p.author) })) };
     }
+    case "deploys":
+      return { deploys: await deploysOf(a.repo, a.sha) };
+    case "revert":
+      return revertShipped({ cwd: a.cwd, sha: a.sha, toMain: !!a.toMain, title: a.title });
+    case "release":
+      return releaseDefault({ cwd: a.cwd, repo: a.repo, ...(a.tag ? { tag: a.tag } : {}) });
     case "default": {
       const b = (await gh(home, ["repo", "view", a.repo, "--json", "defaultBranchRef", "--jq", ".defaultBranchRef.name"]).catch(() => "")).trim();
       return { branch: b };

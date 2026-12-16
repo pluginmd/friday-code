@@ -93,7 +93,7 @@ export interface BridgeDeps {
   handle(sid: string, actor: CommandActor, cmd: Command): Promise<CommandResult>;
   me(): Promise<{ id: string; name: string }>;
   workspaceId: string;
-  startTool(sid: string, owner: { id: string; name: string }, p: { tool: EngineTool; cwd: string; mode: EngineMode; copy: boolean; project: string; model?: string; newLane?: string; lane?: string }): Promise<unknown>;
+  startTool(sid: string, owner: { id: string; name: string }, p: { tool: EngineTool; cwd: string; mode: EngineMode; copy: boolean; project: string; model?: string; newLane?: string; lane?: string; copyOf?: string; share?: boolean }): Promise<unknown>;
   pickTool(ownerId: string, task: string): Promise<EngineTool | null>;
   folder(p: string): Promise<{ dir: boolean; repo: boolean }>;
   /** An upload of the session's (a proof clip's GIF, for the side to post). */
@@ -288,9 +288,10 @@ export class ChannelBridge {
   }
 
   /**
-   * Changed from the side (Slack's Change): a new model or way of working restarts the lane's tool in place, on the same copy, as
-   * the app's model picker does; another tool is brought in on a lane of its own on the same code, told to carry the task on, and
-   * the thread follows it there, as a hand-off does (the first tool's work and history stay where they are).
+   * Changed from the side (Slack's Change): a new tool, model or way of working restarts the lane's tool in place, on the same copy,
+   * as the app's tool and model picker do (Arun, 2026-12-16: one agent per thread, its tool free to change). Another tool coming in
+   * is told what the one before it did with its next turn (handoff.ts toolTakeover). It was brought in on a lane of its own, which
+   * a one-agent thread refuses as a second writer.
    */
   async change(sid: string, to: { tool?: EngineTool; model?: string; mode?: EngineMode }): Promise<CommandResult & { agent?: string }> {
     const link = await this.link(sid);
@@ -301,22 +302,11 @@ export class ChannelBridge {
     const e = s.engines[link.lane];
     if (!e?.tool || !e.cwd) return { ok: false, error: "Nothing is running in this thread to change." };
     const mode = to.mode ?? e.mode;
-    if (!to.tool || to.tool === e.tool) {
-      await this.d.startTool(sid, me, { tool: e.tool, cwd: e.cwd, mode, copy: false, project: s.title, lane: link.lane, ...(to.model ?? e.model ? { model: (to.model ?? e.model)! } : {}) });
-      return { ok: true, seq: 0, agent: ENGINE_NAMES[e.tool] } as CommandResult & { agent: string };
-    }
-    const folder = e.copyOf ?? e.cwd;
-    const at = await this.d.folder(folder);
-    const name = ENGINE_NAMES[to.tool];
-    const before = new Set(s.lanes.map((l) => l.id));
-    const started = (await this.d.startTool(sid, me, { tool: to.tool, cwd: folder, mode, copy: at.repo, project: s.title, newLane: name, ...(to.model ? { model: to.model } : {}) })) as { lane?: string } | undefined;
-    const lane = started?.lane ?? (await this.d.store.state(sid)).lanes.find((l) => !before.has(l.id))?.id;
-    if (!lane) return { ok: false, error: `${name} didn't start.` };
-    const from = laneName(s, link.lane);
-    const sent = await this.d.handle(sid, { id: me.id, name: me.name, via: SIDE_NAME[link.side] }, { type: "instruct", text: `Carry on this thread's task from ${from}, from where it is. Read what ${from} did here first.`, lane, handoff: { fromLane: link.lane, reason: `Moved to ${name} from ${SIDE_NAME[link.side]}` } });
-    if (!sent.ok) return sent;
-    await this.save({ ...link, lane, lanes: [...new Set([...(link.lanes ?? [link.lane]), lane])] });
-    return { ok: true, seq: sent.seq, agent: name } as CommandResult & { agent: string };
+    const tool = to.tool ?? e.tool;
+    // Its model carries over only on the same tool: one tool's model isn't another's.
+    const model = to.model ?? (tool === e.tool ? e.model : undefined);
+    await this.d.startTool(sid, me, { tool, cwd: e.cwd, mode, copy: false, project: s.title, lane: link.lane, ...(model ? { model } : {}), ...(e.copyOf ? { copyOf: e.copyOf } : {}), ...(e.shared ? { share: true } : {}) });
+    return { ok: true, seq: 0, agent: ENGINE_NAMES[tool] } as CommandResult & { agent: string };
   }
 
   /** What was said on the side, to the thread: the person's word to its agent, or a teammate's suggestion. */

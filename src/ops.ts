@@ -29,6 +29,8 @@ export interface Snapshot {
   process: { rssMb: number; heapMb: number; lagMs: number; uptimeS: number };
 }
 
+const LAG_EVERY_MS = 2000;
+
 export class Ops {
   readonly startedAt = Date.now();
   private buckets = new Map<string, Map<number, number>>();
@@ -40,7 +42,8 @@ export class Ops {
   private lag = 0;
 
   constructor(private now: () => number = Date.now) {
-    // How late a timer that should fire every half second actually is: the plainest sign a process is overloaded.
+    // How late a timer that should fire every two seconds actually is: the plainest sign a process is overloaded. Every half second
+    // it woke an idle server 120 times a minute to find nothing (2026-12-13 bench/server-rest.ts); stalls it reports are over 3 s.
     let last = this.now();
     // The same wait on the process's own clock: on macOS it doesn't run while the computer sleeps, so a sleep reads as a long wall-clock
     // gap but a short one here. Only a gap on both is the server being held up; the diagnostics log called every sleep a stall
@@ -49,12 +52,12 @@ export class Ops {
     const t = setInterval(() => {
       const t2 = this.now();
       const up = performance.now();
-      this.lag = Math.max(0, Math.min(t2 - last, up - lastUp) - 500);
+      this.lag = Math.max(0, Math.min(t2 - last, up - lastUp) - LAG_EVERY_MS);
       // Seconds without a turn: every socket on this server went unanswered meanwhile, and a drop of all of them follows one.
       if (this.lag > 3000) console.warn(`[stall] the server was held up for ${(this.lag / 1000).toFixed(1)}s`);
       last = t2;
       lastUp = up;
-    }, 500);
+    }, LAG_EVERY_MS);
     t.unref?.();
   }
 

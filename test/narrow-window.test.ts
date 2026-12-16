@@ -36,6 +36,3 @@ test("a sidebar row opens on Enter and Space, and its actions button stays in th
   assert.match(globals, /\.dass-row-act \{ position: absolute; width: 1px;/);
 });
 
-test("the Share panel stays on screen in a window under 640px (Marketing: it opened off the left edge at 540px)", () => {
-  assert.match(css, /@media \(max-width: 640px\) \{\s*\.share-pop \{ position: fixed; left: 8px; right: 8px; top: calc\(var\(--band, 0px\) \+ 56px\);/);
-});

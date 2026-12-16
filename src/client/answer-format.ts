@@ -143,6 +143,27 @@ for (const w of "skip skipped pending flaky partial warn warning slow".split(" "
 /** A table cell that is only a status word ("passed", "failed"): the whole cell, so a sentence that mentions one is left alone. */
 export const statusOf = (text: string) => STATUS[text.trim().replace(/^[✅❌⚠️✓✗×]\s*/u, "").toLowerCase()] ?? null;
 
+/**
+ * One check an agent says it ran, as it writes them under "Checks": "npm run typecheck → passed", "REDIS_URL=… node --import tsx
+ * --test test/a.test.ts test/b.test.ts → passed (55/55)". Its name is the command without the environment and wrappers in front
+ * (the whole command stays as `cmd`, shown on hover), a test run named by its files; null for a line that isn't one.
+ */
+export function checkLineOf(text: string): { name: string; detail?: string; cmd: string; status: "good" | "bad" | "warn"; result: string } | null {
+  const m = /^(.{2,600}?)\s+(?:→|->|=>|—|–)\s+(\S+)(.*)$/u.exec(text.trim());
+  const status = m && statusOf(m[2]!.replace(/[.,;:]$/, ""));
+  if (!m || !status) return null;
+  const cmd = m[1]!.trim().replace(/^`(.*)`$/, "$1");
+  let run = cmd.replace(/^(?:[A-Z_][A-Z0-9_]*=\S*\s+)+/, "").replace(/^perl\s+-e\s+'[^']*'\s+/, "").replace(/^(?:[A-Z_][A-Z0-9_]*=\S*\s+)+/, "");
+  // A test runner given files: named by them ("brain-loop, crew-control"), not by the flags before them.
+  const files = run.match(/\S+\.(?:test|spec)\.[cm]?[jt]sx?\b/g);
+  const word = m[2]!.replace(/[.,;:]$/, "").toLowerCase();
+  const extra = m[3]!.trim().replace(/^\((.*)\)$/, "$1").replace(/^[,;:·-]\s*/, "");
+  const result = extra ? `${word} · ${extra}` : word;
+  if (!files?.length) return { name: run, cmd, status, result };
+  const detail = files.map((f) => f.split("/").pop()!.replace(/\.(?:test|spec)\.[cm]?[jt]sx?$/, "")).join(", ");
+  return { name: /\be2e\b|playwright|\.spec\./.test(run) ? "End-to-end" : "Unit tests", detail, cmd, status, result };
+}
+
 // The tree, as far as this pass needs it.
 type Node = { type: string; value?: string; tagName?: string; properties?: Record<string, unknown>; children?: Node[] };
 
@@ -196,6 +217,29 @@ function table(t: Node) {
     }
 }
 
+const span = (className: string, value: string, properties: Record<string, unknown> = {}): Node => ({ type: "element", tagName: "span", properties: { className: [className], ...properties }, children: [{ type: "text", value }] });
+
+/**
+ * A list of checks the agent ran, each "<command> → passed (55/55)": rows of a mark, the check's short name and its result, the
+ * whole command on hover. Long commands written out as bullets wrapped over three lines each (Arun, 2026-12-15: "this is visually
+ * bad ... this needs to be visually better"). Only when every item is one; true when it was.
+ */
+function checkList(ul: Node): boolean {
+  const items = elements(ul).filter((x) => is(x, "li"));
+  if (!items.length || items.length !== elements(ul).length) return false;
+  const checks = items.map((li) => checkLineOf(textOf(li)));
+  if (checks.some((x) => !x)) return false;
+  addClass(ul, "checks");
+  items.forEach((li, i) => {
+    const k = checks[i]!;
+    addClass(li, "check");
+    (li.properties ??= {}).dataStatus = k.status;
+    const body: Node = { type: "element", tagName: "span", properties: { className: ["check-body"], title: k.cmd }, children: [span(k.detail ? "check-name label" : "check-name", k.name), ...(k.detail ? [span("check-detail", k.detail)] : [])] };
+    li.children = [span("check-mark", "", { ariaHidden: "true" }), body, span("check-result", k.result, { title: k.result })];
+  });
+  return true;
+}
+
 /**
  * The pass over each block of an answer, after it is sanitised: tables learn which columns are figures, a plan's steps
  * get their titles, and notes and warnings become callouts. Classes and data attributes only; the elements stay the
@@ -207,6 +251,7 @@ export function rehypeAnswer() {
       for (const c of n.children ?? []) {
         if (c.type !== "element") continue;
         if (is(c, "table")) table(c);
+        else if (is(c, "ul") && checkList(c)) continue;
         else if (is(c, "ol") && top) {
           addClass(c, "steps");
           for (const li of elements(c).filter((x) => is(x, "li"))) {
@@ -420,4 +465,34 @@ export function rehypePicturePaths() {
     };
     walk(tree);
   };
+}
+
+/**
+ * A reply's "Checks:" lines (what a linked thread is asked to end with, groups.ts) as a list under one "Checks" label: one line each
+ * ran together into a single paragraph, the commands breaking mid-chip (Arun, 2026-12-15: "this visually needs to be fixed"). Lines in
+ * a code fence stay as they are.
+ */
+export function checksText(md: string): string {
+  if (!/^\s*Checks?:\s/im.test(md)) return md;
+  const lines = md.split("\n");
+  const out: string[] = [];
+  let fence = false;
+  let inRun = false;
+  for (const line of lines) {
+    if (/^\s*(?:```|~~~)/.test(line)) fence = !fence;
+    const m = !fence && /^\s*Checks?:\s+(.+)$/i.exec(line);
+    if (m) {
+      if (!inRun) {
+        if (out.length && out.at(-1)!.trim()) out.push("");
+        out.push("**Checks**", "");
+        inRun = true;
+      }
+      out.push(`- ${m[1]!.trim()}`);
+      continue;
+    }
+    if (inRun && line.trim()) out.push("");
+    inRun = false;
+    out.push(line);
+  }
+  return out.join("\n");
 }

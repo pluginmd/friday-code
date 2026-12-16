@@ -1,3 +1,10 @@
+import { workspaceParam } from "./workspace-model.js";
+import { laterRoutes, type LaterDeps } from "./routes/later.js";
+import { idleCompactRoutes } from "./routes/idle-compact.js";
+import { sideChatRoutes } from "./routes/side-chat.js";
+import { brainRoutes, type BrainDeps } from "./routes/brain.js";
+import { codeTasksNow, vscodeRoutes, type VscodeDeps } from "./routes/vscode.js";
+import { crossSite, json, JSON_MAX, readBody, readJson, str } from "./http-util.js";
 import { coauthorFile, coauthorOn, forgetCoauthor, FRIDAY_COAUTHOR } from "./coauthor.js";
 import { crewRulesOf, CREW_STATION_MAX, type CaptainPrefs, type CrewRules } from "./captain-prefs.js";
 import { editsOf } from "./thread-edits.js";
@@ -9,10 +16,6 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
 import { brotliCompress, constants as zlibConstants, gzip } from "node:zlib";
 import { vscodeToken } from "./runner/vscode.js";
-import { cleanFeed, isPageAction, type PaletteFeed } from "./vscode-palette.js";
-import { mergeTasks } from "./vscode-board.js";
-import { prRoute as prIdeRoute } from "./runner/pr-ide.js";
-import { ciCheckLog, ciFixText, ciOverview } from "./runner/ci-checks.js";
 import { fetchPreview, reachableAt, PREVIEW_FETCH_MS, previewHeadersFrom, previewLocation, previewEnded, previewOptions, previewStatus, previewTrouble, previewStatusLive, startPreview, stopPreview } from "./runner/preview.js";
 import { closeSaying, heartbeat } from "./heartbeat.js";
 import { PHONE_PAGE, phoneLog, phonePage } from "./phone-log.js";
@@ -32,17 +35,18 @@ import path from "node:path";
 import { EngineHub, projectAllowKey } from "./engine/hub.js";
 import { allowWith, alwaysOffer, entryFor } from "./command-allow.js";
 import { callHost, projectName } from "./runner/local-api.js";
-import { ADAPTERS } from "./runner/adapters.js";
-import { stackOp } from "./runner/stack-pr.js";
-import { serversOp } from "./runner/dev-servers.js";
+import { ADAPTERS, childEnv } from "./runner/adapters.js";
+import { execCli } from "./runner/spawn-cli.js";
 import { readLibrary } from "./runner/skill-library.js";
 import { BackdropStore, backdropsHttp } from "./backdrops.js";
 import { pointHttp } from "./point-lines.js";
 import { ARTIFACT_AGENT_TOOLS, ARTIFACT_NOTE, ArtifactStore, artifactTools, badBody, kindOf, mergeMeta, metaArgs } from "./artifacts.js";
 import { crewKnowledge, type CrewKnowledge } from "./crew-knowledge.js";
+import { crewTeach, type CrewTeach } from "./crew-teach.js";
+import { bindRuleAcceptor, crewSuggestions, LOCKED_FOR_RULES, SUGGEST_NOTE, type CrewSuggestions } from "./mate-suggestions.js";
 import { knowledgeDirs } from "./mate-knowledge.js";
 import { ensureBaseline as ensureMemoryBaseline, recordChange as keepMemoryChange } from "./mate-memory.js";
-import { dueHeld, heldKey, schedule, wakeUrgent, type CrewWork, type Held } from "./plan-scheduler.js";
+import { dueHeld, heldKey, mergeHeld, schedule, wakeUrgent, type CrewWork, type Held } from "./plan-scheduler.js";
 import { dayBrief, dayOf, dayTranscript, epochOf, homeKeep, laneDay, linesAdded, mergeMemory, parseRollover, plainSummary, rolloverAsk, rolloverDue, type RollRecord } from "./mate-rollover.js";
 import { mcpPrivateAllowed } from "./private-net.js";
 import { publicFetch } from "./agent/fetch-url.js";
@@ -68,10 +72,27 @@ import { appsLineFor, appToolGate, requestApp } from "./mate-apps-server.js";
 import { signedInPage } from "./mcp-signed-in-page.js";
 import { callConnectionTool, connectionTools, connectionToolList } from "./connection-tools.js";
 import { doneLine, overnightSince, timelineRow, type HeldLike, type Timeline } from "./crew-timeline.js";
-import { backOff, linearWithKey, lookOnce, sigOf, type LookDeps, type WakeSeen } from "./mate-wakes.js";
+import { appItems, backOff, linearWithKey, lookOnce, presetArgs, presetTool, sigOf, type LookDeps, type WakeSeen } from "./mate-wakes.js";
+import { itemsFrom, libraryOf, withPin, type LibraryItem } from "./mate-library.js";
+import { crewInitiative, INITIATIVE_NOTE, NEW_STATE as INITIATIVE_NEW, type CrewInitiative, type Inputs as InitiativeInputs, type State as InitiativeState } from "./mate-initiative.js";
+import { cleanInitiative, initiativeOf } from "./mate-initiative-words.js";
+import { readStore as readConnections } from "./runner/connections.js";
 import { startToolUpdates } from "./runner/tool-updates.js";
-import { joinCommand, joinScript, joinSshResult, logTailScript, SSH_HOST, sshConfigHosts } from "./local/add-computer.js";
-import { copyIncluded, githubSlug, statusOf as gitStatusOf, unpushedOf, worktreeChange } from "./runner/git.js";
+import { ComputerAdds, joinCommand, sshHostsFrom } from "./local/add-computer.js";
+import { machinesTool } from "./local/machines.js";
+import { copyIncluded, githubSlug, publish, statusOf as gitStatusOf, unpushedOf, worktreeChange } from "./runner/git.js";
+import { git as gitIn } from "./runner/git-exec.js";
+import { ThreadCombine, togetherBranch, workIn, type CombineThread } from "./thread-combine.js";
+import type { GroupWatch } from "./group-run.js";
+import { groupWatch } from "./group-wire.js";
+import { groupRoutes } from "./routes/group.js";
+import { workspaceRoute } from "./routes/workspace.js";
+import { cleanSplit, MAX_SPLIT, type CombineView, type SplitThread } from "./thread-split.js";
+import { resolveRun, toolNamed, toolOfModel, type ToolHere } from "./thread-run.js";
+import { accessAnswer, cleanOwnRules, cleanUnlocked } from "./crew-access.js";
+import { awayQuiets, delayFor, doneEveryFor, phoneItems, QUESTION_WAIT_MS, whenFor } from "./phone-timing.js";
+import { cleanRules, revokedTrust, selfRunMayAnswer, sendVerdict, suggestedRule, EXPIRE_MS, expiresAt, NOT_APPROVED_IN_TIME, migrate as migrateRules, parseRule, PHONE_UNDO_MS, phoneMayAlways, ruleFor, ruleSentence, rulesOf, sameRule, verdict, MAX_RULES, scopeOfPlace, type Rule } from "./mate-rules.js";
+import type { GoAhead } from "./guardrails.js";
 import { untrusted } from "./untrusted.js";
 import { reorder as reorderQueue, type IntakeNew } from "./line-intake.js";
 import { planFolderMove } from "./folder-move.js";
@@ -86,7 +107,7 @@ import { ops } from "./ops.js";
 import { WebSocket, WebSocketServer } from "ws";
 import { fetchIssue, fetchPr, issueRef, parseIssueUrl, parsePrLink, prRef } from "./github-issue.js";
 import { hookPayload, hookUrlOk, NotifyHooks, postHook } from "./notify-hook.js";
-import { cleanLater, isNightAt, laterDue, laterWantsAwake, LATER_MAX, MISSED_NOTE, STARTING_STUCK_MS, type LaterTask } from "./later.js";
+import { laterDue, laterWantsAwake, MISSED_NOTE, STARTING_STUCK_MS, type LaterTask } from "./later.js";
 import { LaterStore } from "./later-store.js";
 import { clipName, hasUiChange } from "./preview-check.js";
 import { changedFiles, changeSummary } from "./clip-summary.js";
@@ -95,19 +116,21 @@ import { tailOf, testCounts, testRunsIn } from "./test-proof.js";
 import { chainScope } from "./run-scope.js";
 import { settled } from "./verdict-read.js";
 import { askedToRecord, changeKey, recordDecision, recordModeOf, trivialChange, walkVideo, type RecordMode } from "./proof-offer.js";
+import { affectedTests } from "./affected-tests.js";
+import { heavySlot, learnedTimeoutSec, learnTook } from "./check-queue.js";
 import { checkNeed, EDIT_TOOL, editedAfter, treeKey } from "./check-need.js";
 import { checks as claimChecks } from "./claims.js";
 import { agentChecks, auditRows, blockingIssues, checkCounts, claimsIn, commandOf as shellOf, decide, DOCS_ONLY, fridayCheck, MAX_TRIES, parseReview, pickReviewer, reviewersOf, REVIEW_SYSTEM, reviewPrompt, sendBackText, type VerdictBody, type VerifyCheck, type VerifyStage } from "./verdict.js";
-import { landedRow, LANDED_MS, minutesFor, QUEUED_AHEAD_MS, sortLanded, TONIGHT_MS, type LandedRow, type Today } from "./today.js";
-import type { FoundSize } from "./found-work.js";
+import { QUEUED_AHEAD_MS } from "./today.js";
 /** The person's proof clips (client/proof-clips.ts): on at all; `auto`, recorded by Friday after work nobody watched (else only when asked). */
-type ProofClipsSetting = { on: boolean; auto: boolean; before: boolean; phone: boolean; pr: boolean; /** Friday checks finished runs by itself (verdict.ts): on unless turned off. */ verify: boolean; /** Who reviews a checked run: "auto" (another tool than the author's), a tool, or "off". */ review: string; /** A check walks the changed page in a browser (spec 19, walk.ts): on unless turned off. */ walks: boolean; /** And at a phone's width after a laptop's passes: on unless turned off. */ walkPhone: boolean; /** Recording (proof-offer.ts): offered after green checks (the default), made without asking, or never. */ record: RecordMode };
+type ProofClipsSetting = { on: boolean; auto: boolean; before: boolean; phone: boolean; pr: boolean; /** Friday checks finished runs by itself (verdict.ts): on unless turned off. */ verify: boolean; /** Who reviews a checked run: "auto" (another tool than the author's), a tool, or "off". */ review: string; /** The person chose the review setting (else it is the default, off, and a risky change is still reviewed). */ reviewSet?: boolean; /** A check walks the changed page in a browser (spec 19, walk.ts): on unless turned off. */ walks: boolean; /** And at a phone's width after a laptop's passes: on unless turned off. */ walkPhone: boolean; /** Recording (proof-offer.ts): offered after green checks (the default), made without asking, or never. */ record: RecordMode };
 /** How one session takes them: as Settings say, or its own word. */
 type ClipMode = "auto" | "ask" | "off";
-import type { FoundWork } from "./runner/found-work.js";
 import { AutomationStore, cleanAutomation, describeWhen, describeWho, dueAutomation, githubKeys, githubNews, githubRecent, GITHUB_LOOK_MS, pastSlots, promptFor as automationPrompt, flowInput, WAIT_FOR_COMPUTER_MS, type Automation, type AutomationEvent, type AutomationRun, type GithubLook } from "./automations.js";
 import { PHASE_WORD } from "./check-list.js";
 import { shipLoop, type ShipDeps, type ShipLoop } from "./ship-loop.js";
+import { shipRun, type ShipRun } from "./ship-run.js";
+import { cleanMode } from "./ship.js";
 import { authorToolOf, canWrite, cleanPrSettings, coalesce, parsePrCommand, permissionFor, prBrief, PrCommandStore, prReply, readOnly, toolFor, type PrComment as PrAskComment, type PrJob } from "./pr-commands.js";
 import { cleanPreflight, PREFLIGHT_TRY_N, runWords, type Preflight, type PreflightResult } from "./preflight.js";
 import { ProviderError, type LLM } from "./agent/llm.js";
@@ -128,8 +151,8 @@ import { errorHead } from "./error-head.js";
 export const OUT_OF_ALLOWANCE = /add credits|insufficient (credits|balance|quota)|credit balance|out of credits|quota exceeded|exceeded your (current )?quota|usage limit|allowance/i;
 let learnPausedUntil = 0;
 import { cliLlm } from "./builder-cli.js";
-import { NeedsYou, type NeedsDeps } from "./needs-you.js";
-import { AgentMesh } from "./agent-mesh.js";
+import { NeedsYou, type NeedsDeps, type ShipAskLike } from "./needs-you.js";
+import { AgentMesh, OUTAGE, staleWake } from "./agent-mesh.js";
 import { CHECK_SECONDS, checkVerdict, type RepoCheck } from "./agent-mesh.js";
 import { readSteps, steppedScript, withoutMarks, type CheckStep } from "./check-steps.js";
 import { Hubs, isHubLane } from "./hubs.js";
@@ -141,30 +164,32 @@ import { builtinBin, builtinTailnet, builtinWanted, setBuiltinWanted } from "./l
 import { placeAgent, remoteRun, type RemoteRun } from "./machine-dispatch.js";
 import type { MachineTool, SessionOptionsPatch } from "./types.js";
 import type { ToolOption, ToolWindow } from "./routing.js";
-import { breaches as ruleBreaches, breachText, draftRule, DRAFT_SYSTEM, globsOf, parseDraft, STANDING, type RuleCheck } from "./rules.js";
+import { breaches as ruleBreaches, breachText, draftRule, DRAFT_SYSTEM, parseDraft, STANDING, type RuleCheck } from "./rules.js";
 import { baselineOf, baselineSafe, commandKey, compare, failingTests, onlyPre, preNote, type Baseline } from "./baseline.js";
-import { answerable, AWAY_ANSWER, riskyChange, failedVerdicts, SWITCH_AFTER, switchNote, switchTask, DONE_DAILY_CAP, DONE_SYSTEM, doneInTask, doneNudge, doneRequest, parseDone, readRepoFacts, REPO_FACTS_SCRIPT, repoBriefText, splitWay, turnEvidence, wantsDone } from "./agentic.js";
-import { mayKeepGoing } from "./keep-going.js";
+import { answerable, AWAY_ANSWER, riskyChange, failedVerdicts, SWITCH_AFTER, switchNote, switchTask, DONE_DAILY_CAP, DONE_SYSTEM, doneInTask, doneJudgeWanted, doneNudge, doneRequest, parseDone, readRepoFacts, REPO_FACTS_SCRIPT, repoBriefText, splitWay, madeFolder, emptyMadeFolder, turnEvidence, wantsDone } from "./agentic.js";
+import { mayKeepGoing, saidKeepGoing } from "./keep-going.js";
 import { goalRequest as doneJudgeRequest, parseVerdict as doneJudgeVerdict } from "./goal.js";
 import { commandFailed, TEST_CMD } from "./receipt.js";
+import { narrowTestRun, TYPED, typeErrorsElsewhere, weakenedChecks } from "./proof-honesty.js";
+import { classesOf, touchesSecrets } from "./command-class.js";
 import { answerAsk, buildDive, DeepDives, DIVE_MODELS, diveBrief, newAskId, pageStale, writePage, type Dive, type DiveChanges, type DiveHost } from "./deep-dive.js";
-import { diveOf, questionById, startQuestion } from "./ask-code.js";
-import { writeCommitMessage } from "./commit-ask.js";
-import { askTerminal } from "./term-ask.js";
-import { freshAllDirty, readDirty, rememberDirty, type DirtyFiles } from "./vscode-dirty.js";
 import { detectStyle, plainMessage } from "./commit-text.js";
+import { swapDriver } from "./driver-swap.js";
+import { CHEAP_MODELS, checkRetriesSince, codeThread, driverLane, finishedTask, leadOf, writesHere } from "./orchestration.js";
+import { diffFiles, helperRoutes, helperRunner, LIVE_DIFF } from "./helpers.js";
 import { remembered, repoOfFolder, surfaceOf } from "./code-brain.js";
-import { AFTER_RUN_TRIES, BRIEF_BUDGET, BrainRegistry, clipText, correctionOf, extractLessons, pickBrief, repoKeyOf, repoNameOf, type BrainEntry, type BrainKind } from "./brain.js";
+import { AFTER_RUN_TRIES, BrainRegistry, clipText, correctionOf, extractLessons, pickBrief, repoKeyOf, type BrainEntry } from "./brain.js";
 import { MIN_TOOL_CALLS, transcriptOf } from "./decision-log.js";
 import { runawayIn, runawaySteer, runawayText } from "./runaway.js";
 import { briefWords, dailyBriefs, type CrewInput, type DailyBrief } from "./daily-brief.js";
 import { fromGh, fromGithubApi, rerequestReview, statusOf, type PrStatus } from "./github-status.js";
 import { prDetailFromGh, type PrDetail } from "./pr-detail.js";
 import { AutopilotStore, needsText, pilotBrief, reasonsFor, shouldStart, type PilotPr, type PilotPrRecord, type PilotReason } from "./autopilot.js";
-import { handBack, openSignIn as openScreenSignIn, pauseScreen, resumeScreen, screensIn, setScreenLanes, skipSignIn, takeScreen, type ScreenTell } from "./browser-screen.js";
+import { handBack, openSignIn as openScreenSignIn, pauseScreen, resumeScreen, screensIn, setPersonAway, setScreenLanes, skipSignIn, takeScreen, type ScreenTell } from "./browser-screen.js";
 import { browserDriver } from "./browser-driver.js";
-import { commitPaths, conflictsText, FRIDAY, fixMessage, fromPerson, MAX_CHECK_ROUNDS, MAX_CONFLICT_ROUNDS, prBranch, shepherdNext } from "./shepherd.js";
+import { commitPaths, conflictsText, FRIDAY, fixMessage, fromPerson, MAX_CHECK_ROUNDS, MAX_CONFLICT_ROUNDS, notRunEnd, prBranch, shepherdNext } from "./shepherd.js";
 import { checksText, type CheckFailure } from "./pr-checks.js";
+import { landedWatch, type LandedWatch } from "./landed-watch.js";
 import { feedbackText, fromWriter, unseen, type PrComment } from "./pr-feedback.js";
 import type { EventBody, ReviewFinding } from "./types.js";
 import { attentionIn, crewOf, finishedSeq, prOf, previewOf, rowFactsOf, sinceOf as stateSince, sortAttention, workingIn, type Attention, type Crew, type Preview, type RowFacts, type SessionPr, type Working } from "./attention.js";
@@ -200,28 +225,31 @@ import { parseComputerLink } from "./local/join.js";
 import { handOff } from "./hand-off-run.js";
 import { cantMove, cloneOn, cloneable, movedName, moveTask } from "./continue-on.js";
 import type { Packed, Unpacked } from "./runner/move.js";
-import { laneToWake, liveIn, reattachAll, reattachParams } from "./reattach.js";
+import { CUT_WINDOW_MS, lanesToReattach, laneToWake, liveIn, reattachAll, reattachParams, workWaiting } from "./reattach.js";
+import { jobsCutByRestart, jobsCutWords } from "./restart-continue.js";
 import { backBrief as backBriefOf, TeamLooks } from "./team-views.js";
 import { learnedFrom, learnedView, revisionOf, type Learned } from "./route-learning.js";
 import { burn, signInOf } from "./forecast.js";
 import { recordOf, RunLog } from "./run-log.js";
 import { moveAhead, type AheadDeps } from "./limit-ahead.js";
-import { planOf as taskPlan, taskRouting } from "./ide-routing-task.js";
-import { autoPick } from "./ide-routing.js";
+
+
 import { Strengths } from "./strengths.js";
 import { attachmentsIn, MAX_FOLDER_ARCHIVE, uploadsMayRun, UploadedFolders } from "./uploaded.js";
-import { findWork, listWork, namedIn, pathParam, serveWork, shownFile, siteIcon, workPath } from "./work-files.js";
+import { findWork, listWork, namedIn, namedPicture, pathParam, serveWork, shownFile, siteIcon, workPath } from "./work-files.js";
 import { cssThroughPass, FRAME_TTL_MS, frameDir, frameFile, inFrame, signFrame, verifyFrame } from "./work-frame.js";
 import type { PeerNote } from "./types.js";
 import { ago as agoOf, LocalPeers, LOOK_AT as SESSIONS_LOOKED_AT, MODE_RANK, newId, placeOf as placeOfSession, scheduleOf } from "./app-tools.js";
 import { genUiTool } from "./gen-ui.js";
 import { branchesAt, branchRef, cleanProject, isFolderProject, parseLsRemote, projectNote, repoAt, repoKey, repoName, resolveMember, type MemberRepo, type RoomProject } from "./room-project.js";
 import { backAt, backupText, offBackup, onBackup, backupOf, backupsOf, cleanBackups, checkInDue, checkInText, cleanCheckIn, describeCheckIn, keepRunState, MAX_CHECKINS, missedSlot, quietCheckIns, type CheckIn, cleanRoom, cleanTrust, cleanTeammate, FILES_RULE, MEMORY_FILE, MEMORY_MAX, memoryText, defaultFolder, makeFolder, MAX_ROOMS, MAX_TEAMMATES, MAX_THREADS, NEW_THREAD, onOwnModel, projectsOf, roomKeep, runsOnName, teammateNote, TeammateStore, worktreeHolding, type Room, type Teammate, type TeammateView } from "./teammates.js";
-import { limitHit, planLimitHit, policyFlagged } from "./limit-reset.js";
+import { limitHit, planLimitHit, policyFlagged, signedOut } from "./limit-reset.js";
 import { CONTINUE_AFTER_LIMIT, limitedTask, limitTargets, RESUME_NUDGE } from "./limit-handoff.js";
 import { freehandOf } from "./freehand.js";
 import { noteRunEnd, outOfUsageAnywhere } from "./limited.js";
 import { heldByPerson, runnableQueue } from "./held.js";
+import { retryAfterError, waitOutShortLimit } from "./recovery.js";
+import { Clock } from "./clock.js";
 import { hopBehind, mergeOrder, taskBranch } from "./agent-mesh.js";
 import { mkdir as mkdirAt, open as openAt, rename as renameAt, writeFile as writeFileAt } from "node:fs/promises";
 import { ownModelId } from "./own-model-id.js";
@@ -230,23 +258,27 @@ import { handoffBrief } from "./handoff.js";
 import { ENGINE_MODEL_INFO } from "./types.js";
 import { hubOf, type HubAgent } from "./agents-hub.js";
 import { subTasksOf, type SubTask } from "./sub-tasks.js";
+import { CHECK_CAP_MS, checkingNow, type CheckingNow } from "./checking-now.js";
 import { boardLanes, lanesSince, type SessionLanes } from "./board-lanes.js";
 import { distinctLook } from "./teammate-look.js";
 import { budgetPatch, clockIn, cleanRunBudget, CrewBudget, runOver, type RunBudget } from "./team-budget.js";
 import { findDuplicate, foldedWords, judgedSame, judgePrompt, workLine, type Dupe, type Work } from "./crew-dupes.js";
-import { cleanOvernight, offerFor, overnightMatch, ruleWords, UNDOABLE, undoText } from "./overnight.js";
-import { blockedOnPerson, movedSince, NUDGE_GAP_MS, QUIET_MS, saysGoalReached, selfRunAnswer, selfRunNote, selfRunNudge, sleepingOn, sleepMinutes, sleepThen, sleepWords, STALL_NUDGES, leadSaid } from "./team-selfrun.js";
+import { cleanOvernight, offerFor, overnightMatchAll, readAsk, ruleWords, UNDOABLE, undoText } from "./overnight.js";
+import { blockedOnPerson, keepsSleeping, MAX_NAPS, movedSince, NAPS_OVER, NUDGE_GAP_MS, QUIET_MS, saysGoalReached, selfRunAnswer, selfRunNote, selfRunNudge, sleepingOn, sleepMinutes, sleepThen, sleepWords, STALL_NUDGES, leadSaid } from "./team-selfrun.js";
 import { awayAnswer, awayNote, briefLine, briefWorthPosting, clockOf, endsOnQuestion, roomNews, runsIn, teamBrief as awayBrief, usageOf, type LaneRun, type Place } from "./team-away.js";
 import { boardBusy, sessionPr, verifiedAt } from "./session/projection.js";
 import { localSkillBriefs, localSkillText } from "./runner/skill-library.js";
-import { cleanWake, lookEvery, nextRun, paceWords, saysNoUpdate, wakeText, type WakeOn } from "./teammate-checkins.js";
-import { goAnswers, GO_FOR_MS, goalCheckText, goalDue, goalsNow, cleanGoal, cleanStep, MAX_GOALS, stepGoText, type Goal } from "./teammate-goals.js";
+import { cleanWake, endRun, isCheckIn, isWake, lookEvery, MAX_RETRIES, MAX_WAKES_PER_DAY, nextRun, paceWords, retryDepth, retryDue, retryText, routineBlocked, runVerdict, saysNoUpdate, startRun, tooSoon, wakeCapLifts, wakeCapped, wakeText, type WakeOn } from "./teammate-checkins.js";
+import { HAND_OVER_HEAD, handOverOf } from "./hand-over-words.js";
+import { goAnswers, GO_FOR_MS, goalCheckText, goalDue, goalsNow, goalsWorkedOn, cleanGoal, cleanStep, MAX_GOALS, noteTried, stepGoText, type Goal } from "./teammate-goals.js";
 import { goalCall, type GoalAnswer } from "./goal-tool.js";
 import type { MateNote } from "./engine/hub.js";
 import { visitKeep, visitNote, visitRefusal, visitStore, type Visit } from "./crew-code.js";
 import { decisionsOf, offeredStore, withDecisions } from "./decision-memory.js";
 import { crewCarry, type CrewCarry } from "./crew-carry.js";
 import type { MateRun, TeamAway } from "./teammates.js";
+import { accountName, accountText, accountToFallTo, LOOK_BACK_MS, mayGoBack, onOtherAccount, type AccountRow } from "./crew-accounts.js";
+import { hasAccounts, type AccountTool } from "./runner/accounts.js";
 import type { TeamBrief } from "./types.js";
 import { execFile as execFileCb, spawn as spawnChild } from "node:child_process";
 import { homedir as osHome, hostname, tmpdir as osTmp, totalmem } from "node:os";
@@ -264,7 +296,7 @@ import { validateSchedule } from "./agents.js";
 import { localEdition } from "./local-edition.js";
 import { OutsideAgents } from "./outside-agents.js";
 import { outsideCommand, outsideSetup } from "./local/outside-mcp.js";
-import { enterPage, hasKey, keyCookieHeader, keylessRoute, Tickets } from "./local/local-key.js";
+import { enterPage, hasKey, keyCookieHeader, keylessRoute, Tickets, vscodeRoute } from "./local/local-key.js";
 import { keptShown, readKept } from "./local/whats-new-keep.js";
 import { ChannelBridge } from "./channels/bridge.js";
 import { ChannelsConfig } from "./channels/config.js";
@@ -277,7 +309,7 @@ import { reposOf } from "./session-repos.js";
 import { hireAgent, letGo, type CaptainAgent, bigTask, ManagerStore, NEAR_LIMIT, recordText, askLane, askOfLane, cleanManager, enqueue, inQuiet, deleteChat, logged, newChat, openAsks, openChat, type Manager } from "./managers.js";
 import { managersRun, newSid } from "./managers-run.js";
 import { folderKey } from "./folder-key.js";
-import { cutOff } from "./ide-restore.js";
+
 import { parseWalk, settle, shouldRerun, WALK_BUDGET_MS, walkLabel, walkSendBack, walkSlug, walkYaml, frameName, type WalkResult, type WalkSpec, type WalkWidth } from "./walk.js";
 import { planWalk } from "./walk-plan.js";
 import { CrewHomeKeeper } from "./crew-home.js";
@@ -309,6 +341,26 @@ const TYPES: Record<string, string> = {
 const compressors = { br: promisify(brotliCompress), gzip: promisify(gzip) };
 const COMPRESSIBLE = /^(text\/|application\/(javascript|json)|image\/svg)/;
 const packed = new Map<string, Promise<{ out: Buffer; etag: string }>>();
+/**
+ * The most answers `packed` keeps. Its keys carry a file's time and, for the bare address's page, the host it was asked on: each
+ * new host, and each edit in development, added one for good (with a Brotli pass at quality 9 to make it). The least recently
+ * sent go first. Above what a server's own files take in both encodings (the client is about 2,000 files).
+ */
+const PACKED_MAX = 5000;
+/**
+ * A public file's bytes and its build-packed copy (`<file>.br`), by path, while the file is as `stat` says (time and size): a page
+ * load read style.css (1.2 MB) and looked for its packed copy on every request, a revalidation that answered "not modified" too.
+ */
+const fileBodies = new Map<string, { stamp: string; body: Promise<{ data: Buffer; br?: Buffer }> }>();
+function fileBody(file: string, stamp: string): Promise<{ data: Buffer; br?: Buffer }> {
+  const had = fileBodies.get(file);
+  if (had?.stamp === stamp) return had.body;
+  const body = Promise.all([readFile(file), readFile(`${file}.br`).catch(() => undefined)]).then(([data, br]) => (br ? { data, br } : { data }));
+  // A failed read isn't kept: the next request reads again.
+  body.catch(() => fileBodies.get(file)?.body === body && fileBodies.delete(file));
+  fileBodies.set(file, { stamp, body });
+  return body;
+}
 /** What a page's policy is made from besides the page (page-csp.ts): the host it was asked on and the preview origin, kept per response for serveStatic. */
 const pageSources = new WeakMap<http.ServerResponse, { host?: string; preview?: string }>();
 /**
@@ -338,12 +390,20 @@ export async function sendAsset(req: http.IncomingMessage, res: http.ServerRespo
   const enc = COMPRESSIBLE.test(type) && length > 1024 ? (/\bbr\b/.test(accept) ? "br" : /\bgzip\b/.test(accept) ? "gzip" : "") : "";
   const id = `${key}|${enc}`;
   let entry = packed.get(id);
-  if (!entry) {
+  if (entry) {
+    // Sent again: the newest in the map's order, so the least recently sent are the first let go.
+    packed.delete(id);
+    packed.set(id, entry);
+  } else {
     entry = (async () => {
       const out = enc === "br" && br ? Buffer.from(br.buffer, br.byteOffset, br.byteLength) : enc === "br" ? await compressors.br(raw(), { params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 9, [zlibConstants.BROTLI_PARAM_SIZE_HINT]: length } }) : enc === "gzip" ? await compressors.gzip(raw(), { level: 9 }) : raw();
       return { out, etag: `"${createHash("sha1").update(out).digest("base64url").slice(0, 22)}"` };
     })();
     packed.set(id, entry);
+    for (const old of packed.keys()) {
+      if (packed.size <= PACKED_MAX) break;
+      packed.delete(old);
+    }
   }
   const { out, etag } = await entry;
   const head = { "Content-Type": type, "Cache-Control": cache, ETag: etag, Vary: "Accept-Encoding", ...(enc ? { "Content-Encoding": enc } : {}) };
@@ -620,6 +680,8 @@ export async function createApp(o: AppOptions) {
   const closingOr = (where: string, e: unknown) => {
     if (!/Connection is closed/i.test(String(e))) console.error(where, e);
   };
+  /** The loops that start agent work on their own, in one place: never two of one tick at once, all stopped as the app closes (clock.ts). */
+  const clock = new Clock((name, e) => closingOr(`[${name}]`, e));
   // A review comment sent to an agent is answered when that agent's run ends having changed the file it was about.
   store.onRunEnded = (sid, lane) => {
     void (async () => {
@@ -646,6 +708,7 @@ export async function createApp(o: AppOptions) {
     void verifyRun(sid, lane).catch((e) => closingOr("[verify]", e));
     // A hub's task, or the main lane's conflict work for one (hubs.ts): the hub moves on.
     void hubs.onRunEnded(sid, lane).catch((e) => closingOr("[hub]", e));
+    void workspaceRoutes.ended(sid, lane).catch((e) => closingOr("[workspace]", e)); // spec 32: a linked thread done on another computer brings its work back
     // A question another agent asked this one, answered with what it said last (agent-mesh.ts).
     void mesh.onRunEnded(sid, lane).catch((e) => closingOr("[mesh]", e));
   };
@@ -702,6 +765,14 @@ export async function createApp(o: AppOptions) {
       })().catch((e) => console.error("[phone push]", e));
     }, 10_000).unref();
   };
+  /** The crew mate whose chat is this lane of this session: in the Team room by its own lane, in a room by the lane it has there. */
+  const mateOnLane = async (sid: string, lane: string): Promise<Teammate | undefined> => {
+    if (!teammates) return undefined;
+    const [list, team, rooms] = await Promise.all([teammates.list().catch(() => [] as Teammate[]), teammates.team().catch(() => null), teammates.rooms().catch(() => [])]);
+    if (sid === team) return list.find((t) => t.lane === lane);
+    const room = rooms.find((r) => r.sid === sid);
+    return room ? list.find((t) => room.lanes[t.id] === lane) : undefined;
+  };
   const phoneFor = (sid: string, ev: SessionEvent) => {
     if (!phonePush?.on || !o.local) return;
     const me = o.local.user.id;
@@ -721,20 +792,29 @@ export async function createApp(o: AppOptions) {
         const said = events.findLast((e) => e.seq < ev.seq && (e.lane ?? MAIN_LANE) === (ev.lane ?? MAIN_LANE) && e.body.type === "agent.message" && e.body.text.trim());
         const text = said?.body.type === "agent.message" ? said.body.text : "";
         if (saysNoUpdate(text)) return;
-        await doneBatch?.add({ who: lane || state.title || "Friday", what: doneLine(text), sid, ...(ev.lane && ev.lane !== MAIN_LANE ? { lane: ev.lane } : {}), once: `${sid}:${ev.seq}` });
+        // A crew mate's finished work goes only if its page's switch says so (phone-timing.ts doneEveryFor); other sessions follow Settings.
+        const mate = teammates && ev.lane && ev.lane !== MAIN_LANE ? await mateOnLane(sid, ev.lane) : undefined;
+        await doneBatch?.add({ who: lane || state.title || "Friday", what: doneLine(text), sid, ...(ev.lane && ev.lane !== MAIN_LANE ? { lane: ev.lane } : {}), once: `${sid}:${ev.seq}` }, mate ? doneEveryFor(mate, await doneEvery()) : undefined);
       })().catch((e) => console.error("[phone push]", e));
     }
-    if (phonePending.has(sid)) return;
+    // What reaches the phone, and when (phone-timing.ts; spec 28): a failure at once, a waiting question after three minutes and only if
+    // it hasn't been seen on the computer by then, a finished task never on its own, and nothing while Away.
+    const when = whenFor(ev.body.type, ev.body.type === "run.ended" ? ev.body.outcome : undefined);
+    if (!when) return;
+    const key = `${sid}:${when}`;
+    if (phonePending.has(key)) return;
     phonePending.set(
-      sid,
+      key,
       setTimeout(() => {
-        phonePending.delete(sid);
+        phonePending.delete(key);
         void (async () => {
-          const [state, on] = await Promise.all([store.state(sid), store.presence(sid)]);
-          if (here(on) || !state.members[me]) return;
-          await phonePush.notify(attentionIn(state, me));
+          const [state, on, away, crewSids] = await Promise.all([store.state(sid), store.presence(sid), teammates ? teammates.away().catch(() => null) : null, teammates ? teammates.sessions().catch(() => [] as string[]) : Promise.resolve([] as string[])]);
+          if (!state.members[me]) return;
+          // Away quiets the crew's own places; a coding session the person runs themselves still reaches the phone (N-020).
+          const items = phoneItems(attentionIn(state, me), when, { seen: here(on), away: awayQuiets(away, crewSids.includes(sid)) });
+          if (items.length) await phonePush.notify(items);
         })().catch((e) => console.error("[phone push]", e));
-      }, 1500).unref(),
+      }, delayFor(when, Number(process.env.FRIDAY_PHONE_WAIT_MS) || QUESTION_WAIT_MS)).unref(),
     );
   };
   // Signed at the version its link has now, so "Replace link" also stops an owner link someone copied (admit). An owner's is the editor link's.
@@ -764,6 +844,7 @@ export async function createApp(o: AppOptions) {
     return freehandOf(st.options, ownerId ? await freehandDefaultOf(ownerId) : false);
   };
 
+  const MATE_LOOP_STEERS = 3;
   const guardRunaway = async (sid: string, lane: string) => {
     // Freehand: a loop is the tool's own to get out of; Friday neither steers it nor pauses it (freehand.ts).
     if (await freehandAt(sid)) return;
@@ -782,12 +863,15 @@ export async function createApp(o: AppOptions) {
     // times…": "get rid of this too because it is getting in the way"): each loop is another word, the third and on to set that part
     // aside and go on with the rest. A person's own agent is paused if it loops again after its one word; refusals hand either back.
     const steers = Number((await redis.get(`${key}:steers`)) ?? 0);
-    if (mate ? loop.kind !== "refused" : !steered) {
+    // A crew mate gets a word a loop, three at most a run (spec 31 F1: the crew's loop steer had no cap); then the stop below, once.
+    if (mate ? loop.kind !== "refused" && steers < MATE_LOOP_STEERS : !steered) {
       // Being told right now: a step that lands meanwhile waits for the next look.
       if (!(await redis.set(`${key}:lock`, "1", "EX", 30, "NX"))) return;
       try {
         const said = await store.append(sid, { id: "friday", name: "Friday", kind: "system" }, { type: "instruction", text: runawaySteer(loop, steers), interrupt: mate && steers >= 2 }, { lane });
         if (!said.ok) return;
+        // Kept on its goal as tried, so the goal's next check takes another way (crew log audit, 2026-12-16).
+        if (mate && loop.kind !== "refused") await goalLooped(sid, lane, `${loop.command.replace(/\s+/g, " ").slice(0, 140)} (went round ${loop.times} times)`).catch(() => undefined);
         await redis.set(key, String(said.seq), "EX", 86_400);
         await redis.set(`${key}:steers`, String(steers + 1), "EX", 86_400);
         void bus.wake(sid, lane);
@@ -823,6 +907,8 @@ export async function createApp(o: AppOptions) {
   // A crew mate's browsing shows as its own screen beside its chat (browser-screen.ts; Arun, 2026-11-30, the crew powers: "4 · A
   // screen you can watch"): in the Crew room, a room or a thread. A Code session's agents keep the Browser panel.
   setScreenLanes(async (sid, lane) => !!(await store.state(sid).catch(() => null))?.options.team && (await mateLane(sid, lane)));
+  // A hand-over that comes up while the person is away is parked for the morning (browser-screen.ts askSignIn).
+  setPersonAway(async () => !!(await teammates?.away().catch(() => null)));
   /** When each lane was last looked at for a loop, so a check on every step stays cheap (a failed command is always looked at). */
   const loopLooked = new Map<string, number>();
 
@@ -847,15 +933,61 @@ export async function createApp(o: AppOptions) {
   };
   /**
    * A teammate's go-ahead (guardrails.ts; Arun, 2026-11-03). Away, it is answered at once: the teammate skips that step, keeps a
-   * message as a draft, notes it for the morning brief and carries on ("Skip it, carry on"). Asked in work nobody started by
-   * writing (a check-in, a wake, another teammate), it waits half an hour, then counts as a no: silence is never a yes. Asked in
-   * a turn the person started, it waits for them. Three no's in a row on one teammate stop its task (Hermes' and Codex's breaker).
+   * message as a draft, notes it for the morning brief and carries on ("Skip it, carry on"). Otherwise it waits half an hour from
+   * when it was asked, in a chat or in work nobody started by writing (a check-in, a wake, another teammate), then counts as a no
+   * for that step only: silence is never a yes, and never a stop either. Three no's in a row from the person on one teammate stop
+   * its task (Hermes' and Codex's breaker).
    */
   const goAheads = new Map<string, { sid: string; lane: string; timer?: ReturnType<typeof setTimeout> }>();
   const goAheadNos = new Map<string, number>();
   const AWAY_SKIP = "The person is away, so this waits for them: don't do it now. If it was a message, keep it as a draft in your folder. Note what you skipped, and why, for their morning brief, then carry on with the rest of your work.";
-  const NOBODY_ANSWERED = "Nobody answered in half an hour, so the answer is no for now: don't do it. Note what you would have done, and why, for the person's brief, then carry on with the rest.";
+  /** On Full access, what its rules don't allow (crew-access.ts): declined as Friday, never asked. */
+  const FULL_NO = "You're on Full access and your rules don't allow this, so Friday declined it: don't do it. Carry on with the rest of the task another way if you can, and say in one line what you left out and why.";
+  const CHECKS_NO = "You're on Full access, and you merge only when the pull request's checks pass: they aren't all passing yet, so Friday declined the merge. Fix what fails (gh pr checks, the CI logs), push, and merge once they are green; if they are still running, set a wake for when they finish.";
+  /** Whether the pull request a merge names has every check passing, read with gh in the mate's own folder. No checks, or no answer: not passing. */
+  const prChecksPass = async (sid: string, lane: string, items: readonly string[]): Promise<boolean> => {
+    const cwd = (await store.state(sid).catch(() => null))?.engines[lane]?.cwd;
+    const m = items.join(" ").match(/\bgh\s+pr\s+merge\s+([^\s;&|]+)?((?:\s+(?:-R|--repo)\s+[^\s;&|]+)?)/);
+    if (!cwd || !m) return false;
+    const ref = m[1] && !m[1].startsWith("-") ? [m[1]] : [];
+    const repo = m[2]?.trim().split(/\s+/) ?? [];
+    const rows = await prChecks([...ref, ...repo.filter(Boolean)], cwd).catch(() => []);
+    return rows.length > 0 && rows.every((x) => x.bucket === "pass" || x.bucket === "skipping");
+  };
+  /** A pull request's checks as gh says them (`gh pr checks … --json name,bucket`): the merge gate above and a mate's "checks" wake read them. */
+  const prChecks = async (args: string[], cwd?: string): Promise<{ name: string; bucket: string }[]> => {
+    const r = await execCli("gh", ["pr", "checks", ...args, "--json", "name,bucket"], { ...(cwd ? { cwd } : {}), env: childEnv(), timeoutMs: 15_000 }).catch(() => null);
+    try {
+      const rows = JSON.parse(r?.stdout ?? "") as { name?: string; bucket?: string }[];
+      return Array.isArray(rows) ? rows.map((x) => ({ name: String(x.name ?? ""), bucket: String(x.bucket ?? "") })) : [];
+    } catch {
+      // No checks yet ("no checks reported"), or gh couldn't answer: nothing to read.
+      if (/no checks reported/i.test(`${r?.stderr ?? ""}${r?.stdout ?? ""}`)) return [];
+      throw new Error((r?.stderr || "gh couldn't read the pull request's checks.").split("\n")[0]!.slice(0, 200));
+    }
+  };
   const answerGoAhead = (sid: string, lane: string, id: string, text: string) => store.append(sid, FRIDAY, { type: "instruction", text, interrupt: false, approval: { id, approve: false } }, { lane });
+  /**
+   * A person's own agent asking in Manual mode while they are Away (agent gaps, 2026-12-12: an ask sat all night). Looked at every
+   * quarter hour while it waits: Away, a command that only looks around, runs checks or builds goes ahead; anything else is a no
+   * for now, the agent told to note it for when they're back and carry on with the rest. Never while they are here.
+   */
+  const AWAY_HOLD = "The person is away, so this waits for them: don't run it now. Note what you wanted to run, and why, so they see it when they're back, then carry on with the rest of the task another way if you can.";
+  const AWAY_GO = "The person is away; this only looks around, runs checks or builds, so Friday allowed it: go ahead.";
+  const awayAsk = (sid: string, ev: SessionEvent, wait = Number(process.env.FRIDAY_AWAY_ASK_MS) || 15 * 60_000): void => {
+    if (ev.body.type !== "engine.approval" || !teammates) return;
+    const { id, items } = ev.body;
+    const lane = ev.lane ?? MAIN_LANE;
+    const look = () =>
+      void (async () => {
+        const st = await store.state(sid).catch(() => null);
+        if (!st || st.approvals[lane]?.id !== id) return;
+        if (st.options.team || !(await teammates!.away())) return void setTimeout(look, wait).unref?.();
+        const safe = items.length > 0 && items.every((i) => !touchesSecrets(i) && !/(?:^|[\s/"'])\.env(?:\.[\w.-]+)?(?:["'\s]|$)|secret|credential|token/i.test(i) && classesOf(i).every((c) => c === "read" || c === "checks" || c === "build"));
+        await store.append(sid, FRIDAY, { type: "instruction", text: safe ? AWAY_GO : AWAY_HOLD, interrupt: false, approval: { id, approve: safe } }, { lane });
+      })().catch((e) => console.error("[away-ask]", e));
+    setTimeout(look, wait).unref?.();
+  };
   const crewGoAhead = async (sid: string, ev: SessionEvent) => {
     if (ev.body.type !== "engine.approval" || !teammates) return;
     const lane = ev.lane ?? MAIN_LANE;
@@ -863,18 +995,22 @@ export async function createApp(o: AppOptions) {
     goAheads.set(id, { sid, lane });
     // Away: what the mate may still do overnight (its overnight trust, or a standing trust) goes ahead; the rest is a draft.
     if (await teammates.away()) return void ((await overnightAnswer(sid, ev).catch((e) => (console.error("[overnight]", e), false))) || (await answerGoAhead(sid, lane, id, AWAY_SKIP)));
-    const events = await store.events(sid);
-    const started = events.findLast((e) => (e.lane ?? MAIN_LANE) === lane && e.body.type === "run.started");
-    const sb = started?.body;
-    const cause = sb?.type === "run.started" ? events.find((e) => e.seq === sb.causedBy) : undefined;
-    if (cause?.actor.kind === "human") return;
+    // Every card expires half an hour after it was asked and says so, with Ask again; the mate skips that step and does the rest.
+    // One from a chat used to wait for good and held the whole task (crew audit, 2026-12-16). Counted from the card's time in the
+    // log, so after a restart (which calls this again for each open card) it goes off when it was due: at once if that has passed.
+    const wait = Number(process.env.FRIDAY_GOAHEAD_EXPIRE_MS) || EXPIRE_MS;
+    // When it was asked: a card read back from the log at startup has its time; one just appended (store.onAppended) is now.
+    const asked = typeof ev.ts === "number" ? ev.ts : Date.now();
+    if (closing) return;
     const timer = setTimeout(() => {
       void (async () => {
         goAheads.delete(id);
         const st = await store.state(sid).catch(() => null);
-        if (st?.approvals[lane]?.id === id) await answerGoAhead(sid, lane, id, NOBODY_ANSWERED);
+        if (st?.approvals[lane]?.id !== id) return;
+        await store.append(sid, FRIDAY, { type: "goahead.expired", id, after: wait }, { lane });
+        await answerGoAhead(sid, lane, id, NOT_APPROVED_IN_TIME);
       })().catch((e) => console.error("[go-ahead]", e));
-    }, 30 * 60_000);
+    }, Math.max(0, expiresAt(asked, wait) - Date.now()));
     timer.unref?.();
     goAheads.set(id, { sid, lane, timer });
   };
@@ -966,6 +1102,7 @@ export async function createApp(o: AppOptions) {
   let teamHear: ((sid: string, ev: SessionEvent) => void) | null = null;
   /** Code and Crew, connected, hearing every session (crew-code.ts, crew-carry.ts): set below, with the teammates. */
   let crewCodeHear: ((sid: string, ev: SessionEvent) => void) | null = null;
+  let groups: GroupWatch | null = null;
   /** "Keep this going" on this computer (crew-carry.ts), set below with the teammates. */
   let carry: CrewCarry | null = null;
   /** The team's workflows (team-workflows.ts), once the teammates are: their runs follow their boards. */
@@ -1018,6 +1155,7 @@ export async function createApp(o: AppOptions) {
     if (usage && ev.body.type === "run.ended" && ev.body.outcome === "done" && ev.actor.kind === "agent") void usage.once("first_turn").catch(() => {});
     teamHear?.(sid, ev as SessionEvent);
     crewCodeHear?.(sid, ev as SessionEvent);
+    groups?.hear(sid, ev);
     // A person's correction that reads as a standing rule: offered as one (rules.ts).
     if (o.decisionLog && ev.body.type === "instruction" && ev.actor.kind === "human") void offerRule(sid, ev).catch((e) => closingOr("[rules]", e));
     workflows?.hear(sid, ev as SessionEvent);
@@ -1063,7 +1201,11 @@ export async function createApp(o: AppOptions) {
     // A teammate's go-ahead (guardrails.ts): skipped at once while the person is away, given up after a while when no one is
     // watching, and three no's in a row stop the task.
     if (ev.body.type === "engine.approval" && ev.body.guard) void crewGoAhead(sid, ev as SessionEvent).catch((e) => console.error("[go-ahead]", e));
+    else if (ev.body.type === "engine.approval" && ev.body.scope === "commands") awayAsk(sid, ev as SessionEvent);
     if (ev.body.type === "instruction" && ev.body.approval && goAheads.has(ev.body.approval.id)) void goAheadAnswered(sid, ev as SessionEvent).catch((e) => console.error("[go-ahead]", e));
+    // The person wrote in a room's shared thread: a crew mate there waiting on their answer (wake_me_when `person`) hears it. A
+    // moment later, so a copy of the message handed to that mate itself (which is its wake already) is counted first.
+    if (ev.body.type === "instruction" && ev.actor.kind === "human" && (ev.lane ?? MAIN_LANE) === MAIN_LANE && !ev.body.approval) setTimeout(() => void mesh.wakeOnPerson(sid, ev.seq).catch((e) => console.error("[wake]", e)), 1_500).unref?.();
     // A message handed to a turn waiting on one of Friday's own tools: the tool gives way, so the agent reads it now (agent-mesh giveWay).
     if (ev.body.type === "instructions.delivered" && ev.body.steer) mesh.giveWay(sid, ev.lane ?? MAIN_LANE);
     // A board task settled: what its tool is good at learns from it (strengths.ts).
@@ -1438,19 +1580,21 @@ export async function createApp(o: AppOptions) {
    */
   /** A coding tool's fast, affordable model, for Friday's own small jobs (lessons, suggestions, plans); none where it has no such pick. */
   const cheapModel = (tool: EngineTool): string | undefined => (tool === "claude" ? "haiku" : tool === "codex" ? "gpt-6-luna" : undefined);
+  /**
+   * One lean question to the person's own coding tool on their computer, on `model` (its fast one when none is given): answered
+   * from its prompt alone, not paying for the tool's whole kit (2026-11-25: "optimized for cost").
+   */
+  const toolAsk = async (owner: string, tool: EngineTool, q: { system: string; prompt: string }, model = cheapModel(tool)): Promise<{ text: string }> => {
+    const params = { tool, system: q.system, prompt: q.prompt, lean: true, ...(model ? { model } : {}) };
+    return (await callHost("ask", params, { serverUrl: selfUrl, user: { id: owner, name: "" }, runners: localRunners })) as { text: string };
+  };
   async function learnerFor(state: SessionState, lane: string): Promise<{ llm: LLM; model?: string } | null> {
     if (isOwnModel(state.options.model)) return { llm, model: state.options.model };
     const tool = state.engines[lane]?.tool;
     if (!tool) return null;
     const owner = state.ownerId;
-    return {
-      llm: cliLlm(async (q) => {
-        // A lesson read from a run is a small job: the tool's fast model, not whatever the account runs by default (2026-10-31: usage),
-        // and lean, answered from its prompt alone, not paying for the tool's whole kit (2026-11-25: "optimized for cost").
-        const params = { tool, system: q.system, prompt: q.prompt, lean: true, ...(cheapModel(tool) ? { model: cheapModel(tool) } : {}) };
-        return (await callHost("ask", params, { serverUrl: selfUrl, user: { id: owner, name: "" }, runners: localRunners })) as { text: string };
-      }),
-    };
+    // A lesson read from a run is a small job: the tool's fast model, not whatever the account runs by default (2026-10-31: usage).
+    return { llm: cliLlm((q) => toolAsk(owner, tool, q)) };
   }
 
   /**
@@ -1460,7 +1604,7 @@ export async function createApp(o: AppOptions) {
    * date is retired; and a mistake back again after agents were told is offered as a check, here in the session.
    */
   /** Which side a session is on: the page tells the server every Code chat (/api/vscode/tasks) and the sids are kept, so a restart or the hundredth chat is still Code's. */
-  const surfaceFor = async (sid: string) => (surfaceOf(codeTasks, sid) === "code" || (await redis.sismember(`${o.prefix}code-sids`, sid).catch(() => 0)) ? "code" : "agents") as "code" | "agents";
+  const surfaceFor = async (sid: string) => (surfaceOf(codeTasksNow(), sid) === "code" || (await redis.sismember(`${o.prefix}code-sids`, sid).catch(() => 0)) ? "code" : "agents") as "code" | "agents";
   async function learnFromRun(sid: string, lane: string): Promise<void> {
     const [state, events] = await Promise.all([store.state(sid), store.events(sid)]);
     const ws = workspaceOf(state);
@@ -1469,7 +1613,11 @@ export async function createApp(o: AppOptions) {
     if (!(await brain.enabled())) return;
     const onLane = (e: SessionEvent) => (e.lane ?? MAIN_LANE) === lane;
     const end = events.findLast((e) => onLane(e) && e.body.type === "run.ended");
-    if (!end || end.body.type !== "run.ended" || end.body.outcome !== "done") return;
+    if (!end || end.body.type !== "run.ended" || end.body.cut) return;
+    // A run that failed after real work is read too, for its dead ends (agent gaps, 2026-12-12: forty minutes on an approach that
+    // couldn't work, then the next agent tried it again); never one stopped by its tool's limits, sign-in or an outage.
+    const failedWork = end.body.outcome === "error" && !limitHit(end.body.error, end.ts) && !OUTAGE.test(end.body.error ?? "") && !signedOut(end.body.error);
+    if (end.body.outcome !== "done" && !failedWork) return;
     const before = events.findLast((e) => e.seq < end.seq && onLane(e) && e.body.type === "run.ended");
     // A Captain's own turns: what it learns it says (Learned:) and keeps itself (managers-run.ts learn), so none is read for it here.
     if (state.options.manager) return;
@@ -1483,7 +1631,7 @@ export async function createApp(o: AppOptions) {
     const causedBy = started?.body.type === "run.started" ? started.body.causedBy : undefined;
     const cause = causedBy === undefined ? undefined : events.find((e) => e.seq === causedBy);
     const byFriday = cause?.actor.kind === "system";
-    if ((!began && (tools < MIN_TOOL_CALLS || (byFriday && tools < MIN_TOOL_CALLS * 2))) || !text.trim()) return;
+    if ((!began && (tools < MIN_TOOL_CALLS || ((byFriday || failedWork) && tools < MIN_TOOL_CALLS * 2))) || !text.trim()) return;
     // On the person's own model, a short run that began only with their next message isn't read: on his 8k llama.cpp model each
     // reading took 25 to 50 seconds and 1-2k tokens after every turn, holding the server's one slot while the next step waited
     // (Arun, 2026-12-04: "improve local model stability and performance"). A failed check or work sent back is still read.
@@ -1626,14 +1774,15 @@ export async function createApp(o: AppOptions) {
    * couldn't be set up is tried again after an hour.
    */
   const baseRuns = new Map<string, Promise<Baseline | null>>();
-  async function baselineFor(sid: string, lane: string, command: string): Promise<Baseline | null> {
+  async function baselineFor(sid: string, lane: string, command: string, ref?: string): Promise<Baseline | null> {
     if (!mesh.repo) return null;
     const state = await store.state(sid);
     const repo = await repoFor(sid, lane, state);
     if (!repo) return null;
     const events = await store.events(sid);
     const diff = events.findLast((e) => (e.lane ?? MAIN_LANE) === lane && e.body.type === "agent.diff");
-    const base = diff?.body.type === "agent.diff" ? diff.body.base : "";
+    // A commit given (a split's shared starting point, warmed as it starts), else where this lane's copy started.
+    const base = ref ?? (diff?.body.type === "agent.diff" ? diff.body.base : "");
     if (!/^[0-9a-f]{7,40}$/i.test(base)) return null;
     let tree = "";
     try {
@@ -1736,9 +1885,44 @@ export async function createApp(o: AppOptions) {
       const out = await mesh.repo!(sid, lane, { op: "read", path: file, raw: true } as RepoCall).catch(() => null);
       return out && !readFailed(out) ? out : null;
     };
+    // The project's own word first (.friday/checks.json: {"tests": "make test", "types": "…"}), for what Friday can't tell.
+    const set = await read(".friday/checks.json");
+    if (set) {
+      try {
+        const v = (JSON.parse(set) as Record<string, unknown>)[kind];
+        if (typeof v === "string" && v.trim()) return v.trim();
+      } catch {
+        // Not JSON: read as if it weren't there.
+      }
+    }
     const tree = (await mesh.repo(sid, lane, { op: "tree", path: "" } as RepoCall).catch(() => "")) ?? "";
-    const top = new Set(tree.split("\n").map((l) => l.trim().replace(/^\.\//, "")).filter((l) => l && !l.includes("/")));
-    return commandFor(kind, await read("package.json"), (f) => top.has(f));
+    const top = new Set(tree.split("\n").map((l) => l.trim().replace(/^\.\//, "").replace(/\/$/, "")).filter((l) => l && !l.includes("/")));
+    const lines = tree.split("\n").map((l) => l.trim().replace(/^\.\//, ""));
+    // A file at the top, a deeper file, or a folder (as listed itself or by what is in it).
+    const has = (f: string) => top.has(f) || lines.some((l) => l === f || l === `${f}/` || l.startsWith(`${f}/`));
+    const found = commandFor(kind, await read("package.json"), has);
+    if (found || kind !== "tests" || !top.has("Makefile")) return found;
+    // A Makefile with a test target.
+    return /^test\s*:/m.test((await read("Makefile")) ?? "") ? "make test" : "";
+  }
+  /** The tests `files` touch in the lane's folder, as one command (affected-tests.ts), or null for the whole suite. */
+  async function affectedFor(sid: string, lane: string, files: string[]): Promise<string | null> {
+    if (!mesh.repo) return null;
+    const command = await projectCommand(sid, lane, "tests");
+    if (!command) return null;
+    const read = async (file: string) => {
+      const out = await mesh.repo!(sid, lane, { op: "read", path: file, raw: true } as RepoCall).catch(() => null);
+      return out && !readFailed(out) ? out : null;
+    };
+    let own: string | undefined;
+    try {
+      const v = (JSON.parse((await read(".friday/checks.json")) ?? "{}") as Record<string, unknown>).testsAffected;
+      if (typeof v === "string" && v.trim()) own = v.trim();
+    } catch {
+      // Not JSON: as if it weren't there.
+    }
+    const tree = ((await mesh.repo(sid, lane, { op: "tree", path: "" } as RepoCall).catch(() => "")) ?? "").split("\n").map((l) => l.trim().replace(/^\.\//, "")).filter(Boolean);
+    return affectedTests({ command, files, tree, pkg: await read("package.json"), ...(own ? { own } : {}) });
   }
   /** One test command Friday ran, as a test proof's line: its counts, the tests that failed, the end of its output. */
   const testRunOf = (command: string, out: string, ok: boolean) => {
@@ -1815,7 +1999,8 @@ export async function createApp(o: AppOptions) {
 
   /**
    * Whether Friday checks a session's finished runs by itself (verdict.ts; Arun, 2026-12-02: "build it into my build"): a coding
-   * session (the Agents side or an IDE chat, not Crew or Work), whose owner hasn't turned it off in Settings. On by default.
+   * session (the Agents side or an IDE chat, not Crew or Work), whose owner turned it on. Off by default since 2026-12-15: linked
+   * threads get one big check when they are brought together (thread-combine.ts), not one per turn.
    */
   async function verifyOn(sid: string): Promise<boolean> {
     if (!o.local) return false;
@@ -1883,16 +2068,22 @@ export async function createApp(o: AppOptions) {
     // Its own run of a kind counts only when it edited nothing after it: else it is of a tree it didn't leave, and Friday runs it.
     for (let i = agent.length - 1; i >= 0; i--) if (editedAfter(calls, agent[i]!.kind)) agent.splice(i, 1);
     const tree = treeKey(scope.own);
+    const hasTests = agent.some((a) => a.kind === "tests") || !!(await projectCommand(sid, lane, "tests").catch(() => ""));
+    const weakened = weakenedChecks(scope.own);
     const treeAt = `${o.prefix}verified-tree:${sid}:${lane}`;
     const need = checkNeed({
       files: scope.own,
       claims: claims.map((c) => c.kind),
       tree,
       ...(chained ? {} : { passedTree: (await redis.get(treeAt).catch(() => null)) ?? undefined }),
-      hasTests: agent.some((a) => a.kind === "tests") || !!(await projectCommand(sid, lane, "tests").catch(() => "")),
+      hasTests,
+      hasTypes: scope.own.some((f) => TYPED.test(f.path)) && !!(await projectCommand(sid, lane, "types").catch(() => "")),
     });
     if (process.env.FRIDAY_PROOF_DEBUG) console.log("[verify] need", JSON.stringify({ sid, lane, run: end.seq, ...need }));
-    if (need.need === "none" && !chained) return;
+    // Code changed in a project with no tests Friday knows: said once a week per agent, with Write tests, rather than never (agent
+    // gaps, 2026-12-12: silence read as "fine").
+    const noTests = !hasTests && (need.why === "no tests here" || need.need !== "none") && !!(await redis.set(`${o.prefix}no-tests:${sid}:${lane}`, "1", "EX", 7 * 24 * 3600, "NX").catch(() => null));
+    if (need.need === "none" && !chained && !noTests) return;
     const ui = need.walk;
     const t0 = Date.now();
     const commit = ((await mesh.repo(sid, lane, { op: "shell", command: "git rev-parse --short HEAD", timeoutSec: 20 } as RepoCall).catch(() => "")) ?? "").replace(/^\$ [^\n]*\n\([^)]*\)\n?/, "").trim().split(/\r?\n/)[0] ?? "";
@@ -1921,6 +2112,8 @@ export async function createApp(o: AppOptions) {
       ...(ui ? { ui: true as const } : {}),
     };
     if (claims[0]) v.claim = { ...claims[0], backed: agent.some((a) => a.kind === claims[0]!.kind) };
+    if (weakened.length) v.weakened = weakened.slice(0, 6);
+    if (noTests) v.noTests = true;
     const keep = async (last = false) => {
       // The last word on a check leaves nothing saying it is under way (a stage a throw left running would turn for good).
       if (last) for (const x of v.stages) if (x.state === "running" || x.state === "waiting") Object.assign(x, { state: "skipped", note: "stopped", ...(x.at ? { ms: Date.now() - x.at } : {}) });
@@ -1944,16 +2137,35 @@ export async function createApp(o: AppOptions) {
     }
     async function checkStages(): Promise<void> {
     const end = endRef;
+    // Nothing here can run: the card says so, with Write tests, and that is all.
+    if (noTests && need.need === "none") {
+      v.stages.push({ key: "tests", state: "skipped", note: "none in this project" });
+      v.phase = "unproven";
+      v.why = "no tests in this project";
+      await keep(true);
+      return;
+    }
     // What it ran in its turn counts as it is; what it ran none of (the tests always, else what it claimed), Friday runs.
     const kinds: ClaimKind[] = need.kinds.length || !chained ? need.kinds : ["tests"];
     const plan: { kind: ClaimKind; agent?: VerifyCheck; command?: string }[] = [];
     // Its own counts only when it says what came of it: one whose result can't be told (unsure: its exit status was another
     // command's) is run again as the project's own, and stands, proving nothing, only when the project has none.
+    // A linked thread is checked on the tests its change touches (affected-tests.ts; the checks research, recommendation 1): the whole
+    // suite runs once where the threads come together. Its own narrow run of them is then enough too.
+    const linked = !!st0.options.parent;
+    const affected = linked ? await affectedFor(sid, lane, scope.own.map((f) => f.path)).catch(() => null) : null;
     for (const k of kinds) {
       const own = agent.find((a) => a.kind === k);
-      if (own && own.ran) plan.push({ kind: k, agent: own });
+      // Its own run of part of the suite (one file, a name filter) proves that part: the whole of it is run too (a linked thread's own
+      // narrow run stands: the whole suite runs at Bring together).
+      const whole = k === "tests" && own?.ran && narrowTestRun(own.command) && !linked ? await projectCommand(sid, lane, k).catch(() => "") : "";
+      if (whole && commandKey(whole) !== commandKey(own!.command)) {
+        own!.narrow = true;
+        plan.push({ kind: k, command: whole });
+        v.checks.push(own!);
+      } else if (own && own.ran) plan.push({ kind: k, agent: own });
       else {
-        const command = await projectCommand(sid, lane, k).catch(() => "");
+        const command = (k === "tests" && affected) || (await projectCommand(sid, lane, k).catch(() => ""));
         plan.push(command || !own ? { kind: k, command } : { kind: k, agent: own });
       }
     }
@@ -1963,31 +2175,70 @@ export async function createApp(o: AppOptions) {
     v.checks.push(...plan.flatMap((p) => (p.agent ? [p.agent] : [])));
     await keep();
     const friday: VerifyCheck[] = [];
-    for (const p of plan) {
-      if (p.agent) continue;
+    const outs = new Map<VerifyCheck, string>();
+    // Side by side, not one after another, each in a slot of the one machine-wide queue (check-queue.ts; the checks research,
+    // recommendation 3): the wall time is the longest check, not the sum, and four threads' checks don't fight over the CPU.
+    const order = plan.filter((p) => !p.agent);
+    for (const p of order) {
       const stage = v.stages.find((x) => x.key === p.kind)!;
       if (!p.command) {
         stage.state = "skipped";
         stage.note = p.kind === "tests" ? "none in this project" : "no command here";
+      }
+    }
+    const ranChecks = await Promise.all(
+      order.filter((p) => p.command).map((p) =>
+        heavySlot(async () => {
+          // A newer run on the lane (a person wrote in the meantime): this one's checks stop here.
+          if (await superseded()) return null;
+          const stage = v.stages.find((x) => x.key === p.kind)!;
+          stage.state = "running";
+          stage.at = Date.now();
+          stage.note = p.command!;
+          await keep();
+          // A chained command of Friday's own runs stepped, so each step's exit is its own (check-steps.ts; the Check panel v2), and
+          // the end of what it prints goes to the open panels as it runs (never kept: the verdict keeps its tail once it is done).
+          const ran = await runStepped(sid, lane, p.command!, (text) => void bus.publish(sid, { kind: "check.out", run: end.seq, key: p.kind, text: hideSecrets(text).text, at: Date.now(), ...(lane !== MAIN_LANE ? { lane } : {}) }).catch(() => {}));
+          const c = fridayCheck(p.kind, p.command!, ran.out, Date.now() - stage.at);
+          outs.set(c, ran.out ?? "");
+          if (ran.steps) c.steps = ran.steps;
+          stage.state = !c.ran ? "skipped" : c.ok ? "done" : "failed";
+          stage.ms = c.ms ?? 0;
+          stage.note = checkCounts(c);
+          if (c.ran) learnTook(`${sid}:${commandKey(p.command!)}`, c.ms ?? 0);
+          friday.push(c);
+          v.checks.push(c);
+          await keep();
+          return c;
+        }),
+      ),
+    );
+    void ranChecks;
+    // What fails now and failed before it started is not its doing (baseline.ts: the same command at the commit it started from);
+    // type errors only in files it never touched likewise. Shown, not held against it.
+    for (const c of v.checks) {
+      if (!c.ran || c.ok) continue;
+      // Friday's own failing test run, once more with nothing changed (agent gaps, 2026-12-12): one that passes then was flaky, not
+      // broken by the change, and isn't sent back for the agent to "fix" code that works.
+      if (c.kind === "tests" && c.by === "friday" && (c.ms ?? 0) < 5 * 60_000 && !(await superseded())) {
+        const again = await runStepped(sid, lane, c.command, () => {});
+        if (fridayCheck("tests", c.command, again.out ?? "", 0).ok) {
+          Object.assign(c, { ok: true, flaky: true as const });
+          const st = v.stages.find((x) => x.key === "tests");
+          if (st) Object.assign(st, { state: "done", note: `${st.note ?? ""} · passed on a second run`.replace(/^ · /, "") });
+          continue;
+        }
+      }
+      if (c.kind === "types" && typeErrorsElsewhere(outs.get(c) ?? c.tail ?? "", scope.own.map((f) => f.path))) {
+        c.preOnly = true;
         continue;
       }
-      // A newer run on the lane (a person wrote in the meantime): this one's checks stop here.
-      if (await superseded()) break;
-      stage.state = "running";
-      stage.at = Date.now();
-      stage.note = p.command;
-      await keep();
-      // A chained command of Friday's own runs stepped, so each step's exit is its own (check-steps.ts; the Check panel v2), and
-      // the end of what it prints goes to the open panels as it runs (never kept: the verdict keeps its tail once it is done).
-      const ran = await runStepped(sid, lane, p.command, (text) => void bus.publish(sid, { kind: "check.out", run: end.seq, key: p.kind, text: hideSecrets(text).text, at: Date.now(), ...(lane !== MAIN_LANE ? { lane } : {}) }).catch(() => {}));
-      const c = fridayCheck(p.kind, p.command, ran.out, Date.now() - stage.at);
-      if (ran.steps) c.steps = ran.steps;
-      friday.push(c);
-      v.checks.push(c);
-      stage.state = !c.ran ? "skipped" : c.ok ? "done" : "failed";
-      stage.ms = c.ms ?? 0;
-      stage.note = checkCounts(c);
-      await keep();
+      if (c.kind !== "tests" || !baselineSafe(commandKey(c.command))) continue;
+      // An affected subset is held against the whole suite's baseline, by test name: the one the split warmed as it started.
+      const full = linked && affected && c.command === affected ? await projectCommand(sid, lane, "tests").catch(() => c.command) : c.command;
+      const b = await baselineFor(sid, lane, full).catch(() => null);
+      const vs = b ? compare(failingTests(outs.get(c) ?? c.tail ?? ""), b) : null;
+      if (vs && !vs.fresh.length && vs.pre.length) Object.assign(c, { preOnly: true as const, pre: vs.pre.slice(0, 20) });
     }
     // Stopped part way by a newer run (the person wrote again, or stopped it and asked something else): said so, not judged on the
     // checks that never ran, and nothing goes back to the agent (the check audit, 2026-12-06: it read "no tests Friday knows").
@@ -2013,17 +2264,23 @@ export async function createApp(o: AppOptions) {
     if (ui && !walked?.results.some((w) => w.ok !== null)) v.notChecked.push("the page in a browser");
     // Another agent's read of it (Arun, 2026-12-02: "add cross agent review not just codex"): after the checks, of a run they
     // verified or failed, never of one nothing could prove.
-    const pre = decide({ claims, agent, friday, tries: tryN, walks: v.walks });
+    // A split's linked thread: one loop, its group's ladder (verdict.ts decide `group`).
+    const inGroup = !!(await store.state(sid).catch(() => null))?.options.group;
+    const pre = decide({ claims, agent, friday, tries: tryN, walks: v.walks, weakened, group: inGroup });
     // A later try is reviewed by the tool that reviewed the try before it, as its walk is walked again: the agent is held to the same
     // read, and a review a person started (Review with) that sent it back reads the fix too, Settings on Off or not.
     const again = chained?.review?.verdict && chained.review.tool ? chained.review.tool : undefined;
-    if (pre.phase !== "unproven") await reviewStage(sid, lane, v, scope.own, keep, again).catch((e) => (console.warn("[verify] review:", (e as Error)?.message ?? e), reviewStopped(v)));
-    const d = decide({ claims, agent, friday, tries: tryN, review: v.review, walks: v.walks });
+    // A linked thread isn't reviewed on its own: its group's merged change is, once, at Bring together (the checks research,
+    // recommendation 8), unless a person asked for one (Review with) or a review sent it back.
+    const askedReview = !!(await redis.get(reviewPickKey(sid, v.run)).catch(() => null));
+    if (pre.phase !== "unproven" && (!linked || again || askedReview)) await reviewStage(sid, lane, v, scope.own, keep, again, need.review).catch((e) => (console.warn("[verify] review:", (e as Error)?.message ?? e), reviewStopped(v)));
+    const d = decide({ claims, agent, friday, tries: tryN, review: v.review, walks: v.walks, weakened, group: inGroup });
     v.phase = d.phase;
     if (d.why) v.why = d.why;
     // Nothing could be checked after all (no tests ran, no page walked, nothing claimed): no card that only says Not proven (spec 22
     // row 16). A try sent back always ends with its word.
-    if (!chained && !claims.length && !v.checks.some((c) => c.ran) && !(v.walks ?? []).some((w) => w.ok !== null) && d.phase === "unproven") v.dropped = true;
+    if (!chained && !claims.length && !v.checks.some((c) => c.ran) && !(v.walks ?? []).some((w) => w.ok !== null) && d.phase === "unproven" && !weakened.length && !noTests) v.dropped = true;
+    if (noTests && d.phase === "verified") v.notChecked.push("tests: there are none in this project");
     // A recording, offered or made, only after green checks and only of a change a person can see (proof-offer.ts).
     let recordNow = false;
     if (ui) {
@@ -2060,7 +2317,7 @@ export async function createApp(o: AppOptions) {
     }
     // The second failed check of one task (spec 25 item 6): the next-ranked tool carries it on, rather than the same one a third time,
     // and this verdict says it went on, not that it was sent back.
-    if (text && failedVerdicts(await store.events(sid), lane) + 1 >= SWITCH_AFTER && (await switchTool(sid, lane, "verdicts", text).catch(() => false))) {
+    if (text && !inGroup && failedVerdicts(await store.events(sid), lane) + 1 >= SWITCH_AFTER && (await switchTool(sid, lane, "verdicts", text).catch(() => false))) {
       text = "";
       frame = null;
       delete v.sent;
@@ -2265,7 +2522,7 @@ export async function createApp(o: AppOptions) {
     const own = chainScope(diffBefore(rootStart), diffBefore(startEv?.seq ?? 0), diff.body).own;
     await reviewStage(sid, lane, v, own, keep, tool).catch((e) => (console.warn("[verify] review again:", (e as Error)?.message ?? e), reviewStopped(v)));
     const claims = v.claim ? [{ kind: v.claim.kind, words: v.claim.words }] : [];
-    const d = decide({ claims, agent: v.checks.filter((c) => c.by === "agent"), friday: v.checks.filter((c) => c.by === "friday"), tries: v.try, review: v.review, walks: v.walks });
+    const d = decide({ claims, agent: v.checks.filter((c) => c.by === "agent"), friday: v.checks.filter((c) => c.by === "friday"), tries: v.try, review: v.review, walks: v.walks, group: !!(await store.state(sid).catch(() => null))?.options.group });
     v.phase = d.phase;
     if (d.why) v.why = d.why;
     else delete v.why;
@@ -2316,7 +2573,7 @@ export async function createApp(o: AppOptions) {
       if (had) v.stages = [...v.stages.filter((x) => x.key !== "walk"), { ...had }];
     }
     const claims = v.claim ? [{ kind: v.claim.kind, words: v.claim.words }] : [];
-    const d = decide({ claims, agent: v.checks.filter((c) => c.by === "agent"), friday: v.checks.filter((c) => c.by === "friday"), tries: v.try, review: v.review, walks: v.walks });
+    const d = decide({ claims, agent: v.checks.filter((c) => c.by === "agent"), friday: v.checks.filter((c) => c.by === "friday"), tries: v.try, review: v.review, walks: v.walks, group: !!(await store.state(sid).catch(() => null))?.options.group });
     v.phase = d.phase;
     if (d.why) v.why = d.why;
     else delete v.why;
@@ -2351,7 +2608,8 @@ export async function createApp(o: AppOptions) {
           }
         })().catch(() => {})
       : null;
-    const raw = await mesh.repo!(sid, lane, { op: "shell", command: script ?? command, timeoutSec: CHECK_SECONDS } as RepoCall).catch((e: Error) => `Couldn't run it: ${e.message}`);
+    // A hang is caught at three times its usual time (check-queue.ts learnedTimeoutSec; the checks research, recommendation 6).
+    const raw = await mesh.repo!(sid, lane, { op: "shell", command: script ?? command, timeoutSec: learnedTimeoutSec(`${sid}:${commandKey(command)}`, CHECK_SECONDS) } as RepoCall).catch((e: Error) => `Couldn't run it: ${e.message}`);
     done = true;
     void watch;
     if (!script || raw == null) return { out: raw ?? null };
@@ -2467,7 +2725,8 @@ export async function createApp(o: AppOptions) {
 
   /** A script that runs `body` with its output going to `file` as it goes, then prints it whole and exits with its exit code. */
   function liveScript(body: string, file: string): string {
-    return `__fo="${file}"\n( ${body}\n) > "$__fo" 2>&1\n__fc=$?\ncat "$__fo"\nrm -f "$__fo"\nexit $__fc`;
+    // The log goes however the shell ends (a time limit, Stop): only an rm at the end left 18 of them, 15 MB, in $TMPDIR.
+    return `__fo="${file}"\ntrap 'rm -f "$__fo"' EXIT\n( ${body}\n) > "$__fo" 2>&1\n__fc=$?\ncat "$__fo"\nexit $__fc`;
   }
 
   /** How long another agent has to read a change before the review is called timed out. */
@@ -2478,7 +2737,7 @@ export async function createApp(o: AppOptions) {
    * diff and the person's ask. Only on the session owner's own computer and sign-ins, and only for their own work (own-plan.ts):
    * never another person's plan, never another account. Docs alone aren't reviewed; a tool out of usage is passed over.
    */
-  async function reviewStage(sid: string, lane: string, v: VerdictBody, files: readonly DiffFile[], keep: () => Promise<void>, asked?: EngineTool): Promise<void> {
+  async function reviewStage(sid: string, lane: string, v: VerdictBody, files: readonly DiffFile[], keep: () => Promise<void>, asked?: EngineTool, riskyNeed = false): Promise<void> {
     const st = await store.state(sid);
     const ownerId = Object.entries(st.members).find(([, m]) => m.role === "owner" && !m.removed)?.[0] ?? o.local?.user.id;
     if (!ownerId) return;
@@ -2486,7 +2745,11 @@ export async function createApp(o: AppOptions) {
     // tool for review and not just codex...."), else what Settings say. A tool picked by name reviews even with Settings on Off.
     const picked = asked ?? ((await redis.get(reviewPickKey(sid, v.run))) as EngineTool | null) ?? undefined;
     // A Captain's own Checks setting for its crew's work comes before Settings › Checks.
-    const choice = picked ?? (await captainPrefsAt(sid))?.review ?? (await proofClipsOf(ownerId)).review;
+    const set = await proofClipsOf(ownerId);
+    const captain = (await captainPrefsAt(sid))?.review;
+    // Nobody chose (Settings on their default, off): a risky or big change (auth, payments, migrations, many lines: check-need.ts)
+    // still gets another agent's read (agent gaps, 2026-12-12). A person's own Off stays off.
+    const choice = picked ?? captain ?? (set.review === "off" && !set.reviewSet && riskyNeed ? "auto" : set.review);
     if (choice === "off") return;
     const stage: VerifyStage = { key: "review", state: "running", at: Date.now() };
     v.stages.push(stage);
@@ -2523,7 +2786,11 @@ export async function createApp(o: AppOptions) {
     const prompt = reviewPrompt(ask?.body.type === "instruction" ? ask.body.text : "", files);
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<"late">((ok) => (timer = setTimeout(() => ok("late"), REVIEW_MS)));
-    const got = await Promise.race([host("ask", { tool: who.tool, system: REVIEW_SYSTEM, prompt, timeoutMs: REVIEW_MS, ...(cwd ? { cwd } : {}) }, REVIEW_MS + 15_000).then((r) => (r as { text?: string }).text ?? "", (e: Error) => ({ error: e.message })), late]).finally(() => clearTimeout(timer));
+    // On the reviewer's cheapest model that works (spec 31 F12): its default only when the cheap one is turned down.
+    const read1 = (m?: string) => host("ask", { tool: who.tool, system: REVIEW_SYSTEM, prompt, timeoutMs: REVIEW_MS, ...(cwd ? { cwd } : {}), ...(m ? { model: m } : {}) }, REVIEW_MS + 15_000).then((r) => (r as { text?: string }).text ?? "");
+    const cheap = CHEAP_MODELS[who.tool];
+    const reading = read1(cheap).catch((e: Error) => (cheap && /model|not (?:found|supported|available)|unknown|invalid|access/i.test(e.message) ? read1() : Promise.reject(e)));
+    const got = await Promise.race([reading.then((t) => t, (e: Error) => ({ error: e.message })), late]).finally(() => clearTimeout(timer));
     if (got === "late") return skip("Review timed out");
     if (typeof got !== "string") return skip(/time|SIGTERM|killed/i.test(got.error) ? "Review timed out" : `${name} couldn't review: ${got.error.slice(0, 120)}`);
     const read = parseReview(got);
@@ -2557,6 +2824,40 @@ export async function createApp(o: AppOptions) {
   }
 
   /**
+   * The one review of a group's merged change at Bring together (the checks research, 2026-12-14, recommendation 8; spec 31 F12): by
+   * another coding tool than the opener's, on its cheapest model, only where it pays (riskyChange: what guards access, money, data or
+   * what ships, or a big change), and only its must-fix issues (high, medium), each kept only if its file is in the change.
+   */
+  async function combinedReview(sid: string, dir: string, base: string): Promise<{ name: string; mustFix: string[] } | null> {
+    const st = await store.state(sid);
+    const ownerId = Object.entries(st.members).find(([, m]) => m.role === "owner" && !m.removed)?.[0] ?? o.local?.user.id;
+    if (!ownerId) return null;
+    const set = await proofClipsOf(ownerId);
+    if (set.review === "off" && set.reviewSet) return null;
+    const num = (await gitIn(dir, ["diff", "--numstat", base]).catch(() => "")).split("\n").filter(Boolean).map((l) => {
+      const [a, d, ...p] = l.split("\t");
+      return { path: p.join("\t"), additions: Number(a) || 0, deletions: Number(d) || 0, status: "modified" as const };
+    });
+    if (!num.length || !riskyChange(num)) return null;
+    const files = await Promise.all(num.slice(0, 60).map(async (f) => ({ path: f.path, patch: (await gitIn(dir, ["diff", base, "--", f.path]).catch(() => "")).slice(0, 8000) })));
+    const host = diveHost(ownerId);
+    const listed = (await host("tools", {}, 30_000).catch(() => null)) as { tools?: { tool: EngineTool; path: string | null; loggedIn: boolean | null; unavailable?: string }[] } | null;
+    const author = st.engines[MAIN_LANE]?.tool;
+    const who = pickReviewer(listed?.tools ?? [], author, set.review === "off" ? "auto" : set.review, (t) => outOfUsageAnywhere({ tool: t, hostId: st.engines[MAIN_LANE]?.hostId ?? "", account: undefined } as never));
+    if (!who) return null;
+    const ask = (await store.events(sid)).findLast((e) => e.body.type === "instruction" && e.actor.kind === "human");
+    const prompt = reviewPrompt(ask?.body.type === "instruction" ? ask.body.text : "", files);
+    const cheap = CHEAP_MODELS[who.tool];
+    const read1 = (m?: string) => host("ask", { tool: who.tool, system: REVIEW_SYSTEM, prompt, timeoutMs: REVIEW_MS, cwd: dir, ...(m ? { model: m } : {}) }, REVIEW_MS + 15_000).then((r) => (r as { text?: string }).text ?? "");
+    const text = await read1(cheap).catch((e: Error) => (cheap && /model|not (?:found|supported|available)|unknown|invalid|access/i.test(e.message) ? read1() : "")).catch(() => "");
+    const read = text ? parseReview(text) : null;
+    if (!read) return null;
+    const changed = new Set(num.map((f) => f.path));
+    const mustFix = blockingIssues({ ...read }).filter((i) => !i.file || changed.has(i.file.replace(/^\.\//, ""))).map((i) => `${i.file ? `${i.file}${i.line ? `:${i.line}` : ""}: ` : ""}${i.text}`);
+    return { name: ENGINE_NAMES[who.tool], mustFix: mustFix.slice(0, 8) };
+  }
+
+  /**
    * "Done", checked rather than claimed (Arun, 2026-11-15): a crew mate's answer that says the tests (build, linter, types) pass is
    * read against its turn. A command it ran backs it or contradicts it; with none, Friday runs the project's own in its folder and
    * says how it went. Said once a turn, under the answer; a contradicted claim goes back to the crew mate to fix, once.
@@ -2579,6 +2880,8 @@ export async function createApp(o: AppOptions) {
     const note = (verdict: "backed" | "checked" | "contradicted" | "unverified", command?: string) => store.append(sid, FRIDAY, { type: "claim.checked", run: end.seq, claim: claim.words, kind: claim.kind, verdict, ...(command ? { command } : {}) }, { lane });
     const tell = async (command: string, output: string) => {
       if (!mate) return;
+      // Once since the person last spoke to it (spec 31: a failed check reopens a task once; then it is the person's). It had no cap.
+      if (checkRetriesSince(await store.events(sid), lane) >= 1) return;
       const sent = await store.append(sid, FRIDAY, { type: "instruction", text: `[Friday] You said ${claimWords(claim.kind)}, but \`${command}\` failed:\n\n${clipText(output, 3000)}\n\nFix it and run it again, then say plainly where it stands.`, interrupt: false, check: command }, { lane });
       if (sent.ok) void bus.wake(sid, lane);
     };
@@ -2793,8 +3096,8 @@ export async function createApp(o: AppOptions) {
     const ev = turnEvidence(events, state, lane, startEv.seq);
     // Waiting on a job it left running, with when it looks again: nothing to carry on with until then (announced.ts putOff).
     if (ev.waiting || putOff(ev.answer)) return null;
-    // At most three of these a run: past that, the verdict and the person have it.
-    if (events.filter((e) => e.seq > startEv.seq && onLane(e) && e.body.type === "instruction" && !!e.body.keepGoing && e.body.text.startsWith("Keep going: the task isn't done yet")).length >= 3) return null;
+    // A finished report with nothing failing isn't judged; at most two a run, and none after one that got nothing done (agentic.ts).
+    if (!doneJudgeWanted(events, ev, lane, startEv.seq)) return null;
     if (!(await agenticCall())) return null;
     const who = await learnerFor(state, lane).catch(() => null);
     if (!who) return null;
@@ -2806,7 +3109,8 @@ export async function createApp(o: AppOptions) {
       await redis.set(key, JSON.stringify({ ...done, met: true }), "EX", 7 * 86_400).catch(() => {});
       return null;
     }
-    return doneNudge(done.cond, verdict);
+    // At most one note a turn end (keep-going.ts goes first, this only when it has none), and how to end said once a run.
+    return doneNudge(done.cond, verdict, saidKeepGoing(events.filter((e) => e.seq > startEv.seq && onLane(e))));
   }
 
   /**
@@ -2831,6 +3135,11 @@ export async function createApp(o: AppOptions) {
     if (PLAN_FIRST.test(e.body.text)) return false;
     const way = splitWay({ heavy: bigTask(e.body.text), lane, ...(state.engines[lane]?.mode ? { mode: state.engines[lane]!.mode } : {}), freehand: await freehandAt(sid), team: !!state.options.team, work: !!state.options.work, captain: !!(state.options.manager || state.options.byCaptain), ...(state.hub ? { hub: state.hub.status } : {}), folder: !!state.engines[MAIN_LANE]?.cwd && !!state.engines[lane]?.tool, byPerson: true });
     if (!way) return false;
+    // A thread started with no folder works in a project folder Friday made for it (~/Friday/Projects): while nothing is in it yet,
+    // the build is one agent's to lay out, since parts started side by side in empty copies each scaffold the same app, and the
+    // person waited a minute on a plan for nothing (Arun, 2026-12-16: "threads with no folders arent working").
+    const cwd = state.engines[lane]?.cwd ?? "";
+    if (madeFolder(cwd) && emptyMadeFolder(cwd, (await openFolder(sid, { op: "shell", command: "git ls-files", timeoutSec: 20 } as RepoCall, lane).catch(() => null))?.output ?? null)) return false;
     // Code's own chats (client/ide/code-chats.ts) carry Code's structured asks, each its own flow: ⌘K's edit in place, Find what broke,
     // a refactor's plan card. Split, none of them came back (e2e/local-ide-*.spec.ts, release check v0.4.15). The page tells the server
     // its chats just after the first message goes, so a heavy one waits up to three seconds to hear.
@@ -2847,6 +3156,16 @@ export async function createApp(o: AppOptions) {
     const planned = await hubs.plan(sid, e.body.text, { id: e.actor.id, name: e.actor.name }, { from: seq, atLeast: 2 });
     if (!planned.ok) return false;
     if (way === "auto") {
+      // Linked threads (spec 32): Start pressed by Friday, as a Captain on Run does. hubs.approve only answers that a split card is up,
+      // so under Full access the message sat held behind a card nobody was asked to press.
+      if ("split" in planned && planned.split) {
+        const go = await core.split?.act(sid, { id: "friday", name: "Friday", kind: "system" as const }, { type: "split.act", action: "start", id: planned.id }).catch(() => null);
+        if (!go?.ok) {
+          // Run as one task instead: the card is answered, so the held message goes to the agent and a later Start can't run it twice.
+          if (!(await store.events(sid)).some((e) => e.body.type === "split.answered" && e.body.id === planned.id)) await store.append(sid, FRIDAY, { type: "split.answered", id: planned.id, answer: "here" });
+        }
+        return true;
+      }
       const go = await hubs.approve(sid, planned.id, undefined);
       if (!go.ok) await hubs.cancel(sid, planned.id).catch(() => null);
     }
@@ -2878,14 +3197,22 @@ export async function createApp(o: AppOptions) {
       const options = (await toolOptionsFor(owner.id).catch(() => [] as ToolOption[])).filter((t) => t.ready && t.tool !== from.tool && !outOfUsageAnywhere({ tool: t.tool, hostId: from.hostId, account: undefined } as never));
       const next = rankTools(taskTier(task).tier, options, "", await learnedFor(state.workspaceId ?? "").catch(() => ({})), { attended: false }).find((r) => !r.out)?.tool;
       if (!next) return false;
-      const started = await startTool(sid, owner, { tool: next, cwd: from.cwd, mode: from.mode ?? "edits", copy: false, share: true, newLane: ENGINE_NAMES[next], project: path.basename(from.cwd) }).catch(() => null);
+      // In place (Arun, 2026-12-16: "the threads dont need to be confined to one tool"): the thread keeps its one agent and changes
+      // its tool, on the same lane and folder. A lane beside it left the old tool in the thread, reading, and what spoke to the
+      // thread's agent reached that one. The tool coming in is given what the one before it did with its turn (handoff.ts toolTakeover).
+      const started = await startTool(sid, owner, { tool: next, cwd: from.cwd, mode: from.mode ?? "edits", copy: false, share: !!from.shared, lane, project: path.basename(from.cwd), ...(from.copyOf ? { copyOf: from.copyOf } : {}) }).catch(() => null);
       if (!started?.lane) return false;
       // Its tool on and connected before the task is handed to it.
-      for (let i = 0; i < 60 && !(await store.state(sid)).engines[started.lane]?.online; i++) await new Promise((r) => setTimeout(r, 500));
-      to = started.lane;
+      for (let i = 0; i < 60 && (await store.state(sid)).engines[lane]?.tool !== next; i++) await new Promise((r) => setTimeout(r, 500));
+      const now = await store.state(sid);
+      if (now.engines[lane]?.tool !== next) return false;
+      const sent = await store.append(sid, { id: "friday", name: "Friday", kind: "system" }, { type: "instruction", text: switchTask(fromName, task, why, last).slice(0, 8000), interrupt: false }, { lane, expectDriver: driverOf(now, lane)?.id ?? "" });
+      if (sent.ok) void bus.wake(sid, lane);
+      return sent.ok;
     }
     const toName = laneName(await store.state(sid), to);
     const r = await handOff(store, bus, sid, lane, { to, reason: switchNote(fromName, toName, why), carried: [], task: switchTask(fromName, task, why, last), as: asked.actor });
+    if (r.ok) await swapDriver(store, sid, lane, to, "switch");
     return r.ok;
   }
 
@@ -2936,7 +3263,8 @@ export async function createApp(o: AppOptions) {
       await redis.srem(SHEPHERDS, sid);
       return "off";
     }
-    const lane = watch.lane;
+    // The lane it watches for, unless that one has gone or only reads now (a thread switched the old way): the thread's driver.
+    const lane = (watch.lane === MAIN_LANE || state.lanes.some((l) => l.id === watch.lane)) && writesHere(state, watch.lane) ? watch.lane : leadOf(state, MAIN_LANE);
     // A fresh look every time: the cache is for pages, and this loop is the one thing that must see a push land.
     prCache.delete(`${state.workspaceId}|${watch.prUrl}`);
     const status = await prStatusFor(sid, lane, state.workspaceId, watch.prUrl).catch(() => null);
@@ -2947,13 +3275,15 @@ export async function createApp(o: AppOptions) {
         return `wait: ${act.why}`;
       case "end":
         await say({ type: "pr.shepherd.ended", outcome: act.outcome, text: act.text });
+        // Merged isn't landed: main's checks and deploys on the merge commit are watched next (landed-watch.ts).
+        if (act.outcome === "merged") await landed.start(sid, watch.prUrl, lane).catch((e) => console.error("[landed]", sid, e));
         return act.outcome;
       case "push": {
         const message = fixMessage(act.reason);
         // Only the files the agent's last diff named: the person's own unfinished work in the same folder, and anything
         // else lying there, is not Friday's to push to a pull request.
         const only = commitPaths(state.diffs[lane]?.files ?? [], state.diffs[lane]?.more);
-        if (!only.length) {
+        if (!only.length && !act.committed) {
           await say({ type: "pr.shepherd.ended", outcome: "stopped", text: "Friday found nothing of the agent's to commit. A person needs to look." });
           return "stopped";
         }
@@ -2968,7 +3298,8 @@ export async function createApp(o: AppOptions) {
           await say({ type: "pr.shepherd.ended", outcome: "stopped", text });
           return "stopped";
         }
-        const c = asJson((await openFolder(sid, { op: "commit", message, only }, lane)).output) as { sha?: string; branch?: string; files?: number; error?: string } | null;
+        // Committed by the agent itself (shepherd.ts committedItself): nothing of Friday's to commit, only its push to make sure of.
+        const c = (act.committed ? { error: "nothing to commit" } : asJson((await openFolder(sid, { op: "commit", message, only }, lane)).output)) as { sha?: string; branch?: string; files?: number; error?: string } | null;
         // Pushed to the branch the pull request is on; the pull request itself is already there. The person who turned the
         // shepherd on allowed its pushes, so a Manual machine pushes too, when it was its host who did (see hub.readRepo).
         const by = events.find((e) => e.seq === watch.since)?.actor.id;
@@ -3004,11 +3335,18 @@ export async function createApp(o: AppOptions) {
       case "checks": {
         const got = asJson((await openFolder(sid, { op: "prchecks", query: watch.prUrl }, lane)).output) as { failures?: CheckFailure[]; error?: string } | null;
         if (!got?.failures?.length) return "wait: no failure could be read";
-        const n = got.failures.length;
-        const names = got.failures.map((f) => f.name).slice(0, 3).join(", ");
+        // Checks GitHub never started (failed payments, a spending limit): a person's to fix on GitHub, not the agent's (shepherd.ts notRunEnd).
+        const unrun = notRunEnd(got.failures);
+        if (unrun) {
+          await say({ type: "pr.shepherd.ended", outcome: "stopped", text: unrun });
+          return "stopped";
+        }
+        const failures = got.failures.filter((f) => !f.notRun);
+        const n = failures.length;
+        const names = failures.map((f) => f.name).slice(0, 3).join(", ");
         // The step first, then the work: everything the agent does after it is the answer to it.
         await say({ type: "pr.shepherd.step", step: "checks", count: n, text: `${n} check${n === 1 ? "" : "s"} failed (${names}). Handed to the agent, round ${act.round} of ${MAX_CHECK_ROUNDS}.` });
-        const said = await say({ type: "instruction", text: checksText(got.failures, watch.prUrl), interrupt: false });
+        const said = await say({ type: "instruction", text: checksText(failures, watch.prUrl), interrupt: false });
         if (said.ok) void bus.wake(sid, lane);
         return "checks";
       }
@@ -3076,8 +3414,23 @@ export async function createApp(o: AppOptions) {
     return done;
   };
   // ponytail: one pass over every watched pull request each 45s; shard by session if there are ever thousands.
-  const shepherdLoop = setInterval(() => void tickShepherds(), 45_000);
-  shepherdLoop.unref();
+  clock.every("shepherd", 45_000, tickShepherds);
+
+  /**
+   * Watch it land (landed-watch.ts): a pull request the shepherd saw merged, its merge commit's checks and deploys on main read with
+   * the gh of the session's machine. Read-only: nothing here merges, reverts or pushes.
+   */
+  const ghOn = async (sid: string, lane: string, args: string[]): Promise<string | null> => {
+    // Each argument in double quotes, which sh, Git Bash and PowerShell all read the same way; none of these carry a quote or a $.
+    if (args.some((a) => /["$`%\\\r\n]/.test(a))) return null;
+    // gh itself bare: PowerShell reads a quoted first word as a string to print, not a command to run.
+    const command = ["gh", ...args.map((a) => `"${a}"`)].join(" ");
+    const r = await Promise.race([openFolder(sid, { op: "shell", command, timeoutSec: 60 } as RepoCall, lane).catch(() => null), new Promise<null>((done) => setTimeout(() => done(null), 75_000).unref?.())]);
+    const m = /^\$ [^\n]*\r?\n\(exited (\d+)\)\r?\n?([\s\S]*)$/.exec(r?.output ?? "");
+    return m && m[1] === "0" ? (m[2] === "(no output)" ? "" : m[2]!) : null;
+  };
+  const landed: LandedWatch = landedWatch({ kv: redis, prefix: o.prefix, gh: ghOn, say: (sid, body, lane) => store.append(sid, FRIDAY, body, { lane }) });
+  clock.every("landed", 60_000, () => landed.tick());
 
   /**
    * Agents set to carry on when their usage limit resets (resume.at), once their time comes.
@@ -3106,19 +3459,33 @@ export async function createApp(o: AppOptions) {
     }
     return sent;
   };
-  const resumeLoop = setInterval(() => void tickResumes(), 30_000);
+  clock.every("resumes", 30_000, tickResumes);
   /** A teammate's resume (out of usage, a short rate limit, an error while away), carried on as Friday: true when sent. */
   let teamResume: ((sid: string, lane: string, seq: number) => Promise<boolean>) | null = null;
-  resumeLoop.unref();
   /** Agents whose wake's time has come (AgentMesh.fireWake): taking the entry out is the claim, so one server sends it. */
   const tickWakes = async (now = Date.now()): Promise<void> => {
-    for (const entry of await redis.zrangebyscore(WAKES, "-inf", now).catch(() => [] as string[])) {
+    const due = await redis.zrangebyscore(WAKES, "-inf", now).catch(() => [] as string[]);
+    // Several of one agent's wakes due at once (Friday was closed while they came due): only its newest goes off, the older ones
+    // are cancelled, rather than two turns in a row each saying "It's been 600 minutes" (2026-12-15: two wakes after a night shut).
+    const newest = new Map<string, { id: string; seq: number }>();
+    for (const entry of due) {
+      const [sid = "", id = ""] = entry.split(" ");
+      const w = (await store.exists(sid).catch(() => false)) ? (await store.state(sid).catch(() => null))?.wakes?.[id] : undefined;
+      if (!w) continue;
+      const k = `${sid} ${w.lane}`;
+      if ((newest.get(k)?.seq ?? -1) < w.seq) newest.set(k, { id, seq: w.seq });
+    }
+    for (const entry of due) {
       if (!(await redis.zrem(WAKES, entry))) continue;
       const [sid = "", id = ""] = entry.split(" ");
       try {
         const st = (await store.exists(sid)) ? await store.state(sid) : null;
         const w = st?.wakes?.[id];
         if (!st || !w) continue;
+        if (newest.get(`${sid} ${w.lane}`)?.id !== id) {
+          await store.append(sid, { id: "friday", name: "Friday", kind: "system" }, { type: "wake.cancelled", id }, { lane: w.lane });
+          continue;
+        }
         // Waiting on an agent still at work, and heard from lately: its turn's end wakes this one anyway, with its last words, so the
         // time is pushed back rather than spending a turn on "where does it stand" (Arun, 2026-12-07: wasted usage). One gone
         // quiet for a while still goes off.
@@ -3129,15 +3496,28 @@ export async function createApp(o: AppOptions) {
             continue;
           }
         }
-        const mins = Math.max(1, Math.round((now - ((await store.events(sid)).find((e) => e.seq === w.seq)?.ts ?? now)) / 60_000));
-        await mesh.fireWake(sid, id, `It's been ${mins} minute${mins === 1 ? "" : "s"}${w.on.lane || w.on.task ? ", and what you were waiting on hasn't happened yet" : ""}: time to check where it stands.`);
+        const events = await store.events(sid);
+        // A timer its agent has moved past (agent-mesh staleWake; Arun, 2026-12-16): a turn of its own since did the work and no
+        // longer waits on anything, so the wake would only spend a turn on finished work. Called off instead.
+        if (staleWake(st, events, w)) {
+          await store.append(sid, { id: "friday", name: "Friday", kind: "system" }, { type: "wake.cancelled", id }, { lane: w.lane });
+          continue;
+        }
+        const mins = Math.max(1, Math.round((now - (events.find((e) => e.seq === w.seq)?.ts ?? now)) / 60_000));
+        // Long past its time: Friday wasn't running when it came due (a night shut, a reinstall), said so rather than letting the agent
+        // read "600 minutes passed" as the wait it asked for.
+        const late = w.on.at ? Math.round((now - w.on.at) / 60_000) : 0;
+        const closed = late >= 10 ? ` (${late} minutes late: Friday wasn't running when it came due)` : "";
+        // Short (agent-mesh wakeNote): what happened, then what it said it would do.
+        await mesh.fireWake(sid, id, `${mins} minute${mins === 1 ? "" : "s"} passed${w.on.lane || w.on.task ? " and what you wait on hasn't happened yet" : ""}${closed}.`);
       } catch (err) {
+        // Not lost: back in the queue, so a failed send doesn't leave the wake set with nothing to fire it (autoWake waits on it).
+        void redis.zadd(WAKES, now + 60_000, entry).catch(() => {});
         closingOr(`[wake] ${entry}:`, err);
       }
     }
   };
-  const wakeLoop = setInterval(() => void tickWakes(), 30_000);
-  wakeLoop.unref();
+  clock.every("wakes", 30_000, tickWakes);
   // Each task board still being worked on, once a minute, by one server at a time: a task nobody is doing goes to someone
   // who is free, and what is ready is handed out in case a wake was lost (AgentMesh.sweep). A board that is through leaves.
   const tickBoards = async (now = Date.now()): Promise<void> => {
@@ -3155,12 +3535,10 @@ export async function createApp(o: AppOptions) {
       }
     }
   };
-  const boardLoop = setInterval(() => void tickBoards(), 60_000);
-  boardLoop.unref();
+  clock.every("boards", 60_000, tickBoards);
   const core = new SessionCore(
     store,
     (sid, lane) => void bus.wake(sid, lane),
-    async () => null,
     async () => null,
     allowedModel,
     openFolder,
@@ -3179,6 +3557,8 @@ export async function createApp(o: AppOptions) {
   if (o.local && localEdition()) core.othersAlways = true;
   // On your own computer there is one Friday: lanes a previous run of it held are gone with it (EngineHub.sole).
   if (o.local) hub.sole = true;
+  // And what it says offline for that reason is remembered for the next start too (store.markCut, reattach.ts CUT_WINDOW_MS).
+  if (o.local) hub.onReaped = (sid) => store.markCut(sid);
   // On someone's own computer, each of their sessions is looked over once the last run's leases are gone: a lane its runner left
   // with that run reads offline in the sidebar and on the Board too, not only once the session is opened (EngineHub.reap). The
   // hosted service does it as each session is opened.
@@ -3191,6 +3571,10 @@ export async function createApp(o: AppOptions) {
   // moment it learns it, and looks one up mid-task (org memory, 2026-10-31). The same brain the runs teach and the briefings read.
   // show_ui (gen-ui.ts): cards an agent draws in the chat, in Friday on this computer (Arun, 2026-11-17: "add the generative UI to the release").
   if (o.local) mesh.genUi = genUiTool(store);
+  // Spec 31: helpers as cards (ask_helper, helpers.ts) and a limit hand-off as a swap of the thread's driver (driver-swap.ts).
+  const helpers = helperRunner({ store, bus, host: diveHost, outOf: (t) => outOfUsageAnywhere({ tool: t, hostId: "", account: undefined } as never), liveDiff: async (sid, lane) => (mesh.repo ? diffFiles((await mesh.repo(sid, lane, { op: "shell", command: LIVE_DIFF, timeoutSec: 30 } as RepoCall)) ?? "") : null) });
+  mesh.helpers = helpers;
+  mesh.onSwap = (sid, from, to, why) => swapDriver(store, sid, from, to, why);
   if (o.decisionLog)
     mesh.lessons = {
       call: async (sid, lane, name, args) => {
@@ -3246,13 +3630,15 @@ export async function createApp(o: AppOptions) {
   };
   // How much memory the server holds, every five minutes, and what kind: past the heap's cap the container is what runs out,
   // with file buffers (outside the heap) the usual cause (2026-11-01: killed twice at 512 MB with nothing in the log to say why).
-  if (!o.local) {
-    setInterval(() => {
-      const m = process.memoryUsage();
-      const mb = (n: number) => Math.round(n / 1048576);
-      console.log(`[mem] rss ${mb(m.rss)} MB · heap ${mb(m.heapUsed)}/${mb(m.heapTotal)} · buffers ${mb(m.arrayBuffers)} · external ${mb(m.external)}`);
-    }, 5 * 60_000).unref();
-  }
+  // Stopped as the server closes, as every timer of its own is: left going, each app started and closed in one process (the tests,
+  // a desktop restart of the server) left one more behind.
+  const memLog = o.local
+    ? null
+    : setInterval(() => {
+        const m = process.memoryUsage();
+        const mb = (n: number) => Math.round(n / 1048576);
+        console.log(`[mem] rss ${mb(m.rss)} MB · heap ${mb(m.heapUsed)}/${mb(m.heapTotal)} · buffers ${mb(m.arrayBuffers)} · external ${mb(m.external)}`);
+      }, 5 * 60_000).unref();
   // Your other computers, linked to this one's Friday (local/computers.ts); NoLinks where there is no person here to own them.
   const links = o.local ? new LocalLinks(o.local.user) : new NoLinks();
   /** The local edition's other computers, when this is it (the hosted registry is something else). */
@@ -3282,6 +3668,40 @@ export async function createApp(o: AppOptions) {
       };
       hooks.heard = (id, version) => localLinks.said(id, version);
     }
+  }
+  /** Your other computers added over SSH (local/add-computer.ts), each a job its page follows step by step. */
+  const computerAdds =
+    localLinks && o.local?.phone
+      ? new ComputerAdds({
+          code: () => o.local!.phone!.pairCode("computer") as Promise<{ link?: string; error?: string }>,
+          linked: () => localLinks.list(),
+          where: async () => {
+            const at = ((await o.local!.phone!.state()) as { computers?: { port: number | null; addresses: string[] } }).computers;
+            return at?.addresses.length ? `at ${at.addresses.join(", ")}${at.port ? ` (port ${at.port})` : ""}` : "";
+          },
+          onChange: () => appChanged("computers"),
+          log: (l) => console.log(l),
+        })
+      : null;
+  // manage_machines (local/machines.ts): any coding session sets up the person's machines itself, a local VM, a computer linked over
+  // SSH (computerAdds above), a host (o.local.hosts), a command on a linked one (localLinks' terminal), each step live on one card.
+  if (o.local) {
+    const phoneHere = o.local.phone;
+    mesh.machinesTool = machinesTool({
+      store,
+      home: process.env.FRIDAY_HOME || path.join(osHome(), ".friday"),
+      computers: async () => {
+        const rows = (localLinks?.list() ?? []).map((c) => ({ id: c.id, name: c.label, connected: true, ...(c.platform ? { platform: c.platform } : {}) }));
+        const st = (await phoneHere?.state().catch(() => null)) as { devices?: { id: string; name: string; kind?: string; platform?: string }[] } | null;
+        for (const dv of st?.devices ?? []) if (dv.kind === "computer" && !rows.some((r) => r.id === dv.id)) rows.push({ id: dv.id, name: dv.name, connected: false, ...(dv.platform ? { platform: dv.platform } : {}) });
+        return rows;
+      },
+      links: localLinks,
+      forget: localLinks && phoneHere ? async (id) => void (localLinks.forget(id), await phoneHere.forget(id)) : null,
+      adds: computerAdds,
+      hosts: o.local.hosts ?? null,
+      sshHosts: () => sshHostsFrom(),
+    });
   }
   /** What one of your other computers is called here, linked now or not (its pairing, local/phone.ts), or null. */
   const computerName = async (id: string): Promise<string | null> => {
@@ -3424,7 +3844,7 @@ export async function createApp(o: AppOptions) {
     }
     if (placed.here) return null;
     poolSent.set(placed.id, [...(poolSent.get(placed.id) ?? []).filter((t) => Date.now() - t < 90_000), Date.now()]);
-    const sent = { ...params, cwd: placed.cwd, worktree: "lane", carry: false, keepTurnMs: REMOTE_KEEP_MS, ...(placed.aside ? { aside: placed.aside } : {}) };
+    const sent = { ...params, cwd: placed.cwd, worktree: "lane", carry: false, keepTurnMs: REMOTE_KEEP_MS, ...(placed.aside ? { aside: placed.aside } : {}), ...(placed.bundle ? { bundle: await callHost("move.pack", { cwd: p.cwd }, hostCtx(owner)) } : {}) }; // spec 32 phase 5: unpushed work goes as a bundle
     try {
       const r = await localLinks.call<{ lane: string }>(placed.id, "start", sent, 10 * 60_000);
       // Where it came from, for a hand-off if that computer goes offline mid-run (onGone below): this computer's folder and its tool.
@@ -3487,7 +3907,7 @@ export async function createApp(o: AppOptions) {
   // ── Automations (automations.ts): the coding tools working on their own ──────────────────────────
   const automations = new AutomationStore(redis, o.prefix);
   /** A coding tool started for an automation's run: on the main lane, or a lane of its own beside it; in its own copy of the folder, or a new project folder when there is none. */
-  const startTool = async (sid: string, owner: { id: string; name: string }, p: { tool: EngineTool; cwd: string; mode: EngineMode; copy: boolean; newLane?: string; project: string; /** With no `cwd`: this project folder (`~/Friday/Projects/…`), made if it isn't there, rather than a new one. */ projectDir?: string; /** The model to run, as the model picker sets it; none is the tool's own. */ model?: string; /** Started again on this lane, in its own copy (a new model or way of working, from Slack's Change). */ lane?: string; /** A copy on this branch, fetched first, the folder's own work left where it is (autopilot's, on a pull request's branch). */ aside?: string; /** Held to the go-ahead list: a Captain's own agent, acting on its own (runner.ts autoGuarded). */ guard?: boolean; /** A Captain's crew mate's rules for what it runs (captain-prefs.ts CrewRules). */ rules?: CrewRules; /** A copy on a new branch made from `base` (a ticket's friday/<issue>-<slug>, ship-loop.ts). */ branch?: { name: string; base: string }; /** Another of your computers to run it on (its id), or "any" with room (machine-pool.ts). */ machine?: string; /** Works in `cwd` beside another agent here, by choice (one writer per folder doesn't hold it back): an automation's steps sharing one copy. */ share?: boolean }) => {
+  const startTool = async (sid: string, owner: { id: string; name: string }, p: { tool: EngineTool; cwd: string; mode: EngineMode; copy: boolean; newLane?: string; project: string; /** With no `cwd`: this project folder (`~/Friday/Projects/…`), made if it isn't there, rather than a new one. */ projectDir?: string; /** The model to run, as the model picker sets it; none is the tool's own. */ model?: string; /** Started again on this lane, in its own copy (a new model or way of working, from Slack's Change). */ lane?: string; /** A copy on this branch, fetched first, the folder's own work left where it is (autopilot's, on a pull request's branch). */ aside?: string; /** Held to the go-ahead list: a Captain's own agent, acting on its own (runner.ts autoGuarded). */ guard?: boolean; /** A copy on a new branch made from `base` (a ticket's friday/<issue>-<slug>, ship-loop.ts). */ branch?: { name: string; base: string }; /** Another of your computers to run it on (its id), or "any" with room (machine-pool.ts). */ machine?: string; /** Works in `cwd` beside another agent here, by choice (one writer per folder doesn't hold it back): an automation's steps sharing one copy. */ share?: boolean; /** A Captain's crew mate's rules for what it runs (captain-prefs.ts CrewRules). */ rules?: CrewRules; /** Which of the tool's accounts here it runs as (runner/accounts.ts); none, its default. */ account?: string; /** Started again in a copy on the same lane: the folder it was copied from, so Apply still brings its work back there. */ copyOf?: string }) => {
     const params = {
       sid,
       invite: signInvite(o.secret, sid, "owner"),
@@ -3498,10 +3918,14 @@ export async function createApp(o: AppOptions) {
       ...(p.cwd && p.copy ? { worktree: "lane", carry: !p.aside && !p.branch, copyName: p.newLane || ENGINE_NAMES[p.tool], ...(p.aside ? { aside: { branch: p.aside, fetch: true } } : p.branch ? { aside: { branch: p.branch.name, base: p.branch.base } } : {}) } : {}),
       ...(p.newLane ? { newLane: p.newLane } : {}),
       ...(p.model ? { model: p.model } : {}),
+      ...(p.account ? { account: p.account } : {}),
       ...(p.lane ? { lane: p.lane } : {}),
       ...(p.guard ? { guard: true } : {}),
       ...(p.rules ? { rules: p.rules } : {}),
       ...(p.share && !(p.cwd && p.copy) ? { share: true } : {}),
+      ...(p.copyOf ? { copyOf: p.copyOf } : {}),
+      // Its workspace's branch is named for the thread (spec 32 section 3.2).
+      ...(p.cwd && p.copy ? { title: (await store.state(sid).catch(() => null))?.title || p.project } : {}),
     };
     // A new agent in its own copy (a Captain's part, a split's piece): on whichever of your computers has room, when spreading is on,
     // or on the one picked for it (machine-pool.ts). A Captain's own lane, and a lane started again, stay where they are.
@@ -3570,6 +3994,7 @@ export async function createApp(o: AppOptions) {
   // Spec 25: what keeps a run going at a turn's end (a done condition not met, a question answered while away), and a heavy task split.
   hub.turnEnd = (sid, lane) => agenticTurnEnd(sid, lane);
   hub.splitter = (sid, lane, seq) => splitTask(sid, lane, seq);
+  hub.claims = async (sid, file) => (groups ? groups.claimHolder(sid, file) : null); // spec 32 leftover b: a write to a claimed file refused before it happens
   // Every crew mate made before on full access, once per Friday home (Arun, 2026-11-15: "make existing crew mates full access too");
   // their access stays theirs to change after.
   if (teammates)
@@ -3604,7 +4029,13 @@ export async function createApp(o: AppOptions) {
     let ask: ((q: { system: string; prompt: string }) => Promise<{ text: string }>) | null = tool ? (q) => callHost("ask", small(q), { serverUrl: selfUrl, user: { id: me.id, name: "" }, runners: localRunners }) as Promise<{ text: string }> : null;
     return ask ? { llm: cliLlm(ask) } : null;
   };
-  const needsYou = new NeedsYou({ store, redis, prefix: o.prefix, handle: (sid, me, cmd) => core.handle(sid, me, cmd), suggester: suggestWith, workflows: { asks: () => (workflows ? workflows.asks() : Promise.resolve([])), answer: async (id, run, ok, said) => { const w = workflows ? await workflows.get(id) : null; if (!w) throw new Error("That workflow is gone."); return workflows!.answer(w, run, ok, said); } }, ...(o.decisionLog ? { checks: { answer: (wid, me, repo, entry, take) => answerCheck(wid, me, repo, entry, take) } } : {}), captains: captainNeeds(), prCommands: { asks: () => prCommandNeeds().asks(), answer: (id, ok) => prCommandNeeds().answer(id, ok) }, ship: { asks: () => (ship ? ship.needs.asks() : Promise.resolve([])), answer: (id, ok) => (ship ? ship.needs.answer(id, ok) : Promise.reject(new Error("Ticket to PR runs in Friday on your own computer."))) } });
+  /**
+   * Crew routines that wait on a connection (teammate-checkins.ts routineBlocked), one Needs you item each: Run it now, or Turn it
+   * off. Set where the crew runs; none without one.
+   */
+  let routineBlocks: () => Promise<ShipAskLike[]> = async () => [];
+  let answerRoutineBlock: (id: string, ok: boolean) => Promise<unknown> = async () => {};
+  const needsYou = new NeedsYou({ store, redis, prefix: o.prefix, handle: (sid, me, cmd) => core.handle(sid, me, cmd), suggester: suggestWith, workflows: { asks: () => (workflows ? workflows.asks() : Promise.resolve([])), answer: async (id, run, ok, said) => { const w = workflows ? await workflows.get(id) : null; if (!w) throw new Error("That workflow is gone."); return workflows!.answer(w, run, ok, said); } }, ...(o.decisionLog ? { checks: { answer: (wid, me, repo, entry, take) => answerCheck(wid, me, repo, entry, take) } } : {}), captains: captainNeeds(), prCommands: { asks: () => prCommandNeeds().asks(), answer: (id, ok) => prCommandNeeds().answer(id, ok) }, ship: { asks: async () => [...(ship ? await ship.needs.asks() : []), ...(shipper ? await shipper.asks().catch(() => []) : []), ...(await routineBlocks().catch(() => []))], answer: (id, ok) => id.startsWith("routine:") ? answerRoutineBlock(id, ok) : (id.startsWith("run:") && shipper ? shipper.answer(id, ok) : ship ? ship.needs.answer(id, ok) : Promise.reject(new Error("Ticket to PR runs in Friday on your own computer."))) } });
   // The daily brief and standup (daily-brief.ts): each person's morning and evening across everything they have going, from the
   // logs. The Crew's places come from the edition's own Crew (set below with the teammates, or the hosted one's).
   let briefCrew: (wid: string, me: { id: string; name: string }) => Promise<(CrewInput & { away: boolean }) | null> = async () => null;
@@ -3645,7 +4076,7 @@ export async function createApp(o: AppOptions) {
    * For tests, in a dry run: tools whose start fails, the tools this computer has (null: as if it couldn't say), and how long a
    * short rate limit is waited out (teamSwitch). Set through the app's `teammates` hooks.
    */
-  const teammateDry: { failing: Set<string>; tools: EngineTool[] | null; retryMs?: number } = { failing: new Set(), tools: null };
+  const teammateDry: { failing: Set<string>; tools: EngineTool[] | null; retryMs?: number; /** Each tool's accounts as the host would list them (crew-accounts.ts). */ accounts?: Partial<Record<AccountTool, AccountRow[]>> } = { failing: new Set(), tools: null };
   /** Sessions and automation runs agents may start for the person in an hour, all agents together: teammates and rooms too. */
   const AGENT_STARTS_PER_HOUR = 8;
   /** Sessions an agent started: those don't start more (one level only), so sessions can't fan out into sessions. */
@@ -4000,8 +4431,12 @@ export async function createApp(o: AppOptions) {
   let routineNow: (id: string, routine: string) => Promise<string | null> = async () => "Routines aren't on here.";
   /** A crew mate's goal checked now, from its Goals page (teammate-goals.ts): null when asked, else why not. */
   let goalNow: (id: string, goal: string) => Promise<string | null> = async () => "Goals aren't on here.";
+  /** A crew mate told it is looping (guardRunaway): what it tried kept on the goal it was working on (teammate-goals.ts tried). */
+  let goalLooped: (sid: string, lane: string, what: string) => Promise<void> = async () => {};
   /** Asks each teammate its check-ins that are due at `now` (a timer calls it; tests call it with a time). */
   let runCheckIns: (now?: Date) => Promise<void> = async () => {};
+  /** A routine's turn over: its run settled (app.ts runRoutine). */
+  let settleRoutine: (sid: string, lane: string) => Promise<void> = async () => {};
   /** Looks at what each crew mate's wakes watch, each at its own pace, and wakes it for what is new (a timer calls it; tests too). */
   let runWakes: (now?: number) => Promise<void> = async () => {};
   /** A go-ahead a crew mate is trusted with, answered yes as the person (trustAnswer, in the crew's setup). */
@@ -4041,7 +4476,8 @@ export async function createApp(o: AppOptions) {
     const base = defaultFolder(name, o.teammatesHome);
     for (let n = 1; n < 100; n++) {
       const f = n === 1 ? base : `${base}-${n}`;
-      if (!taken.has(f.toLowerCase())) return f;
+      // Nor one a deleted teammate left its memory in: a new Nova isn't the old one (crew audit C-012).
+      if (!taken.has(f.toLowerCase()) && !existsSync(path.join(f, MEMORY_FILE))) return f;
     }
     return `${base}-${randomBytes(3).toString("hex")}`;
   };
@@ -4089,6 +4525,10 @@ export async function createApp(o: AppOptions) {
       // The first teammate leads: what is said in the Team room goes to it, and it hands the rest on (agent-mesh.ts).
       if (!list.length) await core.handle(sid, owner, { type: "lead.set", lane, auto: true });
       await startTeammate(sid, owner, t).catch((e: Error) => console.error(`[teammates] ${t.name} didn't start: ${e.message}`));
+      // Made from one sentence (the New agent page's "What do you want done?"; mate-setup.ts): that sentence is the person's first
+      // message in its chat, so it starts on the job and sets up its own routine (manage_routine) as it would when asked there.
+      const first = typeof body.first === "string" ? body.first.trim().slice(0, 4000) : "";
+      if (first) await core.handle(sid, owner, { type: "instruct", lane, text: first }).catch((e: Error) => console.error(`[teammates] ${t.name}'s first message: ${e.message}`));
       return t;
     });
   };
@@ -4328,6 +4768,7 @@ export async function createApp(o: AppOptions) {
   /** What the crew has in hand now (crew-always-on.ts CrewNow): the desktop app's quit question, keep-awake and menu bar, and a host's status. */
   let crewNowFn: () => Promise<CrewNow> = async () => ({ mates: 0, working: 0, needs: 0, nextAt: null, active: false, paused: false });
   let runAway: (now?: number) => Promise<void> = async () => {};
+  let holdCappedWake: (t: Teammate, c: CheckIn, ask: string, title: string) => Promise<void> = async () => {};
   let awayTicking = false;
   let stopAll: (by: { id: string; name: string }) => Promise<string[]> = async () => [];
   let setPaused: (on: boolean) => Promise<void> = async () => {};
@@ -4348,6 +4789,14 @@ export async function createApp(o: AppOptions) {
   let restartLater = new Map<string, string>();
   /** Each crew mate's knowledge and memory history (crew-knowledge.ts), set with the teammates: the routes call it. */
   let crewKnow: CrewKnowledge | null = null;
+  /** A crew mate's suggestions (mate-suggestions.ts): the cards, their answers, and the tools that make them. */
+  let crewSuggest: CrewSuggestions | null = null;
+  /** Teach by showing (crew-teach.ts): a mate's browser handed to the person to record a task, its steps drafted, tested and saved as a skill and a routine. */
+  let crewTeachApi: CrewTeach | null = null;
+  /** A crew mate speaking first (mate-initiative.ts): its check-in by judgment, offer_work and Go ahead. */
+  let crewInit: CrewInitiative | null = null;
+  /** When the person last typed to a crew mate (by id), for "nothing posts while they are typing to it". */
+  const typingAt = new Map<string, number>();
   if (teammates) {
     // Out of usage, a teammate switches to its backup tool and carries on (Arun, 2026-10-27: "add a status for the teammate if
     // its coding tool hit its usage limit then switched to another coding tool to continue the work… also add that too"). Not
@@ -4369,7 +4818,8 @@ export async function createApp(o: AppOptions) {
       // draft first (teammate-goals.ts goAnswers).
       const guard = ev.body.guard;
       let step = "";
-      if (t && !t.trust?.includes(guard) && goAnswers(guard as Parameters<typeof goAnswers>[0]))
+      const facts = { guard, items: ev.body.items ?? [], target: ev.body.target };
+      if (t && verdict(rulesOf(t), facts).answer !== "allow" && goAnswers(guard as Parameters<typeof goAnswers>[0]))
         await teammates.update(t.id, (cur) => {
           const g = cur.goals?.find((x) => x.steps.some((s) => s.needs === guard && s.state === "doing" && s.go && !s.go.used && Date.now() - s.go.at < GO_FOR_MS));
           const s = g?.steps.find((x) => x.needs === guard && x.state === "doing" && x.go && !x.go.used && Date.now() - x.go.at < GO_FOR_MS);
@@ -4377,11 +4827,28 @@ export async function createApp(o: AppOptions) {
           step = s.text;
           return { ...cur, goals: cur.goals!.map((x) => (x.id === g.id ? { ...x, steps: x.steps.map((y) => (y.id === s.id ? { ...y, go: { ...y.go!, used: true as const } } : y)) } : x)) };
         });
-      if (!t?.trust?.includes(guard) && !step) return;
+      let said = t ? accessAnswer(t, guard as GoAhead, ev.body.items, ev.body.target) : null;
+      // A pull request merged on Full access: only once its checks pass (the locked "Merges only when checks pass").
+      if (said === "checks") said = (await prChecksPass(sid, lane, ev.body.items ?? [])) ? "yes" : "checks";
+      if (said === "checks" && !step) {
+        const st = await store.state(sid);
+        if (st.approvals[lane]?.id === ev.body.id) await answerGoAhead(sid, lane, ev.body.id, CHECKS_NO);
+        return;
+      }
+      if (said !== "yes" && !step) {
+        // On Full access it never asks: what its rules don't allow is declined at once, and it carries on without it (crew-access.ts).
+        if (said !== "no") return;
+        const st = await store.state(sid);
+        const own = ownerIn(st);
+        if (!own || st.approvals[lane]?.id !== ev.body.id) return;
+        await answerGoAhead(sid, lane, ev.body.id, FULL_NO);
+        return;
+      }
       const state = await store.state(sid);
       const owner = ownerIn(state);
       if (!owner || state.approvals[lane]?.id !== ev.body.id) return;
-      await store.append(sid, FRIDAY, { type: "goahead.trusted", id: ev.body.id, tag: ev.body.guard, name: t!.name, ...(step ? { step } : {}) }, { lane });
+      const byRule = !step && t ? verdict(rulesOf(t), facts).rule : undefined;
+      await store.append(sid, FRIDAY, { type: "goahead.trusted", id: ev.body.id, tag: ev.body.guard, name: t!.name, ...(step ? { step } : {}), ...(byRule && byRule.from !== "trust" ? { rule: ruleSentence(t!.name, byRule) } : {}), ...(!step && !byRule && t!.access === "full" ? { full: true as const } : {}) }, { lane });
       await core.handle(sid, owner, { type: "approval.answer", lane, id: ev.body.id, approve: true });
     };
     overnightAnswer = async (sid, ev) => {
@@ -4391,8 +4858,10 @@ export async function createApp(o: AppOptions) {
       const t = place ? await teammates.get(place.id) : null;
       if (!t) return false;
       // Its standing trust for this kind answers it (trustAnswer), away or not: not skipped here as well.
-      if (t.trust?.includes(ev.body.guard)) return true;
-      const hit = overnightMatch(t.overnight, { guard: ev.body.guard, item: ev.body.items[0] ?? "", ...(ev.body.target ? { target: ev.body.target } : {}) });
+      if (accessAnswer(t, ev.body.guard as GoAhead, ev.body.items, ev.body.target) !== null) return true;
+      // A rule that says ask first beats the away list too.
+      if (verdict(rulesOf(t), { guard: ev.body.guard, items: ev.body.items, target: ev.body.target }).answer === "ask") return false;
+      const hit = overnightMatchAll(t.overnight, ev.body.guard, ev.body.items, ev.body.target);
       if (!hit) return false;
       const state = await store.state(sid);
       const owner = ownerIn(state);
@@ -4481,7 +4950,6 @@ export async function createApp(o: AppOptions) {
     };
     /** Short rate limits a lane rode out by waiting, by session and lane: when each retry was set, to give up after a few. */
     const retried = new Map<string, number[]>();
-    const RETRIES = 3;
     /** One lane of a teammate started again as `t` says; false when its tool didn't start. */
     const restartLane = async (sid: string, by: { id: string; name: string }, t: Teammate, lane: string, at?: { lane: string; keepAs: string }) => {
       await stopOnMachine(sid, by, lane).catch(() => {});
@@ -4550,7 +5018,7 @@ export async function createApp(o: AppOptions) {
         const events = await store.events(p.sid).catch(() => null);
         if (events) places.push({ sid: p.sid, room: p.room?.name ?? null, events, lanes: p.lanes });
       }
-      return awayBrief(places, list.map((t) => ({ id: t.id, name: t.name, lane: t.lane })), since, until);
+      return awayBrief(places, list.map((t) => ({ id: t.id, name: t.name, lane: t.lane })), since, until, readAsk);
     };
     /**
      * The brief posted in the Team room (team.brief), which the page draws as the morning brief and notifies with. Only when it
@@ -4562,7 +5030,18 @@ export async function createApp(o: AppOptions) {
       if (!team) return;
       const b = await briefOf(since, until);
       if (!briefWorthPosting(b)) return;
-      await store.append(team, FRIDAY_SAYS, { type: "team.brief", ...b }, { lane: MAIN_LANE });
+      // The Crew room's own keeps its summary; each mate's part (mates) is drawn in the mate's own chat, below.
+      const { mates: perMate, ...room } = b;
+      await store.append(team, FRIDAY_SAYS, { type: "team.brief", ...room }, { lane: MAIN_LANE });
+      // And in each mate's own chat, from the mate: a good morning and its own part of the brief (mock 12), where the person reads it.
+      for (const m of perMate ?? []) {
+        const mine = <T extends { lane: string }>(xs: T[] | undefined) => xs?.filter((x) => x.lane === m.lane);
+        const own = { ...b, done: mine(b.done)!, failed: mine(b.failed)!, waiting: mine(b.waiting)!, assumptions: mine(b.assumptions)!, usage: mine(b.usage)!, ...(b.stops ? { stops: b.stops.filter((x) => x.lane === m.lane) } : {}), ...(b.overnight ? { overnight: mine(b.overnight)! } : {}), mates: [m] };
+        const who = (await teammates.list()).find((t) => t.lane === m.lane);
+        if (!who) continue;
+        await store.append(team, FRIDAY, { type: "mate.note", mate: who.id, name: who.name, text: "Good morning. Here is what happened while you were away.", why: "Morning brief" }, { lane: m.lane });
+        await store.append(team, FRIDAY_SAYS, { type: "team.brief", ...own }, { lane: m.lane });
+      }
       console.log(`[teammates] ${briefLine(b)}`);
     };
     /**
@@ -4648,6 +5127,8 @@ export async function createApp(o: AppOptions) {
      * has work in hand: something queued, a resume or wake due within two hours, or a board still being worked on.
      */
     const wantsAwake = async (): Promise<boolean> => {
+      // A turn under way in any of the person's own sessions, crew or not (agent gaps, 2026-12-12: the Mac slept mid-refactor).
+      if ((await Promise.resolve().then(() => hostRunning()).catch(() => 0)) > 0) return true;
       if (await teammates.paused()) return false;
       // A room running on its own keeps the computer awake for as long as it runs.
       if (Object.keys(await teammates.selfRuns()).length) return true;
@@ -4712,7 +5193,6 @@ export async function createApp(o: AppOptions) {
      * a question is answered once, "decide it yourself" (team-away.ts awayAnswer). And a lane whose tool was changed while it worked
      * starts again on it now (restartLater).
      */
-    const ERROR_RETRIES = [2, 10, 30];
     const afterTeamRun = async (sid: string, lane: string, end: SessionEvent) => {
       if (end.body.type !== "run.ended") return;
       const later = restartLater.get(`${sid} ${lane}`);
@@ -4728,14 +5208,17 @@ export async function createApp(o: AppOptions) {
       if (sr && !end.body.cut) return void (await afterSelfRun(sid, lane, end));
       if (end.body.cut) return;
       const [state, events] = await Promise.all([store.state(sid), store.events(sid)]);
+      // A wake, a routine, a check-in or a goal's turn just ended: the mate looks at what changed, once (mate-initiative.ts).
+      if (crewInit && sid === (await teammates.team())) {
+        const began = events.findLast((e) => e.seq < end.seq && (e.lane ?? MAIN_LANE) === lane && e.body.type === "run.started")?.body;
+        const cause = began?.type === "run.started" ? events.find((e) => e.seq === began.causedBy)?.body : undefined;
+        const mate = cause?.type === "instruction" && (isWake(cause.text) || isCheckIn(cause.text)) ? (await teammates.list()).find((t) => t.lane === lane) : undefined;
+        if (mate) setTimeout(() => void crewInit?.tick({ only: mate.id, woke: true }).catch((e) => closingOr("[initiative]", e)), Number(process.env.FRIDAY_INITIATIVE_WAKE_MS) >= 0 && process.env.FRIDAY_INITIATIVE_WAKE_MS ? Number(process.env.FRIDAY_INITIATIVE_WAKE_MS) : 3000).unref?.();
+      }
       if (end.body.outcome === "error") {
-        // Told to stop or hold since: theirs to send on (held.ts). Stopped by its provider's safeguards: never sent there again.
-        if (heldByPerson(events, lane) || policyFlagged(end.body.error)) return;
-        if (limitHit(end.body.error, end.ts)) return;
-        // Counted since its current task began: its turns on one task tried three times at most.
-        const from = events.findLast((e) => (e.lane ?? MAIN_LANE) === lane && e.body.type === "instruction" && (e.actor.kind === "human" || e.body.mesh?.kind === "task" || !!e.body.mesh?.board))?.seq ?? 0;
-        const tries = events.filter((e) => e.seq > from && (e.lane ?? MAIN_LANE) === lane && e.body.type === "resume.scheduled" && e.actor.id === FRIDAY_SAYS.id).length;
-        if (tries < ERROR_RETRIES.length) await scheduleTeamResume(sid, lane, Date.now() + ERROR_RETRIES[tries]! * 60_000 * (teammateDry.retryMs !== undefined ? teammateDry.retryMs / 60_000 : 1));
+        // One rule for every session (recovery.ts): never a lane the person stopped, a flagged turn, a limit or a sign-in.
+        const r = retryAfterError(events, lane, end, { by: FRIDAY_SAYS.id, scaleMs: teammateDry.retryMs ?? 60_000 });
+        if (r.retry) await scheduleTeamResume(sid, lane, r.at);
         return;
       }
       const a = await teammates.away();
@@ -4782,10 +5265,8 @@ export async function createApp(o: AppOptions) {
       const blocked = lane === lead ? blockedOnPerson(leadSaid(events, lane, start?.seq ?? 0)) : null;
       if (blocked) return void (await selfRunOff(sid, `Waiting on you: ${blocked}`));
       if (end.body.outcome === "error") {
-        if (limitHit(end.body.error, end.ts)) return;
-        const from = events.findLast((e) => (e.lane ?? MAIN_LANE) === lane && e.body.type === "instruction" && (e.actor.kind === "human" || e.body.mesh?.kind === "task" || !!e.body.mesh?.board))?.seq ?? 0;
-        const tries = events.filter((e) => e.seq > from && (e.lane ?? MAIN_LANE) === lane && e.body.type === "resume.scheduled" && e.actor.id === FRIDAY_SAYS.id).length;
-        if (tries < ERROR_RETRIES.length) await scheduleTeamResume(sid, lane, Date.now() + ERROR_RETRIES[tries]! * 60_000 * (teammateDry.retryMs !== undefined ? teammateDry.retryMs / 60_000 : 1));
+        const r = retryAfterError(events, lane, end, { by: FRIDAY_SAYS.id, scaleMs: teammateDry.retryMs ?? 60_000, nudges: true });
+        if (r.retry) await scheduleTeamResume(sid, lane, r.at);
         return;
       }
       const said = events.findLast((e) => e.seq > (start?.seq ?? 0) && e.seq < end.seq && (e.lane ?? MAIN_LANE) === lane && e.body.type === "agent.message" && !!e.body.text.trim());
@@ -4834,7 +5315,11 @@ export async function createApp(o: AppOptions) {
       for (const lane of lanes) {
         const ask = state.approvals[lane];
         // Never somebody's computer (hostsOwn): that is theirs to allow, room on its own or not.
-        if (!ask || ask.hostsOwn || !(await redis.set(`${o.prefix}selfrun-approved:${sid}:${ask.id}`, "1", "EX", 86_400, "NX"))) continue;
+        if (!ask || ask.hostsOwn) continue;
+        // Not what its mate's own rules say to ask about, nor a locked kind (money, keys, deleting, a merge, a safety check): the person's.
+        const mateId = Object.entries(place.lanes).find(([, l]) => l === lane)?.[0];
+        if (!selfRunMayAnswer(mateId ? await teammates.get(mateId) : null, ask)) continue;
+        if (!(await redis.set(`${o.prefix}selfrun-approved:${sid}:${ask.id}`, "1", "EX", 86_400, "NX"))) continue;
         // As Friday, not the person: the room runs on its own, at full access.
         const r = await store.append(sid, FRIDAY_SAYS, { type: "instruction", text: "[Friday] Approved: this room runs on its own, at full access.", interrupt: false, approval: { id: ask.id, approve: true }, hop: 1 }, { lane });
         if (r.ok) void bus.wake(sid, lane);
@@ -4861,6 +5346,13 @@ export async function createApp(o: AppOptions) {
       const moved = !(had && had.at >= sr.since && !movedSince(events, had.seq));
       const stalls = moved ? 0 : had!.stalls + 1;
       const naps = moved ? 0 : (had!.naps ?? 0);
+      // Slept through every step with nothing moved: the room stops running on its own, rather than waking every day for good.
+      if (stalls >= STALL_NUDGES && naps >= MAX_NAPS) {
+        // Still something open to wake for (a dated goal, a wake on something other than the clock): it sleeps on, a day at a time.
+        const mates = (await teammates.list()).filter((t) => t.id in place.lanes);
+        const open = keepsSleeping({ goals: mates.flatMap((t) => t.goals ?? []), wakes: state.wakes, lanes, watching: mates.some((t) => (t.checkins ?? []).some((c) => !!c.on && !c.off)) }, now);
+        if (!open) return void (await selfRunOff(sid, NAPS_OVER));
+      }
       if (stalls >= STALL_NUDGES) {
         // Nothing moved in its nudges and nothing will wake it: Friday sets the lead a wake of its own, an hour, then four, then a day
         // at a time while nothing moves, and the room sleeps. It ends only when the goal is reached, it waits on the person, or its
@@ -5193,6 +5685,14 @@ export async function createApp(o: AppOptions) {
           if (r.ok && name && !stopped.includes(name)) stopped.push(name);
         }
       }
+      // And each coding session a mate was brought into (C-009).
+      for (const v of await visits.all()) {
+        const state = await store.state(v.sid).catch(() => null);
+        if (!state || runOf(state, v.lane).status !== "running") continue;
+        const r = await core.handle(v.sid, by, { type: "run.pause", lane: v.lane });
+        const name = list.find((t) => t.id === v.mate)?.name;
+        if (r.ok && name && !stopped.includes(name)) stopped.push(name);
+      }
       return stopped;
     };
     /** The team paused or let go on: held, nothing of the agents' starts; let go, what waited is started. */
@@ -5419,6 +5919,8 @@ export async function createApp(o: AppOptions) {
         };
         if (action === "create") {
           if (!given.name || !given.text) return { output: "Give the routine a name and what it does.", isError: true };
+          // Its own idea (not what the person asked for in this chat) and not on Full access: a card to Add, not a routine (spec 28).
+          if (args.asked !== true && t.access !== "full" && crewSuggest) return crewSuggest.asRoutine(sid, lane, t, { every: "daily", ...given });
           if (routines.length >= MAX_CHECKINS) return { output: `${t.name} has ${MAX_CHECKINS} routines, as many as a crew mate keeps. Change or delete one first.`, isError: true };
           const same = routines.find((c) => (c.name ?? "").toLowerCase() === (given.name as string).toLowerCase());
           if (same) return { output: `${t.name} already has a routine called "${same.name}" [id ${same.id}]: change it with update.`, isError: true };
@@ -5549,19 +6051,23 @@ export async function createApp(o: AppOptions) {
       const end = events.findLast((e) => e.body.type === "run.ended" && (e.lane ?? MAIN_LANE) === lane);
       if (end?.body.type !== "run.ended" || end.body.outcome !== "error") return false;
       const by = ownerIn(state);
-      if (!by || !limitHit(end.body.error, end.ts)) return false;
+      // Signed out of its tool (an expired login): another of the person's accounts for the same tool first, when one is signed in;
+      // else nothing brings it back by itself, so it goes to its backup as for a spent allowance, and back to its own tool later
+      // (backAt), rather than the same turn tried again on the same signed-out tool (crew log audit, 2026-12-16: 33 retries on 12-03,
+      // none handed on).
+      const out = signedOut(end.body.error);
+      if (!by || (!out && !limitHit(end.body.error, end.ts))) return false;
+      if (out && (await toOtherAccount(sid, lane, place, by, end.seq, events, state))) return true;
       // The account's allowance spent switches it; a limit gone in a minute (a per-minute 429, "too many requests") is waited out
       // and the turn tried again, a few times, before the backup is the answer (2026-10-27 audit: a per-minute 429 put a teammate
       // on its backup for five hours).
-      let hit = planLimitHit(end.body.error, end.ts);
+      let hit = out ? { resetsAt: null } : planLimitHit(end.body.error, end.ts);
       if (!hit) {
-        const key = `${sid} ${lane}`;
-        const recent = (retried.get(key) ?? []).filter((at) => Date.now() - at < 30 * 60_000);
-        if (recent.length < RETRIES) {
-          retried.set(key, [...recent, Date.now()]);
+        const at = waitOutShortLimit(retried, `${sid} ${lane}`, { baseMs: teammateDry.retryMs ?? 30_000 });
+        if (at !== null) {
           // Kept as a resume (the log and the store's list of them), so a restart meanwhile doesn't lose it; at its time it goes
           // only if nothing ran and nobody wrote on the lane since (teamResume) (2026-10-28 audit).
-          await scheduleTeamResume(sid, lane, Date.now() + (teammateDry.retryMs ?? 30_000) * 2 ** recent.length);
+          await scheduleTeamResume(sid, lane, at);
           return true;
         }
         hit = { resetsAt: null };
@@ -5602,6 +6108,38 @@ export async function createApp(o: AppOptions) {
         return carryOn(sid, lane, place.keepAs, by, t, next, end.seq, events, state);
       });
       return switched;
+    };
+    /**
+     * A crew mate whose tool says it isn't signed in carries on as another of the person's accounts for that tool, signed in on the
+     * computer it runs on (crew-accounts.ts; Arun, 2026-12-16: "Fall over to my accounts"). Never for usage running out: that goes
+     * to its backup tool as before. None signed in, or it is already off its own: false, and the usual hand-on follows.
+     */
+    const toOtherAccount = (sid: string, lane: string, place: { id: string; keepAs?: string }, by: { id: string; name: string }, endSeq: number, events: SessionEvent[], state: SessionState) =>
+      teammates.locked(`t:${place.id}`, async () => {
+        const t = await teammates.get(place.id);
+        if (!t || t.tool === "friday" || !hasAccounts(t.tool) || t.switched || state.engines[lane]?.tool !== t.tool) return false;
+        const tool = t.tool;
+        const rows = await hostAccounts(by, tool);
+        const to = rows ? accountToFallTo(rows, t.account) : null;
+        const next = to ? onOtherAccount(t, to) : null;
+        if (!rows || !to || !next) return false;
+        await teammates.put(next);
+        const keep = place.keepAs ? { lane, keepAs: place.keepAs } : undefined;
+        if (!(await restartLane(sid, by, next, lane, keep))) {
+          await teammates.put(t);
+          await restartLane(sid, by, t, lane, keep);
+          return false;
+        }
+        for (const l of await lanesOfMate(next)) if (!(l.sid === sid && l.lane === lane) && !l.busy) await restartLane(l.sid, by, next, l.lane, l.at);
+        await store.append(sid, FRIDAY_SAYS, { type: "teammate.switched", name: t.name, lane, from: tool, to: tool, until: null, signedOut: true, account: to.label });
+        // Another account is another conversation (its own folder of them): it is given the record of the turn that stopped.
+        await tellTeammate(sid, lane, accountText(tool, accountName(rows, t.account), to.label, handoffBrief(events, lane, endSeq)), { hop: hopBehind(state, events, lane) });
+        return true;
+      });
+    /** A tool's accounts on the person's computer, each signed in or not (runner/local-api.ts "accounts"); null when it can't say. */
+    const hostAccounts = async (by: { id: string; name: string }, tool: AccountTool): Promise<AccountRow[] | null> => {
+      if (process.env.FRIDAY_TEAMMATES_DRY === "1") return teammateDry.accounts?.[tool] ?? null;
+      return (callHost("accounts", { tool }, hostCtx(by)) as Promise<{ accounts?: Partial<Record<AccountTool, AccountRow[]>> }>).then((r) => r.accounts?.[tool] ?? null, () => null);
     };
     /**
      * A lane onto the tool a crew mate switched to, and it told where it was: the switch on its own, or the one the person said yes
@@ -5659,11 +6197,14 @@ export async function createApp(o: AppOptions) {
           if (!team) return;
           const by = ownerIn(await store.state(team));
           if (!by) return;
+          // Off a signed-out account: back once that account is signed in again, looked at from a couple of minutes on (crew-accounts.ts).
+          const due = async (sw: NonNullable<Teammate["switched"]>) =>
+            sw.signedOut ? Date.now() - sw.at >= LOOK_BACK_MS && hasAccounts(sw.from) && mayGoBack((await hostAccounts(by, sw.from)) ?? [], sw.fromAccount) : backAt(sw) <= Date.now();
           for (const t of await teammates.list()) {
-            if (!t.switched || backAt(t.switched) > Date.now()) continue;
+            if (!t.switched || !(await due(t.switched))) continue;
             await teammates.locked(`t:${t.id}`, async () => {
               const cur = await teammates.get(t.id);
-              if (!cur?.switched || backAt(cur.switched) > Date.now()) return;
+              if (!cur?.switched || !(await due(cur.switched))) return;
               // Put on its own model while on its backup: it went off the backup then (the edit cleared the switch).
               const was = cur.tool;
               if (was === "friday") return;
@@ -5680,7 +6221,7 @@ export async function createApp(o: AppOptions) {
                 const brief = handoffBrief(events.filter((e) => e.ts >= sw.at), l.lane, Infinity);
                 await restartLane(l.sid, by, next, l.lane, l.at);
                 // Said in the Team room as before, and in a room only when it worked there meanwhile.
-                if (l.sid === team || brief) await store.append(l.sid, FRIDAY_SAYS, { type: "teammate.switched", name: cur.name, lane: l.lane, from: was, to: sw.from, until: null, back: true, ...(brief ? { brief } : {}) });
+                if (l.sid === team || brief) await store.append(l.sid, FRIDAY_SAYS, { type: "teammate.switched", name: cur.name, lane: l.lane, from: was, to: sw.from, until: null, back: true, ...(brief ? { brief } : {}), ...(sw.signedOut ? { signedOut: true as const } : {}) });
                 // Its backup ran out too, and its last turn there ended on that limit: the turn goes again now its own tool is back,
                 // with what it was given, unless a resume is set for it already or something waits in its queue (2026-10-28: both
                 // tools out in the night left the work where it stopped).
@@ -5719,8 +6260,10 @@ export async function createApp(o: AppOptions) {
     // Check-ins (teammates.ts CheckIn): each due one asked of its teammate in the Team room, once per slot.
     runCheckIns = async (now = new Date()) => {
         // A gap since the routines were last looked at, longer than a few rounds of the timer: this computer slept through it.
-        const was = lastLooked;
+        // Kept in the store too, so a routine due while Friday itself was closed is caught up at the next start (J-004, C-019).
+        const was = lastLooked || Number(await redis.get(`${o.prefix}crew:looked`).catch(() => 0)) || 0;
         lastLooked = now.getTime();
+        void redis.set(`${o.prefix}crew:looked`, String(lastLooked)).catch(() => {});
         const slept = was && now.getTime() - was > 10 * 60_000 ? new Date(was) : null;
         const team = await teammates.team();
         if (!team) return;
@@ -5765,6 +6308,19 @@ export async function createApp(o: AppOptions) {
               if (await holdForPlan(t, { kind: "goal", id: g.id, title: g.title, urgent: false }, ask)) continue;
               await tellTeammate(team, t.lane, ask, { ownTurn: true }).catch((e) => closingOr("[teammates] goal check", e));
             }
+          // A run that failed is tried again after a wait, up to MAX_RETRIES times, then the mate asks (teammate-checkins.ts retryDue), and one left Running
+          // by a Friday that closed meanwhile is closed as failed.
+          for (const c of t.checkins ?? []) {
+            const f = retryDue(c, now.getTime(), Number(process.env.FRIDAY_ROUTINE_RETRY_MS) > 0 ? Number(process.env.FRIDAY_ROUTINE_RETRY_MS) : undefined);
+            if (f && !c.off) {
+              const took = await teammates.update(t.id, (cur) => ((cur.checkins ?? []).some((x) => x.id === c.id && x.runs?.some((r) => r.id === f.id && !r.retried)) ? { ...cur, checkins: cur.checkins!.map((x) => (x.id === c.id ? { ...x, runs: x.runs!.map((r) => (r.id === f.id ? { ...r, retried: true as const } : r)) } : x)) } : null));
+              // Told why the last try failed, and to take another way: the same words again failed the same way (crew log audit, 2026-12-16).
+              if (took) await runRoutine(took, c, undefined, retryText(checkInText(c), f), undefined, false, { retryOf: f.id }).catch((e) => closingOr("[teammates] routine retry", e));
+            }
+            const live = new Set([...pendingRuns.values()].flat().map((x) => x.run));
+            const stale = (c.runs ?? []).filter((r) => r.state === "running" && !live.has(r.id) && now.getTime() - r.start > 30 * 60_000);
+            if (stale.length) await teammates.update(t.id, (cur) => ({ ...cur, checkins: (cur.checkins ?? []).map((x) => (x.id === c.id ? { ...x, runs: stale.reduce((rs, r) => endRun(rs, r.id, { state: "failed", reason: "Friday closed before it finished.", at: now.getTime() }), x.runs) } : x)) }));
+          }
           // What is due is read and its slot written under the teammate's lock, from the record as it is then: a check-in is
           // asked once a slot however the clock ticks, and never of a teammate removed meanwhile.
           let due: { c: CheckIn; slot: string; missed?: Date }[] = [];
@@ -5782,6 +6338,8 @@ export async function createApp(o: AppOptions) {
           // As Friday, on the person's schedule, and a turn of its own: handed into a turn under way, its answer was never read as
           // the check-in's (teammate-checkins.ts quietCheckIns).
           for (const { c, missed } of due) {
+            // At least five minutes between two scheduled runs (spec 28): a slot too soon after the last is let go.
+            if (tooSoon(c, now.getTime())) continue;
             const m = missed ? { due: c.every === "hourly" || c.every === "every" ? clockIn(missed.getTime(), c.tz) : c.at, now: clockIn(now.getTime(), c.tz, now.getTime()) } : undefined;
             if (await holdForPlan(next, { kind: "routine", id: c.id, title: c.name || c.text.split("\n")[0]!.slice(0, 60), urgent: !!c.urgent }, checkInText(c, m))) continue;
             await runRoutine(next, c, m).catch((e) => closingOr("[teammates] routine", e));
@@ -5869,23 +6427,94 @@ export async function createApp(o: AppOptions) {
      * Not started when another mate already has the same work (crew-dupes.ts; spec 24 wave 2): left to it with one quiet line.
      * `check` false: the person pressed Run now, and that is theirs to say.
      */
-    const runRoutine = async (t: Teammate, c: CheckIn, missed?: { due: string; now: string }, ask = checkInText(c, missed), news?: string, check = true): Promise<string | null> => {
+    /**
+     * The routine runs being waited on, by the lane they were asked on: when that lane's turn ends, its state and reason are written
+     * to the routine's runs (settleRoutineRun). Held in memory: a run whose Friday closed meanwhile is closed by the next look.
+     */
+    const pendingRuns = new Map<string, { mate: string; routine: string; run: string; ask: string; at: number; retryOf?: string; name: string }[]>();
+    const runKey = (sid: string, lane: string) => `${sid}|${lane}`;
+    const runRoutine = async (t: Teammate, c: CheckIn, missed?: { due: string; now: string }, ask = checkInText(c, missed), news?: string, check = true, opts: { test?: boolean; retryOf?: string } = {}): Promise<string | null> => {
       const team = await teammates.team();
       if (!team) return "There is no crew yet.";
       const what = news ? `${c.name || workLine(c.text)}: ${news}` : c.name || workLine(c.text);
+      const had = opts.test ? c : ((await teammates.get(t.id))?.checkins?.find((x) => x.id === c.id) ?? c);
+      // Its last runs all stopped on the same app or extension not being connected: it waits for that, rather than hitting the same
+      // wall every slot (crew log audit, 2026-12-16), and runs again by itself once it is there. Said once, in Needs you (routineBlocks).
+      const blocked = opts.test ? null : routineBlocked(had);
+      if (blocked && !(await connectedNow(blocked))) return `It waits for ${blocked} to be connected.`;
+      // A wake runs at most MAX_WAKES_PER_DAY times a day, each run a turn its budget pays for (spec 28, behaviour 6): past it, it waits.
+      if (c.on && !opts.test) {
+        if (wakeCapped(had, Date.now())) {
+          const why = `Woke ${MAX_WAKES_PER_DAY} times in a day: it waits until tomorrow.`;
+          await teammates.update(t.id, (cur) => ({ ...cur, checkins: (cur.checkins ?? []).map((x) => (x.id === c.id ? { ...x, error: why } : x)) }));
+          return why;
+        }
+      }
       const dupe = check ? await dupeOf(t, news ? `${news}\n${c.text}` : `${c.name ?? ""} ${c.text}`).catch(() => null) : null;
       if (dupe) return (await fold(team, t, what, dupe, news), null);
-      if (c.where !== "thread") return (await tellTeammate(team, t.lane, ask, { ownTurn: true }), null);
+      /** The run begun on the routine's list, and waited for on its lane. */
+      const begin = async (sid: string, lane: string) => {
+        const id = `u${Date.now().toString(36)}${randomBytes(2).toString("hex")}`;
+        const at = Date.now();
+        const key = runKey(sid, lane);
+        pendingRuns.set(key, [...(pendingRuns.get(key) ?? []), { mate: t.id, routine: c.id, run: id, ask, at, ...(opts.retryOf ? { retryOf: opts.retryOf } : {}), name: c.name || workLine(c.text) }]);
+        await teammates.update(t.id, (cur) => ({ ...cur, checkins: (cur.checkins ?? []).map((x) => (x.id === c.id ? { ...x, runs: startRun(x.runs, { id, start: at, state: "running", ...(opts.test ? { test: true as const } : {}), ...(opts.retryOf ? { retryOf: opts.retryOf } : {}) }) } : x)) }));
+      };
+      if (c.where !== "thread") {
+        await begin(team, t.lane);
+        return (await tellTeammate(team, t.lane, ask, { ownTurn: true }), null);
+      }
+      // A run that can't start (no owner, the mate's threads full) is recorded as a failed run with its reason, so the routine's row says
+      // so instead of the clock quietly passing it by (C-006). Not for Test now: the person is told in answer.
+      const cannot = async (reason: string): Promise<string> => {
+        if (!opts.test) {
+          const at = Date.now();
+          await teammates.update(t.id, (cur) => ({ ...cur, checkins: (cur.checkins ?? []).map((x) => (x.id === c.id ? { ...x, runs: startRun(x.runs, { id: `u${at.toString(36)}${randomBytes(2).toString("hex")}`, start: at, end: at, state: "failed", reason: reason.slice(0, 200), noRetry: true }) } : x)) })).catch(() => {});
+        }
+        return reason;
+      };
       const owner = ownerIn(await store.state(team));
-      if (!owner) return "The crew has nobody to run it for.";
+      if (!owner) return cannot("The crew has nobody to run it for.");
       const day = new Date().toLocaleDateString("en-US", { month: "short", day: "numeric" });
       const made = await makeRoom(owner, LOCAL_WORKSPACE.id, { thread: t.id, name: `${(c.name || c.text.split("\n")[0]!).slice(0, 48)} · ${day}` });
-      if (typeof made === "string") return made;
+      if (typeof made === "string") return cannot(made);
       const lane = made.room.lanes[t.id];
-      if (!lane) return `${t.name} didn't start in its new thread.${made.failed ? ` ${made.failed}` : ""}`;
+      if (!lane) return cannot(`${t.name} didn't start in its new thread.${made.failed ? ` ${made.failed}` : ""}`);
+      await begin(made.room.sid, lane);
       await tellTeammate(made.room.sid, lane, ask, { ownTurn: true });
       return null;
     };
+    /**
+     * A routine's turn over: how it ended is written to the routine's runs (Running to Succeeded or Failed, with its reason in plain
+     * words and the result to open). A retry that failed too is the person's to hear about: the mate is told to ask them, once.
+     */
+    const settleRoutineRun = async (sid: string, lane: string): Promise<void> => {
+      const key = runKey(sid, lane);
+      const list = pendingRuns.get(key);
+      if (!list?.length) return;
+      const events = await store.events(sid);
+      const last = runsIn(events, new Set([lane])).findLast((r) => r.endedAt !== null);
+      if (!last) return;
+      const p = list.find((x) => last.cause.startsWith(x.ask.slice(0, 80)));
+      if (!p) return;
+      const rest = list.filter((x) => x !== p);
+      if (rest.length) pendingRuns.set(key, rest);
+      else pendingRuns.delete(key);
+      // A hand-over it hit and left (a sign-in, a robot check): the reason says what the person has to do.
+      const hand = events.find((e) => e.seq > last.startSeq && e.seq <= (last.endSeq ?? Infinity) && e.body.type === "tool.result" && handOverOf(e.body.output));
+      const ask = hand?.body.type === "tool.result" ? handOverOf(hand.body.output) : null;
+      const v = runVerdict({ outcome: last.outcome, ...(last.error ? { error: last.error } : {}), said: last.said, ...(ask ? { handOver: HAND_OVER_HEAD(ask.host, ask.kind) } : {}) });
+      await teammates.update(p.mate, (cur) => ({ ...cur, checkins: (cur.checkins ?? []).map((x) => (x.id === p.routine ? { ...x, runs: endRun(x.runs, p.run, { ...v, ...(last.saidSeq ? { proof: { sid, seq: last.saidSeq } } : {}), at: last.endedAt! }) } : x)) }));
+      // A retry that failed with none left (or nothing a retry could fix): the person's to hear about, once.
+      const tries = p.retryOf ? retryDepth((await teammates.get(p.mate))?.checkins?.find((x) => x.id === p.routine)?.runs, { retryOf: p.retryOf }) : 0;
+      if (v.state === "failed" && p.retryOf && (tries >= MAX_RETRIES || v.noRetry)) {
+        const t = await teammates.get(p.mate);
+        const team = await teammates.team();
+        if (t && team)
+          await tellTeammate(team, t.lane, `[Friday] Your routine "${p.name}" failed ${tries + 1} times: ${v.reason ?? "it stopped"}. Tell the person in a line or two what went wrong and ask what they want to do; don't run it again yourself.`, { ownTurn: true }).catch((e) => closingOr("[teammates] routine failed", e));
+      }
+    };
+    settleRoutine = settleRoutineRun;
     goalNow = async (id, goal) => {
       const team = await teammates.team();
       const t = await teammates.get(id);
@@ -5897,6 +6526,17 @@ export async function createApp(o: AppOptions) {
       if (slot) await teammates.update(t.id, (cur) => ({ ...cur, goals: (cur.goals ?? []).map((x) => (x.id === g.id ? { ...x, last: slot } : x)) }));
       await tellTeammate(team, t.lane, goalCheckText(g), { ownTurn: true });
       return null;
+    };
+    goalLooped = async (sid, lane, what) => {
+      const place = await placeOf(sid, lane);
+      if (!place) return;
+      const events = await store.events(sid);
+      const began = events.findLast((e) => (e.lane ?? MAIN_LANE) === lane && e.body.type === "run.started")?.body;
+      const cause = began?.type === "run.started" ? events.find((e) => e.seq === began.causedBy)?.body : undefined;
+      await teammates.update(place.id, (cur) => {
+        const ids = goalsWorkedOn(cur.goals ?? [], cause?.type === "instruction" ? cause.text : "");
+        return ids.length ? { ...cur, goals: cur.goals!.map((g) => (ids.includes(g.id) ? noteTried(g, what) : g)) } : null;
+      });
     };
     routineNow = async (id, routine) => {
       const t = await teammates.get(id);
@@ -5910,7 +6550,51 @@ export async function createApp(o: AppOptions) {
         void runWakes().catch((e) => closingOr("[teammates] wakes", e));
         return null;
       }
-      return runRoutine(t, { ...c, off: undefined }, undefined, undefined, undefined, false);
+      return runRoutine(t, { ...c, off: undefined }, undefined, undefined, undefined, false, { test: true });
+    };
+    /**
+     * Whether what a blocked routine waits on is connected now: Chrome by Friday for Chrome, an app by the person's Connections (on and
+     * answering). Read at most once a minute for each name: Needs you asks on every look.
+     */
+    const connectedSeen = new Map<string, { at: number; v: Promise<boolean> }>();
+    const connectedNow = (name: string): Promise<boolean> => {
+      const n = name.toLowerCase();
+      const had = connectedSeen.get(n);
+      if (had && Date.now() - had.at < 60_000) return had.v;
+      const v = (async () => {
+        if (/chrome/.test(n)) {
+          try {
+            return !!chromeLink?.connected();
+          } catch {
+            return false;
+          }
+        }
+        const servers = (await readConnections().catch(() => ({ servers: [] as { name: string; enabled: boolean }[] }))).servers;
+        const s = servers.find((x) => x.enabled && (x.name.toLowerCase().includes(n) || n.includes(x.name.toLowerCase())));
+        return s ? connectionToolList(s.name).then(() => true, () => false) : false;
+      })();
+      connectedSeen.set(n, { at: Date.now(), v });
+      return v;
+    };
+    routineBlocks = async () => {
+      const out: ShipAskLike[] = [];
+      for (const t of await teammates.list())
+        for (const c of t.checkins ?? []) {
+          const on = c.off ? null : routineBlocked(c);
+          const last = c.runs?.at(-1);
+          if (!on || !last || (await connectedNow(on))) continue;
+          out.push({ id: `routine:${t.id}:${c.id}`, kind: "ticket", title: `${t.name} · ${c.name || workLine(c.text)}`, text: `Needs you: connect ${on}`, detail: `Its last runs stopped on the same thing: ${last.reason ?? `${on} isn't connected.`} It waits, and runs again by itself once ${on} is connected.`, at: last.end ?? last.start, choices: [{ label: "Run it now", value: "yes" }, { label: "Turn it off", value: "no" }] });
+        }
+      return out;
+    };
+    answerRoutineBlock = async (id, ok) => {
+      const [, mate = "", routine = ""] = id.split(":");
+      if (ok) {
+        const why = await routineNow(mate, routine);
+        if (why) throw new Error(why);
+        return;
+      }
+      await teammates.update(mate, (cur) => ((cur.checkins ?? []).some((x) => x.id === routine) ? { ...cur, checkins: cur.checkins!.map((x) => (x.id === routine ? { ...x, off: true as const } : x)) } : null));
     };
     /**
      * Crew mates woken by what happens (Arun, 2026-11-30: "truly enhance capabilities of these crew mates"; mate-wakes.ts): each wake
@@ -5945,6 +6629,7 @@ export async function createApp(o: AppOptions) {
           const who = (await callHost("gh.me", {}, hostCtx(owner)).catch(() => null)) as { me?: string } | null;
           return who?.me ?? "";
         },
+        prChecks: (repo, pr) => prChecks([String(pr), "-R", repo]),
         tools: (server) => connectionToolList(server),
         call: (server, tool, args) => callConnectionTool(server, tool, args),
         // Linear with the person's own key where they set one; Friday's Linear app, where it is signed in, below.
@@ -5989,6 +6674,11 @@ export async function createApp(o: AppOptions) {
           if (!got.news) continue;
           await mark({ fired: now });
           const ask = wakeText(c, got.news.reason, got.news.what, got.news.outside);
+          const fresh = (await teammates.get(t.id))?.checkins?.find((x) => x.id === c.id) ?? c;
+          if (wakeCapped(fresh, now)) {
+            await holdCappedWake(t, fresh, ask, got.news.reason);
+            continue;
+          }
           if (await holdForPlan(t, { kind: "wake", id: c.id, title: got.news.reason, urgent: !!c.urgent || wakeUrgent(on) }, ask)) continue;
           await runRoutine(t, c, undefined, ask, `${got.news.reason}: ${got.news.what}`.slice(0, 600)).catch((e) => closingOr("[teammates] wake", e));
         }
@@ -6011,13 +6701,22 @@ export async function createApp(o: AppOptions) {
       if (!windowsRead || Date.now() - windowsRead.at > 60_000) windowsRead = { at: Date.now(), v: toolOptionsFor(owner.id).catch(() => []) };
       return (await windowsRead.v).find((x) => x.tool === t.tool)?.windows ?? [];
     };
+    /** Work kept under its key: a wake held again before it ran keeps the news of both (mergeHeld). */
+    const keepHeld = async (held: Held): Promise<void> => {
+      const had = await redis.hget(heldHash, heldKey(held)).then((r) => (r ? (JSON.parse(r) as Held) : null)).catch(() => null);
+      await redis.hset(heldHash, heldKey(held), JSON.stringify(mergeHeld(had, held)));
+    };
+    /** A wake over its daily cap, its news kept until a day after the run that brings it under (C-010) rather than dropped. */
+    holdCappedWake = async (t, c, ask, title) => {
+      const until = wakeCapLifts(c, Date.now());
+      await keepHeld({ kind: "wake", id: c.id, mate: t.id, name: t.name, tool: t.tool, title, urgent: false, until, line: `Waits until ${new Date(until).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}: it woke ${MAX_WAKES_PER_DAY} times in a day`, ask, at: Date.now() });
+    };
     /** True when the work was held (kept to run later); false to run it now. */
     const holdForPlan = async (t: Teammate, w: Omit<CrewWork, "mate" | "name" | "tool">, ask: string): Promise<boolean> => {
       const work: CrewWork = { ...w, mate: t.id, name: t.name, tool: t.tool };
       const d = schedule(work, await windowsFor(t).catch(() => []), Date.now());
       if (d.run) return false;
-      const held: Held = { ...work, until: d.until, line: d.line, ask, at: Date.now() };
-      await redis.hset(heldHash, heldKey(work), JSON.stringify(held));
+      await keepHeld({ ...work, until: d.until, line: d.line, ask, at: Date.now() });
       console.log(`[scheduler] ${t.name}: "${w.title}" ${d.line.toLowerCase()}`);
       return true;
     };
@@ -6299,7 +6998,9 @@ export async function createApp(o: AppOptions) {
     };
     mesh.leadNudges = async (sid) => !(await teammates.sessions()).includes(sid) || (!(await teammates.paused()) && (!!(await teammates.away?.().catch(() => null)) || (await askedForBoard(sid))));
     hub.teamPaused = async (sid, lane, people, running) => {
-      if (!(await teammates.sessions()).includes(sid)) return false;
+      // A crew mate brought into a coding session (crew-code.ts) is held by Pause, a move to a host, its budget and hours like any
+      // other of its places (C-009).
+      if (!(await teammates.sessions()).includes(sid) && !(await visits.get(sid, lane))) return false;
       // The crew lives on another computer (crew-home.ts): nothing of it starts here, the person's own message included; it runs there.
       if (crewHome && !(await crewHome.runsHere())) return true;
       // The person's own message always goes through: the one person here is the crew's owner. Pause holds what waits, not a run.
@@ -6310,7 +7011,7 @@ export async function createApp(o: AppOptions) {
       // Its budget spent or its hours over (team-budget.ts): it waits, saying why once; the re-pump starts it when that's over.
       const place = await placeOf(sid, lane);
       const t = place && (await teammates.get(place.id));
-      return !!t?.budget && crewBudget.gate(t, (await placesNow()).flatMap((p) => (p.lanes[t.id] ? [{ sid: p.sid, lane: p.lanes[t.id]! }] : [])), sid, lane);
+      return !!t?.budget && crewBudget.gate(t, [...(await placesNow()).flatMap((p) => (p.lanes[t.id] ? [{ sid: p.sid, lane: p.lanes[t.id]! }] : [])), ...(await visits.ofMate(t.id)).map((v) => ({ sid: v.sid, lane: v.lane }))], sid, lane);
     };
     /**
      * A teammate's memory kept by Friday Code (teammates.ts teammateNote): its MEMORY.md, in its own folder, which its file tools
@@ -6374,9 +7075,188 @@ export async function createApp(o: AppOptions) {
     store.onRunEnded = (sid, lane) => {
       endedBefore?.(sid, lane);
       void know.afterRun(sid, lane).catch((e) => closingOr("[knowledge]", e));
+      void settleRoutine(sid, lane).catch((e) => closingOr("[routines]", e));
     };
     teamTimers.push(setInterval(() => void know.tick().catch((e) => closingOr("[knowledge]", e)), 10 * 60_000));
     teamTimers.at(-1)?.unref?.();
+    // Add on a suggested rule saves it as one of the mate's rules (mate-rules.ts), the same way a card's Always allow does, so the
+    // Rules page lists it and Ask first still beats allow. Where it names a place it becomes a scope; locked kinds never save.
+    bindRuleAcceptor(async (mate, rs) => {
+      if (LOCKED_FOR_RULES.includes(rs.what)) return { ok: false, error: "That one is a decision each time: it can't be a standing rule." };
+      // What is saved is what the card said: the kind and one place, with the sentence built from them (never an unscoped allow).
+      const made = suggestedRule(mate.name, rs);
+      if (!made.ok) return { ok: false, error: made.error };
+      const rule: Rule = { id: `r-${Date.now().toString(36)}`, what: made.what, ...(made.where ? { where: made.where } : {}), answer: made.answer, words: made.words, at: Date.now(), from: "card" };
+      let full = false;
+      const saved = await teammates.update(mate.id, (cur) => {
+        const have = rulesOf(cur);
+        if (have.some((r) => sameRule(r, rule))) return null;
+        if (have.length >= MAX_RULES) return (full = true), null;
+        return { ...cur, rules: [...have, rule], trust: undefined };
+      });
+      if (full) return { ok: false, error: `${mate.name} has ${MAX_RULES} rules already. Remove one first.` };
+      const kept = saved ? rule : rulesOf((await teammates.get(mate.id)) ?? mate).find((r) => sameRule(r, rule));
+      return kept ? { ok: true, ruleId: kept.id } : { ok: false, error: `${mate.name} isn't in the crew any more.` };
+    });
+    // A crew mate's suggestions (mate-suggestions.ts; spec 28, behaviour 2): one card for a routine, a wake, a fact, a lesson, a rule
+    // or a change, answered Add or Not now. A routine goes on its page's list as manage_routine would put it.
+    const suggest = (crewSuggest = crewSuggestions({
+      mateOn: async (sid, lane) => ((p) => (p ? teammates.get(p.id) : null))(await placeOf(sid, lane)),
+      get: (id) => teammates.get(id),
+      update: (id, fn) => teammates.update(id, fn),
+      lock: memoryLock,
+      say: async (sid, lane, body) => void (await store.append(sid, FRIDAY, body, { lane })),
+      // Called inside its lock (mate-suggestions.ts saveFact, forget), so not taken again here.
+      record: (t, by) => keepMemoryChange(t.folder, by, MEMORY_FILE),
+      // The person's own words lately, in the mate's chat and its room's shared thread (a go-ahead given in chat, propose_rule `said`).
+      personSaid: async (sid, lane) =>
+        (await store.events(sid))
+          .filter((e) => e.ts > Date.now() - 86_400_000 && e.actor.kind === "human" && e.body.type === "instruction" && !e.body.approval && [lane, MAIN_LANE].includes(e.lane ?? MAIN_LANE))
+          .slice(-20)
+          .map((e) => (e.body.type === "instruction" ? e.body.text : "")),
+      describeRoutine: (_t, given) => {
+        const c = cleanCheckIn({ every: "daily", tz: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC", ...given }, typeof given.id === "string" ? given.id : `r${Date.now().toString(36)}${randomBytes(2).toString("hex")}`);
+        if (!c) return { ok: false, error: "That isn't a routine: give what it does and how often." };
+        if (c.on === undefined && given.on !== undefined && given.on !== null) return { ok: false, error: "That wake isn't one Friday can watch." };
+        const when = describeCheckIn(c);
+        return { ok: true, routine: c as unknown as Record<string, unknown>, wake: !!c.on, line: `${(c.name || c.text).replace(/[.\s]+$/, "")}: ${when.charAt(0).toLowerCase()}${when.slice(1)}` };
+      },
+      addRoutine: async (t, routine) => {
+        const c = cleanCheckIn(routine, typeof routine.id === "string" && !(t.checkins ?? []).some((x) => x.id === routine.id) ? routine.id : `r${Date.now().toString(36)}${randomBytes(2).toString("hex")}`);
+        if (!c) return "That isn't a routine any more.";
+        if ((t.checkins ?? []).length >= MAX_CHECKINS) return `${t.name} has ${MAX_CHECKINS} routines, as many as a crew mate keeps. Delete one first.`;
+        if ((t.checkins ?? []).some((x) => (x.name ?? "").toLowerCase() === (c.name ?? "").toLowerCase())) return `${t.name} already has a routine called "${c.name}".`;
+        const next = await teammates.update(t.id, (cur) => ((cur.checkins ?? []).length >= MAX_CHECKINS ? null : { ...cur, checkins: [...(cur.checkins ?? []), c] }));
+        return next ? null : `${t.name} has ${MAX_CHECKINS} routines, as many as a crew mate keeps.`;
+      },
+      changeRoutine: async (t, id, patch) => {
+        const c = (t.checkins ?? []).find((x) => x.id === id);
+        if (!c) return "That routine isn't there any more.";
+        const to = cleanCheckIn({ ...c, ...patch }, c.id);
+        if (!to) return "That leaves the routine without what it does.";
+        const retimed = !(to.every === c.every && to.at === c.at && to.days.join() === c.days.join() && to.hours === c.hours);
+        const next = await teammates.update(t.id, (cur) => ({ ...cur, checkins: (cur.checkins ?? []).map((x) => (x.id === c.id ? (retimed ? { ...to, last: undefined } : to) : x)) }));
+        return next ? null : `${t.name} isn't in the crew any more.`;
+      },
+      // Go ahead on an offer (mate-initiative.ts): its task started as a normal turn in the mate's own chat.
+      goAhead: async (t, sg, at) => (crewInit ? crewInit.goAhead(t, sg, at) : "Starting work from an offer isn't set up here."),
+      memoryFile: MEMORY_FILE,
+    }));
+    // A crew mate speaking first (spec 28, behaviour 1): its check-in by judgment, run on a slow timer and after a wake; offer_work is
+    // its own tool for proposing work in a turn. Nothing here acts: Go ahead starts a normal turn, and only the person can say it.
+    const initKey = (id: string) => `${o.prefix}initiative:${id}`;
+    const initiative = (crewInit = crewInitiative({
+      list: async () => (await teammates.list()).filter((t) => t.tool === "friday" || !!t.lane),
+      get: (id) => teammates.get(id),
+      update: (id, fn) => teammates.update(id, fn),
+      place: async (t) => ((team) => (team && t.lane ? { sid: team, lane: t.lane, shared: false } : null))(await teammates.team()),
+      read: async (t, since, shared) => {
+        const team = await teammates.team();
+        const out: InitiativeInputs = { room: "", wakes: "", goals: "", routines: "", memory: "", apps: "" };
+        const cut = (x: string, n: number) => (x.length > n ? `${x.slice(0, n - 1)}…` : x).replace(/\s+/g, " ").trim();
+        if (team) {
+          const events = await store.events(team).catch(() => [] as SessionEvent[]);
+          const mine = events.filter((e) => e.ts > since && (e.lane ?? MAIN_LANE) === t.lane);
+          const room: string[] = [];
+          const wakes: string[] = [];
+          for (const e of mine) {
+            const b = e.body;
+            if (b.type === "instruction" && e.actor.kind === "human" && !b.approval && b.text.trim() && !b.text.startsWith("[")) room.push(`They said: ${cut(b.text, 140)}`);
+            else if (b.type === "instruction" && (isWake(b.text) || isCheckIn(b.text))) wakes.push(cut(b.text.replace(/^\[[^\]]+\]\s*/, ""), 160));
+            else if (b.type === "run.ended" && b.outcome === "error") room.push(`Your last turn failed: ${cut(b.error ?? "it stopped", 120)}`);
+            else if (b.type === "agent.question") room.push(`You asked them: ${cut(b.question, 140)}`);
+            else if (b.type === "engine.approval" && b.guard) room.push(`Waiting on their go-ahead: ${cut(b.items[0] ?? b.why ?? "an action", 120)}`);
+            else if (b.type === "agent.message" && b.text.trim() && !b.text.startsWith("[")) room.push(`You said: ${cut(b.text, 140)}`);
+          }
+          out.room = [...new Set(room)].slice(-10).join("\n");
+          out.wakes = [...new Set(wakes)].slice(-6).join("\n");
+        }
+        out.goals = (t.goals ?? []).filter((g) => !g.done && !g.off).slice(0, 6).map((g) => `${g.title}${g.due ? `, due ${g.due}` : ""}${g.readings.at(-1) ? `, last reading ${g.readings.at(-1)!.value}` : ""}`).join("\n");
+        out.routines = (t.checkins ?? []).filter((c) => !c.off).flatMap((c) => ((r) => (r && r.state === "failed" ? [`${c.name || cut(c.text, 40)} failed: ${cut(r.reason ?? "it stopped", 100)}`] : []))(c.runs?.at(-1))).slice(0, 6).join("\n");
+        out.memory = cut(await readFile(path.join(t.folder, MEMORY_FILE), "utf8").catch(() => ""), 1200);
+        // The person's own apps: only in their own chat, only what reads (an inbox, a calendar), never what writes.
+        if (!shared) {
+          const lines: string[] = [];
+          for (const c of (await readConnections().catch(() => ({ servers: [] as { id: string; name: string; enabled: boolean }[] }))).servers.filter((c) => c.enabled && (!t.apps || t.apps[c.id])).slice(0, 3)) {
+            try {
+              // An app that is slow to answer is left for the next look, never waited on.
+              const slow = <T,>(p: Promise<T>) => Promise.race([p, new Promise<never>((_, no) => setTimeout(() => no(new Error("slow")), 15_000).unref?.())]);
+              const tools = await slow(connectionToolList(c.name));
+              for (const preset of ["email", "event"] as const) {
+                const tool = presetTool(preset, tools);
+                if (!tool) continue;
+                const got = await slow(callConnectionTool(c.name, tool.name, presetArgs(preset, tool, preset === "event" ? "1440" : undefined, Date.now())));
+                if (got.isError) continue;
+                for (const i of appItems(got).slice(0, 8)) lines.push(`${preset === "email" ? "Inbox" : "Calendar"} (${c.name}): ${[i.title, i.from && `from ${i.from}`, i.start && `at ${i.start}`].filter(Boolean).join(", ")}`);
+              }
+            } catch {
+              /* an app that can't be read now is read at the next look */
+            }
+          }
+          out.apps = lines.slice(0, 16).join("\n");
+        }
+        return out;
+      },
+      ask: async (t, q) => {
+        const owner = ownerIn(await store.state((await teammates.team()) ?? ""));
+        const tool: EngineTool | null = t.tool !== "friday" && cheapModel(t.tool) ? t.tool : cheapModel("claude") ? "claude" : null;
+        if (!owner || !tool) return null;
+        const r = (await callHost("ask", { tool, system: q.system, prompt: q.prompt, lean: true, model: cheapModel(tool) }, hostCtx(owner)).catch(() => null)) as { text?: string } | null;
+        return r?.text ? { text: r.text, tokens: Math.ceil((q.system.length + q.prompt.length + r.text.length) / 4) } : null;
+      },
+      // Counted against its day's tokens, the way its turns are (team-budget.ts spentOn reads agent.usage on its lane).
+      spend: async (t, tokens) => {
+        const team = await teammates.team();
+        if (team && t.budget?.tokens) await store.append(team, FRIDAY, { type: "agent.usage", input: Math.round(tokens * 0.8), cached: 0, output: Math.round(tokens * 0.2) }, { lane: t.lane });
+      },
+      say: async (p, body) => void (await store.append(p.sid, FRIDAY, body, { lane: p.lane })),
+      state: async (id) => ({ ...INITIATIVE_NEW, ...(JSON.parse((await redis.get(initKey(id))) ?? "{}") as Partial<InitiativeState>) }),
+      save: async (id, st) => void (await redis.set(initKey(id), JSON.stringify(st), "EX", 30 * 86_400)),
+      away: async () => !!(await teammates.away()),
+      present: () => o.local?.atComputer?.() ?? true,
+      busy: async (t) => {
+        if (Date.now() - (typingAt.get(t.id) ?? 0) < 90_000) return true;
+        const team = await teammates.team();
+        if (!team) return true;
+        const state = await store.state(team).catch(() => null);
+        return !state || ["running", "waiting_for_human"].includes(runOf(state, t.lane).status) || !!state.approvals[t.lane] || pendingFor(state, t.lane).length > 0;
+      },
+      held: async (t) => {
+        const team = await teammates.team();
+        if (!team || (await teammates.paused())) return true;
+        if (heldByPerson(await store.events(team).catch(() => [] as SessionEvent[]), t.lane)) return true;
+        return !!t.budget && !!(await crewBudget.hold(t, (await placesNow()).flatMap((p) => (p.lanes[t.id] ? [{ sid: p.sid, lane: p.lanes[t.id]! }] : []))));
+      },
+      facts: async (t) => ({ memoryLines: (await readFile(path.join(t.folder, MEMORY_FILE), "utf8").catch(() => "")).split("\n").filter((l) => /^\s*[-*]\s+\S/.test(l)).length, apps: t.apps ? Object.keys(t.apps).length : 0 }),
+      start: async (t, task, at) => tellTeammate(at.sid, at.lane, `[Friday] The person said go ahead on something you offered. Do it now, then tell them what you did in a few lines.\n\nThe offer: ${task}`, { ownTurn: true }),
+      suggest: () => crewSuggest,
+      tz: () => Intl.DateTimeFormat().resolvedOptions().timeZone || undefined,
+    }));
+    teamTimers.push(setInterval(() => void initiative.tick().catch((e) => closingOr("[initiative]", e)), Number(process.env.FRIDAY_INITIATIVE_EVERY_MS) > 0 ? Number(process.env.FRIDAY_INITIATIVE_EVERY_MS) : 5 * 60_000));
+    // A draft inside one of the mate's standing rules goes out without a card (propose_send): the rule, in words, or null.
+    mesh.sendRule = async (sid, lane, send) => {
+      const place = await placeOf(sid, lane);
+      const t = place ? await teammates.get(place.id) : null;
+      const v = t ? sendVerdict(rulesOf(t), send) : null;
+      return t && v?.answer === "allow" && v.rule ? ruleSentence(t.name, v.rule) : null;
+    };
+    mesh.suggestTool = {
+      call: async (name, sid, lane, args) => {
+        if (name !== "offer_work") return suggest.call(name, sid, lane, args);
+        const place = await placeOf(sid, lane);
+        const t = place ? await teammates.get(place.id) : null;
+        if (!t) return { output: "These are a crew mate's tools: there's no crew mate on this lane.", isError: true };
+        return initiative.offerWork(t, { sid, lane, shared: sid !== (await teammates.team()) && !!(await teammates.rooms()).find((r) => r.sid === sid)?.by }, args);
+      },
+    };
+    // Its note says how to use them, with the rest of what its memory is told (crew-knowledge.ts withNote).
+    if (hub.teammate) {
+      const before = hub.teammate;
+      hub.teammate = async (sid, lane) => {
+        const n = await before(sid, lane);
+        return n ? { ...n, note: `${n.note}\n${SUGGEST_NOTE}\n${INITIATIVE_NOTE}` } : n;
+      };
+    }
   }
   /** Friday for Chrome (chrome-link.ts): set below where the crew is, on this computer's Friday. */
   let chromeLink: ChromeLink | null = null;
@@ -6389,6 +7269,19 @@ export async function createApp(o: AppOptions) {
     // The person's own skills (the Skills page's, ~/.agents/skills on this computer) beside the crew's in list_skills and use_skill.
     const skills = localSkills({ redis, prefix: o.prefix, teammates, store, person: me, wake: (sid, lane) => bus.wake(sid, lane), library: async () => (await readLibrary()).mine.map((s) => ({ name: s.name, description: s.description, file: path.join(s.dir, "SKILL.md") })) });
     localSkillScope = skills.scope;
+    crewTeachApi = crewTeach({
+      team: () => teammates.team(),
+      get: (id) => teammates.get(id),
+      update: (id, fn) => teammates.update(id, fn),
+      ask: async (t, system, prompt) => {
+        const team = await teammates.team();
+        const reader = team ? await learnerFor(await store.state(team), t.lane).catch(() => null) : null;
+        if (!reader) return null;
+        return (await reader.llm.complete({ system, messages: [{ role: "user", content: prompt }], tools: [], signal: AbortSignal.timeout(60_000), reasoningEffort: "low", ...(reader.model ? { model: reader.model } : {}) })).text;
+      },
+      addSkill: async (c) => skills.store.add(cleanSkill(c, await skills.scope(me).mateIds()), { id: me.id, name: me.name, kind: "person" }),
+      removeSkill: (id) => skills.store.remove(id),
+    });
     mesh.skillTools = skills.tools;
     if (hub.teammate) hub.teammate = skills.tools.withNote(hub.teammate);
     if (runtime.laneOwn) runtime.laneOwn = skills.tools.withOwn(runtime.laneOwn);
@@ -6413,7 +7306,8 @@ export async function createApp(o: AppOptions) {
         const name = mate?.name ?? state?.lanes.find((l) => l.id === lane)?.name ?? "An agent";
         // The crew here, for whose a plan's step is.
         const crew = room ? list.flatMap((t) => (room.lanes[t.id] ? [{ lane: room.lanes[t.id]!, name: t.name }] : [])) : list.flatMap((t) => (t.lane ? [{ lane: t.lane, name: t.name }] : []));
-        return { sid, who: { lane, name }, crew };
+        const elsewhere = [team, ...(await teammates.rooms()).map((r) => r.sid)].filter((x): x is string => !!x && x !== sid);
+        return { sid, who: { lane, name }, crew, elsewhere };
       });
       mesh.artifactTools = tools;
       // Artifacts by default for everything but code (Arun, 2026-11-30: "they should all default to artifacts expect for when
@@ -6899,7 +7793,7 @@ export async function createApp(o: AppOptions) {
         ...(Number(process.env.FRIDAY_CAPTAIN_LOOK_MS) > 0 ? { lookMs: Number(process.env.FRIDAY_CAPTAIN_LOOK_MS) } : {}),
         // A big task split (spec 14, Run): a session of the person's, its main lane in its own copy of the project, its hub planned by
         // that lane's coding tool and approved at once; its parts start in copies of that copy and come back into it.
-        split: async (m, text, me, pick) => {
+        split: async (m, text, me, pick, given) => {
           if (!(await stat(path.join(m.project.folder, ".git")).then(() => true, () => false))) return null;
           const options = await toolOptionsFor(me.id).catch(() => []);
           // The Captain's own pick for the task (its settings, the thread it carries on, the project's habit), else the router's best.
@@ -6922,9 +7816,31 @@ export async function createApp(o: AppOptions) {
             await core.handle(sid, { id: me.id, name: me.name }, { type: "instruct", text });
             return { sid, split: false, why };
           };
+          // Queued tasks (queueSplit): its linked threads as they are, nothing planned, started at once as a Captain on Run does.
+          const ready = given ? cleanSplit(given) : null;
+          if (ready) {
+            const id = randomBytes(5).toString("hex");
+            await store.append(sid, FRIDAY, { type: "split.proposed", id, fromLane: MAIN_LANE, fromName: "Friday", threads: ready });
+            const go = await core.split?.act(sid, { id: "friday", name: "Friday", kind: "system" as const }, { type: "split.act", action: "start", id });
+            if (!go || !go.ok) {
+              // Run as one thread here instead: the card is answered, so a Start pressed on it later can't run the work twice.
+              if (!(await store.events(sid)).some((e) => e.body.type === "split.answered" && e.body.id === id)) await store.append(sid, FRIDAY, { type: "split.answered", id, answer: "here" });
+              return one(go?.error ?? "The split couldn't start");
+            }
+            return { sid, split: true, parts: ready.length };
+          }
           // Its parts spread over the tools about as good for each (hubs toolsForParts), unless a tool is set in its settings.
           const planned = await hubs.plan(sid, text, { id: me.id, name: me.name }, pick?.set ? { only: pick.tool } : {});
           if (!planned.ok) return one(planned.error);
+          // Hubs are retired (spec 32): the plan is proposed as linked threads, and a Captain on Run presses Start itself, as the
+          // project's Away switch does. Each part is a linked thread of this one, brought together when they're done.
+          if ("split" in planned && planned.split) {
+            const ev = (await store.events(sid)).findLast((e) => e.body.type === "split.proposed" && e.body.id === planned.id);
+            const parts = ev?.body.type === "split.proposed" ? ev.body.threads.length : 0;
+            const go = await core.split?.act(sid, { id: "friday", name: "Friday", kind: "system" as const }, { type: "split.act", action: "start", id: planned.id });
+            if (!go || !go.ok) return one(go?.error ?? "The split couldn't start");
+            return { sid, split: true, parts };
+          }
           const go = await hubs.approve(sid, planned.id, undefined);
           if (!go.ok) return one(go.error);
           return { sid, split: true, parts: (await store.state(sid)).hub?.tasks.length ?? 0 };
@@ -7029,6 +7945,8 @@ export async function createApp(o: AppOptions) {
     managersHear = (sid, ev) => void managerRun.hear(sid, ev).catch((e: Error) => closingOr("[managers]", e));
     const t = setInterval(() => void managerRun.tick().catch((e: Error) => closingOr("[managers]", e)), Number(process.env.FRIDAY_CAPTAIN_TICK_MS) > 0 ? Number(process.env.FRIDAY_CAPTAIN_TICK_MS) : 60_000);
     t.unref?.();
+    // Cleared with the rest as the server closes (server-perf-timers.test.ts).
+    teamTimers.push(t);
   }
   const pilotPrs = async (me: { id: string; name: string }): Promise<PilotPr[]> => ((await callHost("prs", {}, hostCtx(me)).catch(() => null)) as { mine?: PilotPr[] } | null)?.mine ?? [];
   if (autopilot) {
@@ -7049,8 +7967,7 @@ export async function createApp(o: AppOptions) {
       })().catch((e) => closingOr("[autopilot]", e));
     };
   }
-  const autopilotLoop = setInterval(() => void tickAutopilot().catch((e) => closingOr("[autopilot]", e)), AUTOPILOT_MS);
-  autopilotLoop.unref();
+  clock.every("autopilot", AUTOPILOT_MS, tickAutopilot);
   // ── What Friday keeps on this computer (runner/storage.ts) ─────────────────────────────────────────────────────────────
   // Arun, 2026-11-19: "there is alot of stuff saved on disk that was either deleted or removed and stuff by the user and it is still
   // there". The open-source app never ran the sweep the linked runner does (runner/cli.ts), so copies piled up: here it runs five
@@ -7275,6 +8192,227 @@ export async function createApp(o: AppOptions) {
      */
     const startedBy = new Map<string, { n: number; at: number }>();
     const MAX_STARTS = 4;
+    /** What each split was asked with, beyond its threads (start_session): the lane that asked, and its tool, folder and kind. */
+    const splitAsked = new Map<string, { lane: string; tool?: EngineTool; folder: string; work: boolean }>();
+    /** Which lane a combine's conflicts go to: the agent whose split it was, or the session's first. */
+    const combineLane = new Map<string, string>();
+    const commonDir = async (cwd: string) => {
+      const d = (await gitIn(cwd, ["rev-parse", "--git-common-dir"]).catch(() => "")).trim();
+      // Resolved through links: a temp folder is /var on one side and /private/var on the other.
+      return d ? await realpath(path.resolve(cwd, d)).catch(() => path.resolve(cwd, d)) : "";
+    };
+    const RUN_WORDS: Record<string, string> = { running: "working", waiting_for_human: "waiting on the person", paused: "paused", error: "stopped on an error", idle: "done" };
+    /**
+     * The person's other threads in this session's project (Arun, 2026-12-12: "also allow it to be able to manage already existing
+     * threads as well"): theirs, in a copy of the same repository, with where each stands for manage_threads and the card.
+     */
+    const projectThreads = async (sid: string, ownerId: string) => {
+      const here = await store.state(sid);
+      const e = here.engines[MAIN_LANE];
+      const cwd = e?.copyOf || e?.cwd;
+      const home = cwd ? await commonDir(cwd) : "";
+      if (!home) return [];
+      const rows = (await store.mine(ownerId, 60)).filter((r) => r.sid !== sid);
+      const found = await Promise.all(
+        rows.map(async (r) => {
+          const s = await store.state(r.sid).catch(() => null);
+          // Its agent: the main lane, or its driver in a thread switched the old way (the main lane only reading there).
+          const en = s ? s.engines[leadOf(s, MAIN_LANE)] : undefined;
+          if (!s || !en?.cwd || s.options.team || s.ownerId !== ownerId) return null;
+          const at = en.workspace?.back?.path ?? en.cwd; // spec 32: a thread from another computer is read where its work came back
+          if ((await commonDir(at)) !== home) return null;
+          const branch = (await gitIn(at, ["rev-parse", "--abbrev-ref", "HEAD"]).catch(() => "")).trim();
+          // Writing in it: the person said something there in the last ten minutes.
+          const writing = Date.now() - r.at < 10 * 60_000 && (await store.events(s.id).catch(() => [])).some((x) => x.actor.kind === "human" && x.body.type === "instruction" && Date.now() - x.ts < 10 * 60_000);
+          return { s, cwd: at, branch: branch === "HEAD" ? "" : branch, status: RUN_WORDS[runOf(s, leadOf(s, MAIN_LANE)).status] ?? "idle", at: r.at, writing };
+        }),
+      );
+      return found.filter((x): x is NonNullable<typeof x> => !!x);
+    };
+    /** What a split's thread runs on (thread-run.ts): looked up on the owner's computer only when it named something. */
+    const threadRun = async (t: SplitThread, parent: { tool?: EngineTool | undefined; model?: string | undefined; account?: { id: string; label: string } | undefined }, me: { id: string; name: string }) => {
+      if (!t.tool && !t.model && !t.account) return resolveRun({}, parent, null);
+      const which = toolNamed(t.tool) ?? toolOfModel(t.model) ?? parent.tool ?? "claude";
+      const token = links.tokenFor(me.id);
+      const got = await (token ? links.call<{ tools?: ToolHere[] }>(token, "tools", { tool: which }, 20_000) : localHost() ? (callHost("tools", { tool: which }, hostCtx(me)) as Promise<{ tools?: ToolHere[] }>) : Promise.resolve(null)).catch(() => null);
+      // Gated models (Mythos 5.2) as this computer's own access check last found them, as the pickers offer them.
+      let open: ((gate: string) => boolean) | undefined;
+      return resolveRun(t, parent, got?.tools ?? null, open);
+    };
+    /** One thread of a split opened, as start_session opened one before it asked first: its own copy of the repository, its task the agent's. */
+    const openThread = async (sid: string, lane: string, t: SplitThread, ask: { tool?: EngineTool; folder: string; work: boolean; /** In this thread's own worktree, not a copy (a linked thread sharing it, file claims keeping them apart). */ shared?: boolean }, split: string, brief?: string) => {
+      const here = await store.state(sid);
+      const me = ownerOf(here);
+      const asker = laneName(here, lane);
+      const engineHere = here.engines[lane];
+      // Its own tool, model and account when the person named them (thread-run.ts), checked against this computer; else the parent's.
+      const run = await threadRun(t, { tool: ask.tool ?? engineHere?.tool, model: ask.tool && ask.tool !== engineHere?.tool ? undefined : engineHere?.model, account: ask.tool && ask.tool !== engineHere?.tool ? undefined : engineHere?.account }, me);
+      const tool = run.tool;
+      const folder = ask.folder || (!ask.work ? (engineHere?.copyOf || engineHere?.cwd || "") : "");
+      // The hourly cap guards against agents fanning out on their own; a split the person pressed Start on is theirs, not an agent's,
+      // so its threads don't count (Arun, 2026-12-14: a ninth thread of three splits he started was refused, said as "queued").
+      const byPerson = !!split && (await store.events(sid)).some((e) => e.body.type === "split.answered" && e.body.id === split && e.body.answer === "start" && !e.body.auto && e.actor.kind === "human");
+      if (!byPerson && !(await startsLeft(me.id))) throw new Error(`Agents have started ${AGENT_STARTS_PER_HOUR} sessions or runs in the last hour.`);
+      const repo = !!folder && (await stat(path.join(folder, ".git")).then(() => true, () => false));
+      const newSid = newId();
+      await store.create(newSid, t.title, { id: me.id, name: me.name, role: "owner" }, { controlMode: "ask", mcp: true, ...(ask.work ? { work: true, webSearch: true } : { oneAgent: true }), parent: sid, ...(split ? { group: split } : {}), ...(ask.shared ? { shared: true } : {}) }, here.workspaceId ?? LOCAL_WORKSPACE.id);
+      await markAgentStarted(newSid);
+      await store.append(newSid, { id: me.id, name: me.name, kind: "human" }, { type: "engine.expected", tool, hostId: me.id, hostName: me.name });
+      const from: PeerNote = { fromSid: sid, fromTitle: here.title, fromLane: lane, fromName: asker, by: me };
+      const told = brief ?? `${t.task}\n\n(Started by ${asker} from "${here.title}". When you're done or stuck, tell it with message_session, to "${sid}" and agent "${asker}".)`;
+      if (told.trim()) await store.append(newSid, { id: "agent", name: asker, kind: "agent" }, { type: "instruction", text: told, interrupt: false, peer: from });
+      if (told.trim()) void bus.wake(newSid, MAIN_LANE);
+      await store.append(sid, { id: "agent", name: asker, kind: "agent" }, { type: "thread.started", sid: newSid, title: t.title, tool, invite: signInvite(o.secret, newSid, "owner"), fromName: asker, ...(split ? { split } : {}), ...(ask.shared ? { shared: true as const } : {}), ...(run.model ? { model: run.model } : {}), ...(run.account && run.account.id !== "default" ? { account: run.account.label } : {}), ...(run.note ? { note: run.note } : {}) }, { lane });
+      await startTool(newSid, me, { tool, cwd: ask.shared ? (engineHere?.cwd || folder) : folder, mode: here.engines[lane]?.mode ?? "edits", copy: repo && !ask.shared, project: t.title, ...(ask.shared ? { share: true } : {}), ...(run.model ? { model: run.model } : {}), ...(run.account ? { account: run.account.id } : {}) });
+      return newSid;
+    };
+    const FRIDAY_SAYS = { id: "friday", name: "Friday", kind: "system" as const };
+    const combine = new ThreadCombine({
+      show: async (sid, view) => void (await store.append(sid, FRIDAY_SAYS, { type: "split.combine", view })),
+      ask: async (sid, q) => {
+        // Whoever drives the thread now: the split's opener, unless the person switched its tool since (orchestration.ts leadOf).
+        const lane = leadOf(await store.state(sid), combineLane.get(sid) ?? MAIN_LANE);
+        const said = await store.append(sid, FRIDAY_SAYS, { type: "instruction", text: `[Friday] Bringing the threads together, ${q.file} conflicts${q.hunks > 1 ? ` in ${q.hunks} places` : ""}: "${q.ours}" (already in) and "${q.theirs}" both changed the same lines. Settle it so both threads' intent is kept: manage_threads action "settle", file "${q.file}", keep "ours", "theirs" or "both" when one side (or both, in turn) is right everywhere, else content the whole settled file (the merged copy is at ${q.path}), and why one sentence for the card (what you kept from each). Don't edit files yourself for this.\n\n\`\`\`\n${q.text}\n\`\`\``, interrupt: false }, { lane });
+        if (said.ok) void bus.wake(sid, lane);
+      },
+      openPr: async (cwd, title, body) => (await publish(cwd, { pr: true, title, body })).prUrl,
+      review: (sid, dir, base) => combinedReview(sid, dir, base),
+      last: async (sid) => {
+        const shown = (await store.events(sid)).findLast((e) => e.body.type === "split.combine");
+        return shown?.body.type === "split.combine" ? structuredClone(shown.body.view) : null;
+      },
+      // Friday's own Bring together that can't land: the opener's agent carries it on, not the person (Arun, 2026-12-15).
+      stuck: async (sid, text) => {
+        const lane = leadOf(await store.state(sid), combineLane.get(sid) ?? MAIN_LANE);
+        const said = await store.append(sid, FRIDAY_SAYS, { type: "instruction", text: `[Friday] Bringing the linked threads together didn't land. ${text}\n\nCarry it on yourself: send the fix to the thread whose work it is (manage_threads hand_off), and once it's done, manage_threads bring_together again. Don't ask the person.`, interrupt: false }, { lane });
+        if (said.ok) void bus.wake(sid, lane);
+      },
+      // Friday's own Bring together runs no checks: the opener's agent checks what came in (Arun, 2026-12-16: "the stuff being brought
+      // is checked by the parent thread").
+      landed: async (sid, a) => {
+        const lane = leadOf(await store.state(sid), combineLane.get(sid) ?? MAIN_LANE);
+        const which = a.titles.map((t) => `"${t}"`).join(", ");
+        const said = await store.append(sid, FRIDAY_SAYS, { type: "instruction", text: `[Friday] Brought ${which} together as ${a.sha.slice(0, 9)} on ${a.branch} (${a.files} file${a.files === 1 ? "" : "s"}). Friday ran no checks on it: check it yourself now. Run this project's checks here and look over what came in; fix what fails here, or send it to the thread whose work it is (manage_threads hand_off). Don't ask the person. End with one line: what you checked and what it printed.`, interrupt: false }, { lane });
+        if (said.ok) void bus.wake(sid, lane);
+      },
+      // Ship when green (Arun, 2026-12-16): the project's switch, and the pull request it opened handed to Friday to see through, by
+      // the lane that drives the thread, whose agent fixes what CI finds. Merging stays the person's.
+      ship: async (sid) => (await groups?.shipOn(sid).catch(() => false)) ?? false,
+      watch: async (sid, prUrl) => {
+        const st = await store.state(sid);
+        const lane = leadOf(st, combineLane.get(sid) ?? MAIN_LANE);
+        const r = await core.handle(sid, { id: st.ownerId, name: st.members[st.ownerId]?.name ?? "" }, { type: "pr.shepherd", on: true, prUrl, ...(lane !== MAIN_LANE ? { lane } : {}) });
+        return r.ok;
+      },
+    });
+    // Copies a Friday that quit mid-way left behind (thread-combine.ts sweep).
+    if (o.local) setTimeout(() => void ThreadCombine.sweep().catch(() => 0), 60_000).unref?.();
+    core.split = {
+      live: (sid) => combine.live(sid),
+      act: async (sid, actor, cmd) => {
+        const here = await store.state(sid);
+        const events = await store.events(sid);
+        if (cmd.action === "start" || cmd.action === "here") {
+          const asked = events.find((e) => e.body.type === "split.proposed" && e.body.id === cmd.id);
+          if (!asked || asked.body.type !== "split.proposed") return { ok: false, error: "That split isn't here any more." };
+          if (events.some((e) => e.body.type === "split.answered" && e.body.id === cmd.id)) return { ok: false, error: "That split was already answered." };
+          const p = asked.body;
+          // Told to whoever drives the thread now: the split's opener, unless its tool was switched since it proposed it.
+          const lead = leadOf(here, p.fromLane);
+          const threads = cleanSplit(cmd.threads) ?? p.threads;
+          await store.append(sid, actor, { type: "split.answered", id: p.id, answer: cmd.action, ...(cmd.action === "start" && cmd.threads ? { threads } : {}), ...(cmd.action === "start" && cmd.budget ? { budget: cmd.budget } : {}), ...(cmd.action === "start" && actor.id === "friday" ? { auto: true as const } : {}), ...(cmd.action === "start" && cmd.shared ? { shared: true as const } : {}) }, { lane: p.fromLane });
+          if (cmd.action === "here") {
+            const said = await store.append(sid, actor, { type: "instruction", text: "Do it here yourself rather than in threads: carry on with the whole of it on your own.", interrupt: false, attachments: [] }, { lane: lead });
+            if (said.ok) void bus.wake(sid, lead);
+            return { ok: true };
+          }
+          // The watcher starts what may start now (groups.ts startable: what each waits on done, three at once, under the budget).
+          await groups!.pass(sid);
+          // The suite once on the commit every thread starts from, in the background (the checks research, recommendation 5): a thread's
+          // failure is then told from what was already broken at once, and nobody is sent to fix a test that failed before it began.
+          void (async () => {
+            const head = ((await mesh.repo?.(sid, lead, { op: "shell", command: "git rev-parse HEAD", timeoutSec: 20 } as RepoCall).catch(() => "")) ?? "").replace(/^\$ [^\n]*\n\([^)]*\)\n?/, "").trim().split(/\r?\n/)[0] ?? "";
+            const cmd = await projectCommand(sid, lead, "tests").catch(() => "");
+            if (/^[0-9a-f]{40}$/.test(head) && cmd) await heavySlot(() => baselineFor(sid, lead, cmd, head));
+          })().catch(() => {});
+          const opened = (await store.events(sid)).flatMap((e) => (e.body.type === "thread.started" && e.body.split === p.id ? [`"${e.body.title}" [id ${e.body.sid}]`] : []));
+          const notYet = threads.slice(0, MAX_SPLIT).filter((t) => !opened.some((x) => x.startsWith(`"${t.title}"`)));
+          // Said as it is: one that names threads it waits on starts after them; the rest are queued behind the ones already running.
+          const after = notYet.filter((t) => t.after?.length).map((t) => `"${t.title}" (after ${t.after!.join(", ")})`);
+          const queued = notYet.filter((t) => !t.after?.length).map((t) => `"${t.title}"`);
+          const waitLine = `${after.length ? ` ${after.join(", ")} start${after.length === 1 ? "s" : ""} once ${after.length === 1 ? "it waits" : "they wait"} on ${after.length === 1 ? "is" : "are"} done.` : ""}${queued.length ? ` ${queued.join(", ")} ${queued.length === 1 ? "is" : "are"} queued behind the linked threads already running here and start${queued.length === 1 ? "s" : ""} as soon as one ends.` : ""}`;
+          const said = await store.append(sid, FRIDAY_SAYS, { type: "instruction", text: `[Friday] The person started the linked threads: ${opened.join(", ") || "none yet"}.${waitLine} They work on their own now; don't do their parts here. Friday wakes you when they end. When they're all done Friday brings them together as one commit by itself, with no checks of its own: you check what came in; you're asked if a conflict needs settling. End your turn with one short line.`, interrupt: false }, { lane: lead });
+          if (said.ok) void bus.wake(sid, lead);
+          return { ok: true };
+        }
+        if (cmd.action === "bring") {
+          const want = new Set((cmd.sids ?? []).map(String));
+          let mine = (await projectThreads(sid, here.ownerId)).filter((t) => want.has(t.s.id));
+          if (!mine.length) return { ok: false, error: "Tick at least one thread." };
+          const busy = mine.find((t) => t.status === "working");
+          if (busy) return { ok: false, error: `"${busy.s.title}" is still working. Bring it in once it's done.` };
+          const target = here.engines[MAIN_LANE]?.cwd;
+          if (!target) return { ok: false, error: "This session has no folder to bring the threads into." };
+          if (cmd.auto) {
+            // Friday's own: only work not already in this branch, and one it left waiting (failed, a must-fix) makes way for this one.
+            const ins = await Promise.all(mine.map((t) => (t.cwd ? workIn(t.cwd, target).catch(() => ({ in: false })) : Promise.resolve({ in: true }))));
+            mine = mine.filter((_, i) => !ins[i]!.in);
+            if (!mine.length) return { ok: false, error: "Their work is already in this branch." };
+            const going = combine.current(sid);
+            if (going && ["ready", "failed", "settling"].includes(going.state)) await combine.act(sid, "stop");
+          }
+          const splits = events.flatMap((e) => (e.body.type === "split.proposed" ? [e.body] : []));
+          const answered = new Map(events.flatMap((e) => (e.body.type === "split.answered" && e.body.threads ? [[e.body.id, e.body.threads] as const] : [])));
+          const started = new Map(events.flatMap((e) => (e.body.type === "thread.started" && e.body.split ? [[e.body.sid, e.body.split] as const] : [])));
+          const doesOf = (t: { s: SessionState }) => {
+            const sp = started.get(t.s.id);
+            const list = sp ? (answered.get(sp) ?? splits.find((x) => x.id === sp)?.threads) : undefined;
+            return list?.find((x) => x.title === t.s.title)?.does;
+          };
+          // In the order ticked, the split's own first as it listed them.
+          const order = (cmd.sids ?? []).map(String);
+          const threads: CombineThread[] = mine.sort((a, b) => order.indexOf(a.s.id) - order.indexOf(b.s.id)).map((t) => ({ sid: t.s.id, title: t.s.title, cwd: t.cwd, ...(doesOf(t) ? { does: doesOf(t) } : {}) }));
+          const split = typeof cmd.id === "string" && splits.some((x) => x.id === cmd.id) ? cmd.id : undefined;
+          combineLane.set(sid, (split && splits.find((x) => x.id === split)?.fromLane) || MAIN_LANE);
+          return combine.start(sid, { target, title: here.title, threads, ...(split ? { split } : {}), ...(cmd.auto ? { auto: true } : {}) });
+        }
+        if (cmd.action === "stopall") {
+          // Linked threads that are working, paused as each thread's own Stop would: the one named (sid), the split's (id), or every
+          // linked thread this one started (the group's ⋯ menu names each thread, Arun 2026-12-15: "Stop split 1…5" for four threads).
+          const sids = [...new Set(events.flatMap((e) => (e.body.type === "thread.started" && (cmd.sid ? e.body.sid === cmd.sid : cmd.id ? e.body.split === cmd.id : true) ? [e.body.sid] : [])))];
+          if (cmd.sid && !sids.length) return { ok: false, error: "That isn't a linked thread of this one." };
+          // Each thread's own driver: one whose tool was switched (a usage limit) runs on its new lane, not the main one.
+          for (const t of sids) {
+            const ts = await store.state(t);
+            const at = leadOf(ts, MAIN_LANE);
+            if (runOf(ts, at).status === "running") await core.handle(t, { id: actor.id, name: actor.name }, { type: "run.pause", ...(at !== MAIN_LANE ? { lane: at } : {}) });
+          }
+          return { ok: true };
+        }
+        if (cmd.action === "unrename") {
+          const r = events.find((e) => e.body.type === "thread.managed" && e.body.action === "renamed" && e.body.sid === cmd.sid);
+          if (!r || r.body.type !== "thread.managed" || !r.body.was) return { ok: false, error: "There's no rename to undo." };
+          await store.append(r.body.sid, actor, { type: "session.updated", options: {}, title: r.body.was });
+          await store.append(sid, actor, { type: "thread.managed", sid: r.body.sid, title: r.body.was, fromName: actor.name, action: "renamed", was: r.body.title });
+          return { ok: true };
+        }
+        // The person's pick of a side for the clash waiting, from the card over the box (Arun, 2026-12-16): first of it and the agent's
+        // settle wins, the other told it is already settled.
+        if (cmd.action === "settle") {
+          const r = await combine.settle(sid, cmd.file ?? "", "", "", cmd.keep, "person", cmd.at);
+          // The agent was asked to settle it too: one line so it doesn't spend its turn on a clash already settled. Not woken for it:
+          // it reads it with its next step or turn.
+          if (r.ok && cmd.file) {
+            const kept = cmd.keep === "both" ? "both sides" : cmd.keep === "ours" ? "what was already in" : "the incoming thread's side";
+            await store.append(sid, FRIDAY_SAYS, { type: "instruction", text: `[Friday] ${actor.name} settled ${cmd.file} (kept ${kept}): nothing to settle there now.`, interrupt: false }, { lane: leadOf(await store.state(sid), combineLane.get(sid) ?? MAIN_LANE) }).catch(() => {});
+          }
+          return r;
+        }
+        return combine.act(sid, cmd.action, cmd.message);
+      },
+    };
+    // Spec 31 phase 3: groups of linked threads, Friday's tokenless watcher over them, and the person's say (group-wire.ts).
+    groups = groupWatch({ store, bus, core, redis, prefix: o.prefix, secret: o.secret, teammates, host: diveHost as never, outOf: (t) => outOfUsageAnywhere({ tool: t, hostId: "", account: undefined } as never), openThread, splitAsked, commonDir, friday: FRIDAY_SAYS });
     // How many sessions and runs agents start in an hour (AGENT_STARTS_PER_HOUR), the sessions an agent started, which start no
     // more, and how much a tool may do (MODE_RANK) are the team's tool's too, said with the teammates above.
     const ownerOf = (s: SessionState) => ({ id: s.ownerId, name: s.members[s.ownerId]?.name ?? "" });
@@ -7328,44 +8466,110 @@ export async function createApp(o: AppOptions) {
           };
         }
         if (name === "start_session") {
-          const title = arg("title").slice(0, 120);
-          const task = arg("task").slice(0, 8000);
-          if (!title || !task) return { output: "Give the new session a title and its task.", isError: true };
+          // Never opened at once (Arun, 2026-12-12, the thread mocks): put to the person as one card, and opened when they press Start.
+          const many = cleanSplit(args.threads);
+          const one = arg("title") && arg("task") ? cleanSplit([{ title: arg("title"), task: arg("task"), does: arg("does") }]) : null;
+          const threads = many ?? one;
+          if (!threads) return { output: "Give each thread a title and its task (threads: [{title, task, does}]), or one title and task.", isError: true };
+          if (here.options.parent) return { output: "This is a linked thread, and linked threads don't start threads of their own (one level only). Do the work here, or say in your reply what else is needed: Friday tells the thread that started this one when you finish.", isError: true };
           if (startedByAgent) return { output: "This session was started by another agent, and doesn't start sessions of its own. Do the work here, or tell the agent that started it what else is needed.", isError: true };
-          // Taken now, before any await: calls made at once each see the one before.
+          const folder = arg("folder");
+          if (folder && !(await stat(folder).then((x) => x.isDirectory(), () => false))) return { output: `There's no folder at ${folder} on this computer.`, isError: true };
+          // Counted with no await between the look and the count: calls made at once each see the one before.
           const now = Date.now();
           for (const [k, v] of startedBy) if (now - v.at > 6 * 3600_000) startedBy.delete(k);
           const key = `${sid}:${lane}:${runOf(here, lane).sinceSeq}`;
           const n = startedBy.get(key)?.n ?? 0;
-          if (n >= MAX_STARTS) return { output: `This run has started ${n} sessions already. Say what else you'd start in your reply, and let the person decide.`, isError: true };
-          startedBy.set(key, { n: n + 1, at: now });
-          const giveBack = () => startedBy.set(key, { n, at: now });
-          const tool = (ENGINE_TOOLS as string[]).includes(arg("tool").toLowerCase()) ? (arg("tool").toLowerCase() as EngineTool) : (here.engines[lane]?.tool ?? "claude");
-          // A Code session with no folder named works in the asking agent's own project (Arun, 2026-11-16, "Also work on 8": a thread
-          // an agent opens is the project's next thread), not a new empty folder; a Work session keeps its own.
-          const engineHere = here.engines[lane];
-          const folder = arg("folder") || (arg("kind") !== "work" ? (engineHere?.copyOf || engineHere?.cwd || "") : "");
-          if (folder && !(await stat(folder).then((x) => x.isDirectory(), () => false))) return (giveBack(), { output: `There's no folder at ${folder} on this computer.`, isError: true });
-          if (!(await startsLeft(me.id))) return (giveBack(), { output: `Agents have started ${AGENT_STARTS_PER_HOUR} sessions or runs for the person in the last hour. Say what else you'd start in your reply, and let them decide.`, isError: true });
-          // A repo gets a copy of its own (a git worktree), as an automation does: two tools in one checkout lose each other's work.
-          const repo = !!folder && (await stat(path.join(folder, ".git")).then(() => true, () => false));
-          const work = arg("kind") === "work";
-          const newSid = newId();
-          await store.create(newSid, title, { id: me.id, name: me.name, role: "owner" }, { controlMode: "ask", mcp: true, ...(work ? { work: true, webSearch: true } : {}) }, here.workspaceId ?? LOCAL_WORKSPACE.id);
-          await markAgentStarted(newSid);
-          await store.append(newSid, { id: me.id, name: me.name, kind: "human" }, { type: "engine.expected", tool, hostId: me.id, hostName: me.name });
-          // Its task is the asking agent's, said as that agent's (not as the person's): from the session and agent it came from.
-          const from: PeerNote = { fromSid: sid, fromTitle: here.title, fromLane: lane, fromName: asker, by: me };
-          await store.append(newSid, { id: "agent", name: asker, kind: "agent" }, { type: "instruction", text: `${task}\n\n(Started by ${asker} from "${here.title}". When you're done or stuck, tell it with message_session, to "${sid}" and agent "${asker}".)`, interrupt: false, peer: from });
-          void bus.wake(newSid, MAIN_LANE);
-          // Said in the session it came from: a line there to open it, and the thread filed with the project's others (ThreadCard).
-          await store.append(sid, { id: "agent", name: asker, kind: "agent" }, { type: "thread.started", sid: newSid, title, tool, invite: signInvite(o.secret, newSid, "owner"), fromName: asker }, { lane });
-          try {
-            await startTool(newSid, me, { tool, cwd: folder, mode: askerMode, copy: repo, project: title });
-          } catch (e) {
-            return { output: `Made "${title}" [id ${newSid}], but ${ENGINE_NAMES[tool]} didn't start there: ${(e as Error).message}`, isError: true };
+          if (n + threads.length > MAX_STARTS) return { output: `This run has asked for ${n} threads already, and ${MAX_STARTS} is the most. Say what else you'd start in your reply, and let the person decide.`, isError: true };
+          startedBy.set(key, { n: n + threads.length, at: now });
+          const id = newId(5);
+          const tool = (ENGINE_TOOLS as string[]).includes(arg("tool").toLowerCase()) ? (arg("tool").toLowerCase() as EngineTool) : undefined;
+          splitAsked.set(`${sid}:${id}`, { lane, tool, folder, work: arg("kind") === "work" });
+          await store.append(sid, { id: "agent", name: asker, kind: "agent" }, { type: "split.proposed", id, fromLane: lane, fromName: asker, threads }, { lane });
+          return { output: `Put to the person as a card: ${threads.length === 1 ? `a thread, "${threads[0]!.title}"` : `${threads.length} threads (${threads.map((t) => `"${t.title}"`).join(", ")})`}. Nothing is opened until they press Start; you're told when they do, or if they'd rather you did it here. End your turn now with a line on why you split it this way.` };
+        }
+        if (name === "manage_threads") {
+          const action = arg("action");
+          const mine = await projectThreads(sid, me.id);
+          const find = (x: string) => {
+            const low = x.trim().toLowerCase();
+            return mine.find((t) => t.s.id === x.trim()) ?? mine.find((t) => t.s.title.toLowerCase() === low) ?? (mine.filter((t) => low && t.s.title.toLowerCase().includes(low)).length === 1 ? mine.find((t) => t.s.title.toLowerCase().includes(low)) : undefined);
+          };
+          if (action === "list") {
+            if (!mine.length) return { output: "This project has no other threads." };
+            // The running merged branch of the finished linked threads (thread-combine.ts togetherBranch), when there is one.
+            const myCwd = here.engines[lane]?.cwd ?? here.engines[MAIN_LANE]?.cwd ?? "";
+            const together = myCwd ? togetherBranch((await gitIn(myCwd, ["rev-parse", "--abbrev-ref", "HEAD"]).catch(() => "")).trim()) : null;
+            const merged = together && (await gitIn(myCwd, ["rev-parse", "--verify", "--quiet", `refs/heads/${together}`]).catch(() => "")).trim() ? together : "";
+            return { output: `This project's threads:\n${mine.map((t) => `- "${t.s.title}" [id ${t.s.id}] · ${t.status}${t.branch ? ` · on ${t.branch}` : ""} · last ${agoOf(t.at)}${t.writing ? " · the person is writing in it now" : ""}${t.s.options.parent === sid ? " · linked to this thread" : ""}`).join("\n")}${merged ? `\n\nThe finished linked threads are merged, unchecked, on the branch ${merged} (kept as each finishes; yours untouched).` : ""}` };
           }
-          return { output: `Started "${title}" [id ${newSid}], a ${work ? "Work" : "Code"} session, with ${ENGINE_NAMES[tool]} ${folder ? `in ${repo ? "a copy of " : ""}${folder}` : "in a new project folder"}, allowed what you are (${askerMode}). It's in the person's sidebar. read_session it to see how it goes.` };
+          if (action === "settle") {
+            const keep = args.keep === "ours" || args.keep === "theirs" || args.keep === "both" ? args.keep : undefined;
+            const r = combine.settle(sid, arg("file"), typeof args.content === "string" ? args.content : "", arg("why"), keep);
+            return r.ok ? { output: "Settled. Friday carries on bringing the threads together; the card shows it." } : { output: r.error, isError: true };
+          }
+          if (action === "bring_together") {
+            // Brought together here, not put to the person (Arun, 2026-12-15: "you will handle bringing them automatically no longer
+            // waiting on user"): the threads named, else every finished linked thread, committed once merged; this thread checks it.
+            const named = (Array.isArray(args.threads) ? args.threads : typeof args.threads === "string" ? String(args.threads).split(",") : []).map((x) => String(x).trim()).filter(Boolean);
+            const picked = named.length ? named.map((n) => find(n)) : mine.filter((t) => t.s.options.parent === sid && t.status !== "working");
+            const missing = named.filter((_, i) => !picked[i]);
+            if (missing.length) return { output: `There's no thread ${missing.map((m) => `"${m}"`).join(", ")} in this project. list them first.`, isError: true };
+            const sids = (picked as NonNullable<(typeof picked)[number]>[]).map((t) => t.s.id);
+            if (!sids.length) return { output: "There are no finished linked threads to bring together.", isError: true };
+            const r = await core.split!.act(sid, FRIDAY_SAYS, { type: "split.act", action: "bring", sids, auto: true });
+            if (!r.ok) return { output: r.error, isError: true };
+            combineLane.set(sid, lane);
+            return { output: `Bringing ${sids.length} thread${sids.length === 1 ? "" : "s"} together. It commits by itself once merged, with no checks: you're told when it lands, then check it yourself. You're asked if a conflict needs settling.` };
+          }
+          const t = find(arg("thread"));
+          if (!t) return { output: `There's no thread "${arg("thread")}" in this project. list them first.`, isError: true };
+          if (t.s.ownerId !== here.ownerId) return { output: `"${t.s.title}" is a teammate's thread: ask them instead.`, isError: true };
+          if (action === "check") {
+            const read = await peers.read(sid, lane, t.s.id, args.full === true || args.full === "true");
+            const changes = t.cwd ? (await gitIn(t.cwd, ["status", "--short"]).catch(() => "")).trim().split("\n").filter(Boolean) : [];
+            const log = t.cwd ? (await gitIn(t.cwd, ["log", "--oneline", "-3"]).catch(() => "")).trim() : "";
+            return { output: `"${t.s.title}" [id ${t.s.id}] · ${t.status}${t.branch ? ` · on ${t.branch}` : ""}${t.writing ? " · the person is writing in it now" : ""}\n${changes.length ? `Uncommitted: ${changes.length} file${changes.length === 1 ? "" : "s"} (${changes.slice(0, 8).map((l) => l.slice(3)).join(", ")})` : "Nothing uncommitted."}${log ? `\nLast commits:\n${log}` : ""}\n\n${read.ok ? read.text : ""}` };
+          }
+          if (action === "rename") {
+            const title = arg("title").replace(/\s+/g, " ").slice(0, 120);
+            if (!title) return { output: "Give its new title.", isError: true };
+            await store.append(t.s.id, { id: me.id, name: me.name, kind: "human" }, { type: "session.updated", options: {}, title });
+            await store.append(sid, { id: "agent", name: asker, kind: "agent" }, { type: "thread.managed", sid: t.s.id, title, fromName: asker, action: "renamed", was: t.s.title }, { lane });
+            return { output: `Renamed "${t.s.title}" to "${title}".` };
+          }
+          if (action === "stop") {
+            const at = leadOf(t.s, MAIN_LANE);
+            if (!["running", "waiting_for_human"].includes(runOf(t.s, at).status)) return { output: `"${t.s.title}" isn't running a turn.` };
+            await core.handle(t.s.id, ownerOf(t.s), { type: "run.pause", ...(at !== MAIN_LANE ? { lane: at } : {}) });
+            await store.append(sid, { id: "agent", name: asker, kind: "agent" }, { type: "thread.managed", sid: t.s.id, title: t.s.title, fromName: asker, action: "stopped" }, { lane });
+            return { output: `Stopped "${t.s.title}"'s turn. Its work stays in its copy; hand_off sends it on again.` };
+          }
+          if (action === "close") {
+            // Only once nothing would be lost (Arun, 2026-12-15: "more management with the parent threads like closing threads"): its
+            // work is in this thread's branch already (brought together, or it changed nothing), and it isn't working or being written in.
+            if (t.writing) return { output: `The person is writing in "${t.s.title}", so it stays open.`, isError: true };
+            // Only a turn under way counts: one stopped on an error, or paused, is closed like a finished one (Client speed, 2026-12-15).
+            if (runOf(t.s, leadOf(t.s, MAIN_LANE)).status === "running") return { output: `"${t.s.title}" is working now: stop it first (action stop), or let it finish.`, isError: true };
+            const target = here.engines[lane]?.cwd ?? here.engines[MAIN_LANE]?.cwd ?? "";
+            if (!target) return { output: "This thread has no folder to compare its work with, so it can't tell nothing would be lost.", isError: true };
+            const w = t.cwd ? await workIn(t.cwd, target).catch((e: Error) => ({ in: false, why: e.message.slice(0, 160) })) : { in: true };
+            if (!w.in) return { output: `"${t.s.title}" has work that isn't in your branch yet (${w.why}). Bring it together first (bring_together), then close it.`, isError: true };
+            // Unlinked from this thread's group by removeSession, as every deleted linked thread is.
+            await endSession(t.s.id, `Closed by ${asker} from "${here.title}"`);
+            await store.append(sid, { id: "agent", name: asker, kind: "agent" }, { type: "thread.managed", sid: t.s.id, title: t.s.title, fromName: asker, action: "closed", ...(t.branch ? { note: `its branch ${t.branch} stays` } : {}) }, { lane });
+            return { output: `Closed "${t.s.title}": its work is in your branch${t.branch ? `, and its branch ${t.branch} stays in the repository` : ""}.` };
+          }
+          if (action === "hand_off") {
+            const note = arg("note").slice(0, 6000);
+            if (!note) return { output: "Say what to hand it: the note its agent gets.", isError: true };
+            const from: PeerNote = { fromSid: sid, fromTitle: here.title, fromLane: lane, fromName: asker, by: me };
+            await store.append(t.s.id, { id: "agent", name: asker, kind: "agent" }, { type: "instruction", text: `${note}\n\n(Handed over by ${asker} from "${here.title}". When you're done or stuck, tell it with message_session, to "${sid}" and agent "${asker}".)`, interrupt: false, peer: from }, { lane: leadOf(t.s, MAIN_LANE) });
+            void bus.wake(t.s.id, leadOf(t.s, MAIN_LANE));
+            await store.append(sid, { id: "agent", name: asker, kind: "agent" }, { type: "thread.managed", sid: t.s.id, title: t.s.title, fromName: asker, action: "handed", note: note.slice(0, 200) }, { lane });
+            return { output: `Handed it to "${t.s.title}"${t.writing ? " (the person is writing in it too, so it may wait for them)" : ""}.` };
+          }
+          return { output: "action is list, check, rename, hand_off, stop, close, bring_together or settle.", isError: true };
         }
         if (name === "manage_automation") {
           const ws = here.workspaceId ?? LOCAL_WORKSPACE.id;
@@ -7468,8 +8672,7 @@ export async function createApp(o: AppOptions) {
     for (const f of autoFlows.values()) await f.tick(now).catch((e) => closingOr("[automation workflows]", e));
     return started;
   };
-  const automationLoop = setInterval(() => void tickAutomations().catch((e) => console.error("[automations]", e)), 30_000);
-  automationLoop.unref();
+  clock.every("automations", 30_000, tickAutomations);
   /**
    * Every two minutes: automations watching a GitHub repository look at it through their owner's computer (gh.watch), and each new
    * issue, pull request or failing check starts a run (automations.ts githubNews). The first look that works only notes what is
@@ -7652,6 +8855,7 @@ export async function createApp(o: AppOptions) {
   if (prCommands) {
     const t = setInterval(() => void tickPrCommands().catch((e) => closingOr("[pr commands]", e)), Number(process.env.FRIDAY_PR_COMMANDS_MS) > 0 ? Number(process.env.FRIDAY_PR_COMMANDS_MS) : 2 * 60_000);
     t.unref();
+    teamTimers.push(t);
   }
   prCommandsHear = (sid, ev) => {
     if (!prCommands || ev.body.type !== "run.ended" || ev.body.cut || (ev.lane ?? MAIN_LANE) !== MAIN_LANE || ev.body.outcome === "waiting") return;
@@ -7704,14 +8908,23 @@ export async function createApp(o: AppOptions) {
     shipDeps.linear = { ticket: (key) => linear.ticket(key), comment: (id, body) => linear.comment(id, body) };
   }
   const ship: ShipLoop | null = shipDeps ? shipLoop(shipDeps) : null;
+  // One session, one change, one Ship button (ship-run.ts): its watcher looks only at ships under way, every few seconds while any is.
+  const shipper: ShipRun | null = shipDeps
+    ? shipRun({ redis, prefix: o.prefix, store, core, host: shipDeps.host, openFolder: (sid, req, lane) => openFolder(sid, req, lane), ci: ship ? { watch: ship.watch, store: ship.ci } : null, invite: (sid) => signInvite(o.secret, sid, "owner") })
+    : null;
+  if (shipper) {
+    const t = setInterval(() => void shipper.tick().catch((e) => closingOr("[ship]", e)), Number(process.env.FRIDAY_SHIP_RUN_MS) > 0 ? Number(process.env.FRIDAY_SHIP_RUN_MS) : 15_000);
+    t.unref();
+    teamTimers.push(t);
+  }
   if (ship) {
     shipHear = (sid, ev) => ship.hear(sid, ev);
     const t = setInterval(() => void ship.tick().catch((e) => closingOr("[ship]", e)), Number(process.env.FRIDAY_SHIP_MS) > 0 ? Number(process.env.FRIDAY_SHIP_MS) : 30_000);
     t.unref();
+    teamTimers.push(t);
   }
   // FRIDAY_GITHUB_LOOK_MS: sooner for the end-to-end walk, which can't wait two minutes a look.
-  const githubLoop = setInterval(() => void tickGithub().catch((e) => closingOr("[automations github]", e)), Number(process.env.FRIDAY_GITHUB_LOOK_MS) > 0 ? Number(process.env.FRIDAY_GITHUB_LOOK_MS) : GITHUB_LOOK_MS);
-  githubLoop.unref();
+  clock.every("automations github", Number(process.env.FRIDAY_GITHUB_LOOK_MS) > 0 ? Number(process.env.FRIDAY_GITHUB_LOOK_MS) : GITHUB_LOOK_MS, tickGithub);
   // ── Run later (later.ts): a task from Code's box kept with its time, started then as a Code chat, only while Friday is running ──
   const later = o.local && localEdition() ? new LaterStore(redis, o.prefix) : null;
   /** A task of the person's, started now: a chat of its own in its folder, told what to do once its coding tool is there (the way Code's box starts one). */
@@ -7836,7 +9049,10 @@ export async function createApp(o: AppOptions) {
     // On counts only once the person turned it on under this rule (v: 3): a setting saved while on was the default reads as off.
     // Pre-approved likewise only once chosen as such (v: 2 on, Arun, 2026-11-22: "Devin's way, in chat").
     const v3 = (v.v ?? 0) >= 3;
-    return { on: v3 && v.on === true, auto: (v.v ?? 0) >= 2 && v.auto === true, before: v.before === true, phone: v.phone === true, pr: v.pr !== false, verify: v.verify !== false, walks: v.walks !== false, walkPhone: v.walkPhone !== false, record: recordModeOf(v), review: typeof v.review === "string" && (v.review === "off" || (ENGINE_TOOLS as string[]).includes(v.review) || (v.review === "auto" && (v as { reviewChosen?: boolean }).reviewChosen === true)) ? v.review : "off" };
+    // Friday's own check after each turn is off unless the person turned it on since it became off (Arun, 2026-12-15: "get rid of the
+    // checks we have in general after each turn and only do one big check when we are bringing everything in"): a saved "on" from
+    // when it was the default reads as off.
+    return { on: v3 && v.on === true, auto: (v.v ?? 0) >= 2 && v.auto === true, before: v.before === true, phone: v.phone === true, pr: v.pr !== false, verify: (v as { verifyChosen?: boolean }).verifyChosen === true ? v.verify === true : process.env.FRIDAY_CHECK_EACH_TURN === "1", walks: v.walks !== false, walkPhone: v.walkPhone !== false, record: recordModeOf(v), review: typeof v.review === "string" && (v.review === "off" || (ENGINE_TOOLS as string[]).includes(v.review) || (v.review === "auto" && (v as { reviewChosen?: boolean }).reviewChosen === true)) ? v.review : "off", reviewSet: typeof v.review === "string" && (v.review !== "auto" || (v as { reviewChosen?: boolean }).reviewChosen === true) };
   };
   /**
    * Who a clip is for and where it was made: the session, the lane that worked, its person (whose Settings decide), and the folder.
@@ -8008,8 +9224,7 @@ export async function createApp(o: AppOptions) {
       if (automated || crew || away) await proveRun(job(null));
     })().catch((e) => console.error("[clips]", e));
   };
-  const laterLoop = later ? setInterval(() => void tickLater().catch((e) => console.error("[later]", e)), Number(process.env.FRIDAY_LATER_TICK_MS) || 15_000) : null;
-  laterLoop?.unref?.();
+  if (later) clock.every("later", Number(process.env.FRIDAY_LATER_TICK_MS) || 15_000, tickLater);
   void tickLater().catch(() => {});
   /** A run's end: the automation's own run marked done or failed (and its owner told, if asked), and any automation watching the session started. */
   automationsHear = (sid, ev) => {
@@ -8056,8 +9271,10 @@ export async function createApp(o: AppOptions) {
     tools: toolOptionsFor,
     plan: async () => "basic" as const, // Three parts at once on your own computer and tools.
     learned: learnedFor,
+    testCommand: (sid) => projectCommand(sid, MAIN_LANE, "tests"),
   });
   core.hubs = hubs;
+  const workspaceRoutes = workspaceRoute({ memberOnly, state: (x) => store.state(x), append: (x, b, lane) => store.append(x, { id: "friday", name: "Friday", kind: "system" }, b, { lane }), laneComputer, computerName: (id) => localLinks?.list().find((c) => c.id === id)?.label ?? "another computer", callOn: (id, m, p, ms) => localLinks!.call(id, m, p, ms), callHere: (m, p, who) => callHost(m, p, hostCtx(who)) as never, sentFrom: async (x, lane) => ((JSON.parse((await redis.hget(POOL_LANES_KEY, `${x}|${lane}`).catch(() => null)) ?? "{}") as { cwd?: string }).cwd ?? null) }); // spec 32 section 7: work brought back from another computer
   core.board = mesh;
   // A finished board task's checks run in its agent's own folder, on its machine (AgentMesh.runChecks).
   mesh.repo = async (sid, lane, req) => (await hub.readRepo(sid, req, lane))?.output ?? null;
@@ -8216,7 +9433,7 @@ export async function createApp(o: AppOptions) {
     const key = o.local?.key;
     if (!key || hasKey(req, key, keyPort)) return true;
     const given = req.headers["x-friday-vscode"];
-    if (typeof given !== "string" || !(req.url ?? "").startsWith("/api/vscode/")) return false;
+    if (typeof given !== "string" || !vscodeRoute(req.url ?? "")) return false;
     const want = Buffer.from(vscodeToken() ?? "");
     const got = Buffer.from(given);
     return want.length > 0 && got.length === want.length && timingSafeEqual(got, want);
@@ -8339,6 +9556,14 @@ export async function createApp(o: AppOptions) {
     const cwds = was ? Object.values(was.engines).flatMap((e) => (e?.cwd ? [e.cwd] : [])) : [];
     // From here a late write (a run's last step, a machine's last word) is refused instead of starting a new log under its id.
     await store.bury(sid);
+    // A linked thread leaves its parent's group however it goes (closed, deleted from the sidebar, swept): one deleted another way
+    // stayed in the group as "Working" and still owned its files, so every file a sibling touched was a line in the chat (Arun,
+    // 2026-12-15, the edai400 fork).
+    const parent = was?.options.parent;
+    if (parent && !(await store.buried(parent).catch(() => true))) await store.append(parent, { id: "friday", name: "Friday", kind: "system" }, { type: "thread.unlinked", sid, title: was!.title }).catch(() => {});
+    // This computer's page told at once, so its sidebar drops the row (Attention's `gone`) instead of keeping a blank one until
+    // its next look, up to a minute (Arun, 2026-12-15: closed threads stayed as grey rows that opened "history is gone").
+    if (o.local) sessionsChanged();
     // Off the lists of sessions the server comes back to by itself: a pull request it watches, an agent to carry on later.
     await redis.srem(SHEPHERDS, sid).catch(() => {});
     const resumes = await redis.zrangebyscore(RESUMES, "-inf", "+inf").catch(() => [] as string[]);
@@ -8393,6 +9618,17 @@ export async function createApp(o: AppOptions) {
   }
 
 
+  const vscodeDeps: VscodeDeps = { o, store, redis, hub, later, runLog, tenant, context, identity, diveHost, aheadDeps, learnedFor: (ws) => learnedFor(ws), toolOptionsFor, workspaceOf };
+  // Who may turn repo learning off or on, and the audit line when they do: the hosted edition's workspace roles and audit log.
+  const brainAdmin = {
+    mayToggle: async (wid: string, me: string): Promise<boolean> => {
+      return true;
+    },
+    changed: async (wid: string, by: { id: string; name: string }, before: boolean, after: boolean, req: http.IncomingMessage): Promise<void> => {
+    },
+  };
+  const laterDeps: LaterDeps = { o, clipKey, computerHere, hostCtx, identity, later, links, proofModeOf, redis, runLater, store };
+  const brainDeps: BrainDeps = { o, answerCheck, brainAdmin, context, store };
   async function handleHttp(req: http.IncomingMessage, res: http.ServerResponse) {
     const url = new URL(req.url ?? "/", "http://localhost");
     // Friday's own responses: no type sniffing, only the origin as referrer off-site, HTTPS pinned for a year when the request
@@ -8483,383 +9719,13 @@ export async function createApp(o: AppOptions) {
       }
       return;
     }
-    // Code's VS Code (runner/vscode.ts, ide/VsCodeView.tsx): ⌘L in the editor asks Friday's agent about the selected code. The
-    // Friday extension inside VS Code POSTs the ask with this start's token (it has no cookie and no Origin: a program on this
-    // computer); the page reads the latest one by polling. One ask is kept, with a number that grows, so a page that missed one
-    // while it was away asks for what is newer than the last it saw.
-    if (url.pathname === "/api/vscode/ask" && req.method === "POST" && o.local && localEdition()) {
-      const want = Buffer.from(vscodeToken() ?? "");
-      const given = Buffer.from(String(req.headers["x-friday-vscode"] ?? ""));
-      if (!want.length || given.length !== want.length || !timingSafeEqual(given, want)) return json(res, 401, { error: "Not from Friday's VS Code." });
-      return void readJson(req).then(
-        (body) => {
-          const path = str(body.path, 1000);
-          const text = typeof body.text === "string" ? body.text.slice(0, 20_000) : "";
-          // "fix" or "explain": a problem the IDE shows (a squiggle, a failed command) for Friday's column to take up. A failed
-          // command names no file; its problem is its output.
-          // "test" and "refactor" come from the actions above a function (extension lens.js), with the symbol's name and kind.
-          // "restructure": Friday: Refactor across the codebase… (extension refactor.js); the change asked for is its problem.
-          // "question": "Ask the codebase" (ask-code.ts), the person's question in `instruction`, the selection (if any) as the lines.
-          const kind = body.kind === "fix" || body.kind === "explain" || body.kind === "test" || body.kind === "refactor" || body.kind === "edit" || body.kind === "debug" || body.kind === "bisect" || body.kind === "cover" || body.kind === "restructure" || body.kind === "restack" || body.kind === "todo" || body.kind === "question" || body.kind === "ci" ? body.kind : "ask";
-          const symbol = str(body.symbol, 200);
-          const problem = typeof body.problem === "string" ? body.problem.slice(0, kind === "ci" ? 24_000 : 8000) : "";
-          // "edit": ⌘K, a change asked for in place on some lines (the instruction), which the agent makes and the IDE shows as Keep / Undo.
-          const instruction = typeof body.instruction === "string" ? body.instruction.trim().slice(0, 2000) : "";
-          if (kind === "edit" && (!path || !instruction)) return json(res, 400, { error: "Which lines, and what to change?" });
-          // "debug" with a stack and no readable file (every frame runtime code) is still something to read.
-          const debug = kind === "debug" ? debugBits(body) : null;
-          if (kind === "question" && !instruction) return json(res, 400, { error: "What do you want to know?" });
-          // "bisect" may have nothing said yet: the agent asks what broke.
-          if (!path && kind !== "question" && !(kind !== "ask" && (problem || kind === "bisect")) && !debug?.stack.length) return json(res, 400, { error: "No file." });
-          const line = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? Math.max(1, Math.floor(v)) : 1);
-          const from = line(body.from);
-          // "debug": a stop in the debugger (extension debug.js), with its stack and variables, or the person's own words about what
-          // goes wrong (reproduce). Held to what the IDE says it keeps: 15 frames, 60 variables, 200 characters a value.
-          vscodeAsk = {
-            seq: vscodeAsk.seq + 1,
-            ask: { path, from, to: Math.max(from, line(body.to)), text, root: str(body.root, 1000), at: Date.now(), ...(kind !== "ask" ? { kind, problem, source: str(body.source, 600), ...(str(body.cwd, 1000) ? { cwd: str(body.cwd, 1000) } : {}), ...(symbol ? { symbol, symbolKind: str(body.symbolKind, 20) } : {}), ...(typeof body.line === "number" ? { line: line(body.line) } : {}), ...(instruction ? { instruction } : {}), ...(debug ?? {}) } : {}) },
-          };
-          wakeVscode();
-          return json(res, 200, { ok: true, seq: vscodeAsk.seq });
-        },
-        () => json(res, 400, { error: "That body is not JSON." }),
-      );
-    }
-    // A Friday key pressed inside VS Code (⌘E the Agents/Code switch, ⌘⌥B the agent column): the cross-origin frame keeps its keys
-    // from the page, so the extension forwards them here, by the same token, and the page picks them up beside the asks.
-    if (url.pathname === "/api/vscode/key" && req.method === "POST" && o.local && localEdition()) {
-      const want = Buffer.from(vscodeToken() ?? "");
-      const given = Buffer.from(String(req.headers["x-friday-vscode"] ?? ""));
-      if (!want.length || given.length !== want.length || !timingSafeEqual(given, want)) return json(res, 401, { error: "Not from Friday's VS Code." });
-      return void readJson(req).then(
-        (body) => {
-          // "needs": the status bar's "waiting in Agents", opening Agents' Needs you.
-          if (body.key !== "mode" && body.key !== "agent" && body.key !== "root" && body.key !== "task" && body.key !== "new" && body.key !== "needs" && body.key !== "action" && body.key !== "focus") return json(res, 400, { error: "Not a Friday key." });
-          // "action": one of Friday's palette in the IDE (vscode-palette.ts), run by the page; "open-session" carries the session.
-          if (body.key === "action") {
-            if (!isPageAction(body.action)) return json(res, 400, { error: "Not one of Friday's actions." });
-            const sid = str(body.sid, 64);
-            const invite = str(body.invite, 2000);
-            if (body.action === "open-session" && (!sid || !invite)) return json(res, 400, { error: "Which session?" });
-            vscodeKey = { seq: vscodeKey.seq + 1, key: "action", action: body.action, ...(sid ? { sid } : {}), ...(invite ? { invite } : {}) };
-            wakeVscode();
-            return json(res, 200, { ok: true, seq: vscodeKey.seq });
-          }
-          // "focus": the editor is being typed in (typing) and/or the quiet-while-typing setting (quiet), which holds Friday's pings
-          // (ide/quiet.ts). Kept apart from the one-shot key slot, so it never overwrites a task or root key and the setting is
-          // answered on every look, the first included.
-          if (body.key === "focus") {
-            const typing = typeof body.typing === "boolean" ? body.typing : undefined;
-            const quiet = typeof body.quiet === "boolean" ? body.quiet : undefined;
-            if (typing === undefined && quiet === undefined) return json(res, 400, { error: "focus takes a boolean typing or quiet." });
-            vscodeFocus = { seq: vscodeFocus.seq + 1, quiet: quiet ?? vscodeFocus.quiet, typedSeq: typing ? vscodeFocus.seq + 1 : vscodeFocus.typedSeq };
-            wakeVscode();
-            return json(res, 200, { ok: true, seq: vscodeFocus.seq });
-          }
-          // "task": a task picked on the IDE's board, shown in Code's column; "new": its New task.
-          if (body.key === "task") {
-            const sid = str(body.sid, 64);
-            if (!sid) return json(res, 400, { error: "Which task?" });
-            // `inCode`: an Agents session picked to open as a linked tab in Code, not in Agents (the board's context menu).
-            vscodeKey = { seq: vscodeKey.seq + 1, key: "task", sid, ...(body.inCode === true ? { inCode: true } : {}) };
-            wakeVscode();
-            return json(res, 200, { ok: true, seq: vscodeKey.seq });
-          }
-          // "root": the folder VS Code opened (its own Open Folder): Code takes it as its folder.
-          const root = body.key === "root" ? str(body.root, 4000) : "";
-          if (body.key === "root" && !root) return json(res, 400, { error: "Which folder?" });
-          vscodeKey = { seq: vscodeKey.seq + 1, key: body.key, ...(root ? { root } : {}) };
-          wakeVscode();
-          return json(res, 200, { ok: true, seq: vscodeKey.seq });
-        },
-        () => json(res, 400, { error: "That body is not JSON." }),
-      );
-    }
-    // "Ask the codebase" (ask-code.ts): the page starts a question the IDE asked (POST) and reads its answer back (GET ?id=). It rides
-    // Deep Dive's ask when this folder has a Deep Dive, else the person's coding tool reads the folder.
-    if (url.pathname === "/api/vscode/question" && o.local && localEdition()) {
-      const ctx = await context(req);
-      if (!ctx) return json(res, 401, { error: "Sign in first." });
-      if (req.method === "GET") {
-        // Whether this folder's repo has a Deep Dive yet, for the offer to build one (never offered over one that is there).
-        const asked = str(url.searchParams.get("folder"), 1000);
-        if (asked) return json(res, 200, { dive: (await diveOf(ctx.t.dives, diveHost(ctx.me.id), asked)).state });
-        const q = questionById(str(url.searchParams.get("id"), 40));
-        return q ? json(res, 200, { question: q }) : json(res, 404, { error: "That question is gone." });
-      }
-      if (req.method !== "POST") return json(res, 405, { error: "GET or POST." });
-      return void readJson(req).then(
-        async (body) => {
-          const folder = str(body.folder, 1000);
-          const question = str(body.question, 2000);
-          if (!folder || !question) return json(res, 400, { error: "Which folder, and what do you want to know?" });
-          const line = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? Math.max(1, Math.floor(v)) : 1);
-          const path = str(body.path, 1000);
-          const from = line(body.from);
-          const text = typeof body.text === "string" ? body.text.slice(0, 20_000) : "";
-          try {
-            const q = await startQuestion({ dives: ctx.t.dives, host: diveHost(ctx.me.id), folder, question, by: ctx.me.id, tool: ENGINE_TOOLS.includes(body.tool as EngineTool) ? (body.tool as EngineTool) : null, selection: path && text ? { path, from, to: Math.max(from, line(body.to)), text } : null });
-            return json(res, 202, { question: q });
-          } catch (e) {
-            return json(res, 400, { error: (e as Error).message });
-          }
-        },
-        () => json(res, 400, { error: "That body is not JSON." }),
-      );
-    }
-    // "Write message" in the IDE's Source Control box (commit-ask.ts): the IDE sends the diff it sees and the last commits; the person's own
-    // coding tool writes the message in the repo's voice, with the why from the Code chat that made the changes. Text only: the box fills,
-    // nothing is committed.
-    if (url.pathname === "/api/vscode/commit-message" && req.method === "POST" && o.local && localEdition()) {
-      const want = Buffer.from(vscodeToken() ?? "");
-      const given = Buffer.from(String(req.headers["x-friday-vscode"] ?? ""));
-      if (!want.length || given.length !== want.length || !timingSafeEqual(given, want)) return json(res, 401, { error: "Not from Friday's IDE." });
-      return void readJson(req).then(
-        async (body) => {
-          const root = str(body.root, 4000);
-          if (!root) return json(res, 400, { error: "Which folder? (Or the request was too big to read.)" });
-          const files = (Array.isArray(body.files) ? body.files : []).filter((x: unknown): x is Record<string, unknown> => !!x && typeof x === "object").map((x) => ({ path: str(x.path, 1000), status: str(x.status, 20) })).filter((x) => x.path).slice(0, 500);
-          const log = (Array.isArray(body.log) ? body.log : []).filter((x: unknown): x is Record<string, unknown> => !!x && typeof x === "object").map((x) => ({ subject: str(x.subject, 300), body: x.body === true })).filter((x) => x.subject).slice(0, 60);
-          try {
-            const answer = await writeCommitMessage(diveHost(""), { list: () => codeTasks, state: (sid) => store.state(sid).catch(() => null), events: (sid) => store.events(sid) }, { root, diff: typeof body.diff === "string" ? body.diff.slice(0, 200_000) : "", files, log, staged: body.staged !== false });
-            return json(res, 200, answer);
-          } catch (e) {
-            return json(res, 500, { error: (e as Error).message });
-          }
-        },
-        () => json(res, 400, { error: "That body is not JSON." }),
-      );
-    }
-    // The terminal helper (term-ask.ts): "Friday: Write a command" sends a request in plain words, a command that failed sends itself and
-    // its output; the person's own coding tool answers read-only with a command and a line about it. Text only: the IDE puts the command
-    // in the terminal without pressing Enter.
-    if (url.pathname === "/api/vscode/terminal-help" && req.method === "POST" && o.local && localEdition()) {
-      const want = Buffer.from(vscodeToken() ?? "");
-      const given = Buffer.from(String(req.headers["x-friday-vscode"] ?? ""));
-      if (!want.length || given.length !== want.length || !timingSafeEqual(given, want)) return json(res, 401, { error: "Not from Friday's IDE." });
-      return void readJson(req).then(
-        async (body) => {
-          const mode = body.mode === "explain" ? "explain" : "write";
-          const f = body.failed && typeof body.failed === "object" ? (body.failed as Record<string, unknown>) : null;
-          const recent = (Array.isArray(body.recent) ? body.recent : []).filter((x: unknown): x is Record<string, unknown> => !!x && typeof x === "object").map((x) => ({ cmd: str(x.cmd, 300), exit: typeof x.exit === "number" ? x.exit : undefined })).filter((x) => x.cmd).slice(-8);
-          try {
-            const answer = await askTerminal(diveHost(""), {
-              mode,
-              request: str(body.request, 1000),
-              failed: f ? { cmd: str(f.cmd, 600), output: typeof f.output === "string" ? f.output.slice(-8000) : "", exit: typeof f.exit === "number" ? f.exit : undefined } : undefined,
-              shell: str(body.shell, 40),
-              os: str(body.os, 40),
-              cwd: str(body.cwd, 1000),
-              root: str(body.root, 4000),
-              recent,
-            });
-            return json(res, 200, answer);
-          } catch (e) {
-            return json(res, 500, { error: (e as Error).message });
-          }
-        },
-        () => json(res, 400, { error: "That body is not JSON." }),
-      );
-    }
-    if (url.pathname === "/api/vscode/asks" && req.method === "GET" && o.local && localEdition()) {
-      const since = Number(url.searchParams.get("since"));
-      const kSince = Number(url.searchParams.get("kseq"));
-      const s0 = Number.isFinite(since) ? since : 0;
-      const k0 = Number.isFinite(kSince) ? kSince : 0;
-      const fSince = Number(url.searchParams.get("fseq"));
-      const f0 = Number.isFinite(fSince) ? fSince : 0;
-      const answer = () => ({
-        fseq: vscodeFocus.seq,
-        ...(vscodeFocus.quiet !== null ? { quiet: vscodeFocus.quiet } : {}),
-        ...(vscodeFocus.typedSeq > f0 ? { typing: true } : {}),
-        seq: vscodeAsk.seq,
-        ask: vscodeAsk.ask && vscodeAsk.seq > s0 ? vscodeAsk.ask : null,
-        kseq: vscodeKey.seq,
-        key: vscodeKey.key && vscodeKey.seq > k0 ? vscodeKey.key : null,
-        ...(vscodeKey.root && vscodeKey.seq > k0 ? { root: vscodeKey.root } : {}),
-        ...(vscodeKey.sid && vscodeKey.seq > k0 ? { sid: vscodeKey.sid } : {}),
-        ...(vscodeKey.action && vscodeKey.seq > k0 ? { action: vscodeKey.action } : {}),
-        ...(vscodeKey.invite && vscodeKey.seq > k0 ? { invite: vscodeKey.invite } : {}),
-        ...(vscodeKey.inCode && vscodeKey.seq > k0 ? { inCode: true } : {}),
-      });
-      // A long poll: with nothing newer than what the page has, hold the reply (up to 25 s) and send it the moment an ask or a key
-      // arrives, so ⌘L lands in a few milliseconds and an idle Code window sends one request every 25 s, not one every second. A
-      // first look (the page's number is past ours: it has none yet, or this server started over) is answered at once.
-      const nothingNew = vscodeAsk.seq <= s0 && vscodeKey.seq <= k0 && vscodeFocus.seq <= f0;
-      const firstLook = s0 > vscodeAsk.seq || k0 > vscodeKey.seq || f0 > vscodeFocus.seq;
-      if (url.searchParams.get("wait") !== "1" || !nothingNew || firstLook) return json(res, 200, answer());
-      let finished = false;
-      const finish = (reply: boolean) => {
-        if (finished) return;
-        finished = true;
-        clearTimeout(timer);
-        vscodeWaiters.delete(wake);
-        if (reply && !res.writableEnded && !res.destroyed) json(res, 200, answer());
-      };
-      const wake = () => finish(true);
-      const timer = setTimeout(wake, 25_000);
-      vscodeWaiters.add(wake);
-      res.on("close", () => finish(false));
-      return;
-    }
-
-    // The IDE's Memory view (Arun, 2026-11-20, wave 5: "one shared brain"): the open folder's repo in the project brain, read and put
-    // right from the IDE with its token. The same entries, under the same repo key, that Agents' memory page and every briefing use.
-    if (url.pathname === "/api/vscode/memory" && o.local && localEdition()) {
-      const want = Buffer.from(vscodeToken() ?? "");
-      const given = Buffer.from(String(req.headers["x-friday-vscode"] ?? ""));
-      if (!want.length || given.length !== want.length || !timingSafeEqual(given, want)) return json(res, 401, { error: "Not from Friday's IDE." });
-      const brain = tenant(LOCAL_WORKSPACE.id).brain;
-      const one = async (folder: string, remote: string, op: string, b: Record<string, unknown>) => {
-        const repo = repoOfFolder(folder, remote);
-        const enabled = await brain.enabled();
-        if (!repo) return { status: 200, body: { enabled, repo: null, entries: [] } };
-        const kindOf = (v: unknown) => (["correction", "decision", "pitfall", "convention", "fact"].includes(String(v)) ? (String(v) as BrainKind) : undefined);
-        if (op === "add") await brain.add(repo.key, repo.name, { text: String(b.text ?? ""), ...(kindOf(b.kind) ? { kind: kindOf(b.kind)! } : {}) }, o.local!.user, "code");
-        else if (op === "edit") await brain.update(repo.key, str(b.id, 20), { ...(typeof b.text === "string" ? { text: b.text } : {}), ...(kindOf(b.kind) ? { kind: kindOf(b.kind)! } : {}), ...(typeof b.pinned === "boolean" ? { pinned: b.pinned } : {}) });
-        else if (op === "forget") await brain.remove(repo.key, str(b.id, 20));
-        return { status: 200, body: { enabled, repo, entries: await brain.list(repo.key) } };
-      };
-      if (req.method === "GET") {
-        return void one(str(url.searchParams.get("folder"), 1000), str(url.searchParams.get("remote"), 500), "list", {}).then(
-          (r) => json(res, r.status, r.body),
-          (e) => json(res, 400, { error: (e as Error).message }),
-        );
-      }
-      if (req.method !== "POST") return json(res, 405, { error: "GET or POST." });
-      return void readJson(req).then(
-        (b) => one(str(b.folder, 1000), str(b.remote, 500), str(b.op, 10), b).then((r) => json(res, r.status, r.body), (e) => json(res, 400, { error: (e as Error).message })),
-        () => json(res, 400, { error: "That body is not JSON." }),
-      );
-    }
-
-    // Auto in Code's tool picker (Arun, 2026-11-20, wave 5): the tool with the most room left on the person's own plans for the task
-    // being typed, and why in a line (ide-routing.ts autoPick). The page asks as the words are typed; only the usage numbers the
-    // computer's runner already reports are read, never a tool's token, and only tools on this computer's own sign-ins are ranked.
-    if (url.pathname === "/api/vscode/auto" && o.local && localEdition()) {
-      if (req.method !== "POST") return json(res, 405, { error: "POST." });
-      return void readJson(req).then(
-        async (body) => {
-          const me = await identity(req).catch(() => null);
-          const ready = (await toolOptionsFor(me?.id ?? "").catch(() => [] as ToolOption[])).filter((t) => t.ready);
-          const usual = (ENGINE_TOOLS as readonly string[]).includes(String(body.usual)) ? (body.usual as EngineTool) : "";
-          const learned = await learnedFor(LOCAL_WORKSPACE.id).catch(() => ({}));
-          return json(res, 200, { pick: autoPick({ ready, text: str(body.task, 2000), usual, learned }) });
-        },
-        () => json(res, 400, { error: "That body is not JSON." }),
-      );
-    }
-
-    // The IDE's task board (Arun, 2026-11-19, the engineer loop: "every task at once, in Code"): the page says which sessions are
-    // Code's chats (they are kept in its own storage, code-chats.ts), and the IDE's Friday view and status bar read them back with
-    // where each stands, read from the session itself: waiting on you, running, a pull request open, or done.
-    if (url.pathname === "/api/vscode/tasks" && o.local && localEdition()) {
-      if (req.method === "POST") {
-        return void readJson(req).then(
-          (body) => {
-            const list = Array.isArray(body.tasks) ? body.tasks : [];
-            codeTasks = list
-              .filter((x: unknown): x is Record<string, unknown> => !!x && typeof x === "object")
-              .map((x) => ({ sid: str(x.sid, 64), title: str(x.title, 200), folder: str(x.folder, 1000), tool: str(x.tool, 40), at: typeof x.at === "number" ? x.at : 0, linked: x.linked === true }))
-              .filter((x) => x.sid);
-            const codeSids = codeTasks.filter((x) => !x.linked).map((x) => x.sid);
-            if (codeSids.length) void redis.sadd(`${o.prefix}code-sids`, ...codeSids).catch(() => {});
-            codeTasks = codeTasks.slice(0, 100);
-            // The Agents sessions working in this IDE folder, so the Tasks view lists them beside Code's own (vscode-board.ts).
-            codeAgentTasks = (Array.isArray(body.agents) ? body.agents : [])
-              .filter((x: unknown): x is Record<string, unknown> => !!x && typeof x === "object")
-              .map((x: Record<string, unknown>) => ({ sid: str(x.sid, 64), title: str(x.title, 200), folder: str(x.folder, 1000), tool: str(x.tool, 40), at: typeof x.at === "number" ? x.at : 0 }))
-              .filter((x: { sid: string }) => x.sid)
-              .slice(0, 50);
-            // What waits on the person in Agents, for the IDE's status bar (the page counts it from its Needs you).
-            codeAgentsWaiting = typeof body.agentsWaiting === "number" && Number.isFinite(body.agentsWaiting) ? Math.max(0, Math.min(999, Math.floor(body.agentsWaiting))) : 0;
-            return json(res, 200, { ok: true });
-          },
-          () => json(res, 400, { error: "That body is not JSON." }),
-        );
-      }
-      if (req.method !== "GET") return json(res, 405, { error: "GET or POST." });
-      // Read by the IDE (its token) and by Friday's own page (the footer's task line), as the page's other routes are.
-      if (req.headers["x-friday-vscode"] !== undefined) {
-        const want = Buffer.from(vscodeToken() ?? "");
-        const given = Buffer.from(String(req.headers["x-friday-vscode"]));
-        if (!want.length || given.length !== want.length || !timingSafeEqual(given, want)) return json(res, 401, { error: "Not from Friday's IDE." });
-      }
-      // Code's chats first, then the Agents sessions working in this folder, each saying where it lives (where: "code" | "agents").
-      // An Agents session carries its standing only: its files and cut-off are Agents' to show, not marked in this folder's Explorer.
-      // Usage-aware routing (Arun, 2026-11-20, wave 5): each chat's tool and what is left of its window (the IDE's status bar: from the
-      // state alone, no log read). The column's bar and hand-on line (`?sid=`, the one chat on screen) read that chat's log, and only
-      // when it has a tool at work or a run that ended in error: every Code chat's whole log was kept in memory by the list reading
-      // them all (store.ts HOT_MS). The computer is asked who else has room at most once a read, and only when a bar may show.
-      const meId = (await identity(req).catch(() => null))?.id ?? "";
-      const only = url.searchParams.get("sid");
-      let optionsRead: Promise<ToolOption[]> | null = null;
-      // The chats Run later started say so (the board marks them "Ran overnight", or "Ran later" when it began in the day): the server
-      // knows them, so the page doesn't send it. One look at the list serves both this and the Later group below.
-      const laterList = (await later?.list().catch(() => [] as LaterTask[])) ?? [];
-      const ranLater = new Map(laterList.flatMap((l) => (l.sid ? [[l.sid, isNightAt(l.startedAt ?? l.at, Intl.DateTimeFormat().resolvedOptions().timeZone) ? "Ran overnight" : "Ran later"] as const] : [])));
-      return void Promise.all(
-        mergeTasks(codeTasks, codeAgentTasks).map(async (t) => {
-          const st = await store.state(t.sid).catch(() => null);
-          if (t.where === "agents" && !t.linked) return { ...t, ...taskStanding(st) };
-          const cut = cutOff(st);
-          const windows = (lane: string) => hub.usage(t.sid, lane);
-          const routing = !st
-            ? {}
-            : only === t.sid
-              ? await taskRouting(st, () => store.events(t.sid), {
-                  now: Date.now(),
-                  windows,
-                  burnOf: aheadDeps.burnOf,
-                  records: () => runLog.records(workspaceOf(st) ?? ""),
-                  options: () => (optionsRead ??= toolOptionsFor(meId)),
-                }).catch(() => ({}))
-              : taskPlan(st, windows);
-          return { ...t, ...(ranLater.has(t.sid) ? { overnight: true, ran: ranLater.get(t.sid) } : {}), ...taskStanding(st), ...taskChanges(st), ...(cut ? { cut } : {}), ...routing };
-        }),
-      ).then(
-        (tasks) => json(res, 200, { tasks, agentsWaiting: codeAgentsWaiting, later: laterList.filter((t) => t.status === "queued").map((t) => ({ id: t.id, title: t.title, folder: t.folder, tool: t.tool, at: t.at })) }),
-        () => json(res, 200, { tasks: [], agentsWaiting: codeAgentsWaiting }),
-      );
-    }
-
-    // Tasks for later (later.ts): queued from Code's box, started at their time while Friday is running.
-    if ((url.pathname === "/api/later" || /^\/api\/later\/[0-9a-f]{10}(\/run)?$/.test(url.pathname)) && later && o.local && localEdition()) {
-      const me = await identity(req);
-      if (!me) return json(res, 401, { error: "Not signed in." });
-      if (req.method === "GET" && url.pathname === "/api/later") {
-        return json(res, 200, {
-          tasks: (await later.list()).map((t) => ({ id: t.id, title: t.title, folder: t.folder, tool: t.tool, mode: t.mode, at: t.at, status: t.status, ...(t.note ? { note: t.note } : {}), ...(t.sid ? { sid: t.sid, invite: t.invite, startedAt: t.startedAt } : {}) })),
-        });
-      }
-      if (req.method === "POST" && url.pathname === "/api/later") {
-        const made = cleanLater(await readJson(req));
-        if (!made.ok) return json(res, 400, { error: made.error });
-        // The folder has to be there now, on the computer it will run on: found out here, not as a failed task in the morning.
-        if (computerHere(me.id)) {
-          const token = links.tokenFor(me.id);
-          const seen = await (token ? links.call(token, "browse", { path: made.task.folder }, 20_000) : callHost("browse", { path: made.task.folder }, hostCtx(me))).then(() => true, () => false);
-          if (!seen) return json(res, 400, { error: "There's no folder at that path on this computer." });
-        }
-        if ((await later.list()).filter((t) => t.status === "queued").length >= LATER_MAX) return json(res, 400, { error: `${LATER_MAX} tasks are already waiting. Cancel one first.` });
-        return json(res, 201, { task: await later.add({ id: me.id, name: me.name }, made.task) });
-      }
-      const one = url.pathname.match(/^\/api\/later\/([0-9a-f]{10})(\/run)?$/);
-      const t = one ? await later.get(one[1]!) : null;
-      if (!t) return json(res, 404, { error: "That task isn't there any more." });
-      if (req.method === "DELETE" && !one![2]) {
-        if (!(await later.drop(t.id))) return json(res, 409, { error: "It is starting now, so it can't be cancelled." });
-        return json(res, 200, { ok: true });
-      }
-      if (req.method === "POST" && one![2]) {
-        if (t.status === "starting" || t.status === "running") return json(res, 409, { error: "It already started." });
-        // Taken from queued, missed or failed in one step: two clicks (or a click and the clock) start it once.
-        const mine = await later.claim(t.id, Date.now(), ["queued", "missed", "failed"]);
-        if (!mine) return json(res, 409, { error: "It already started." });
-        return json(res, 200, { task: await runLater(mine) });
-      }
-      return json(res, 405, { error: "Not that." });
-    }
+    if (url.pathname.startsWith("/api/vscode/") && (await vscodeRoutes(vscodeDeps, req, res, url))) return;
+    if ((url.pathname === "/api/later" || url.pathname.startsWith("/api/later/") || url.pathname === "/api/today" || url.pathname === "/api/today/skip") && (await laterRoutes(laterDeps, req, res, url))) return;
+    if (url.pathname === "/api/idle-compact" && (await idleCompactRoutes({ redis, prefix: o.prefix, identity }, req, res, url))) return;
+    if (/^\/api\/sessions\/[\w-]+\/helpers$/.test(url.pathname) && (await helperRoutes({ memberOnly, state: (sid) => store.state(sid), helpers }, req, res, url))) return;
+    if (/^\/api\/sessions\/[\w-]+\/workspace$/.test(url.pathname) && (await workspaceRoutes.handle(req, res, url))) return;
+    if (/^\/api\/sessions\/[\w-]+\/group$/.test(url.pathname) && (await groupRoutes({ memberOnly, groups, secret: o.secret, ownerOf: async (x) => (await store.state(x).catch(() => null))?.ownerId ?? null, ...(core.split?.live ? { bringing: (x: string) => core.split!.live!(x) } : {}), act: (sid, me, body) => core.handle(sid, me, { ...body, type: "group.act" } as never) as never }, req, res, url))) return;
+    if (/^\/api\/sessions\/[\w-]+\/side-chat$/.test(url.pathname) && (await sideChatRoutes({ memberOnly, state: (sid) => store.state(sid), ask: (me, p) => callHost("ask", p, hostCtx(me)) as Promise<{ text: string }> }, req, res, url))) return;
 
     // Friday as co-author on commits made through it (coauthor.ts; Arun, 2026-12-07): on unless turned off, kept in ~/.friday/git.json
     // where the runner and the engine read it.
@@ -8902,236 +9768,13 @@ export async function createApp(o: AppOptions) {
       // Review is the person's to ask for (Arun, 2026-12-02: "the review thing needs to be a thing that the user chooses to do instead
       // of auto matically"): Auto counts only once chosen here; a saved "auto" from before counts as Off.
       if (typeof b.review === "string" || next.review === "auto") (next as ProofClipsSetting & { reviewChosen?: boolean }).reviewChosen = true;
+      // Likewise the check after each turn: on only once chosen here, under the rule that made it off.
+      if (typeof b.verify === "boolean" || next.verify) (next as ProofClipsSetting & { verifyChosen?: boolean }).verifyChosen = true;
       await redis.set(`${o.prefix}proofclips:${me.id}`, JSON.stringify({ ...next, v: 3 }));
       return json(res, 200, next);
     }
 
-    // Today (today.ts, found-work.ts; Arun, 2026-11-21: "1. Speed baseline, Today with Tonight, and proof clips."): what landed from
-    // last night's queue, the work found in the person's repos, and Tonight, which is Run later's queue for the night. GET reads it all;
-    // POST /api/today/skip puts a found row away for good (dismissed, or queued: then with the task it became, for Tonight's estimate).
-    if ((url.pathname === "/api/today" || url.pathname === "/api/today/skip") && later && o.local && localEdition()) {
-      const me = await identity(req);
-      if (!me) return json(res, 401, { error: "Not signed in." });
-      const skipKey = `${o.prefix}today:skip:${me.id}`;
-      const foundKey = `${o.prefix}today:found:${me.id}`;
-      if (url.pathname === "/api/today/skip") {
-        if (req.method !== "POST") return json(res, 405, { error: "POST." });
-        const b = (await readJson(req).catch(() => ({}))) as { id?: unknown; task?: unknown; size?: unknown };
-        const id = typeof b.id === "string" && /^[a-z]+-[0-9a-z]{1,10}$/.test(b.id) ? b.id : "";
-        if (!id) return json(res, 400, { error: "Which row?" });
-        await redis.sadd(skipKey, id);
-        await redis.expire(skipKey, 60 * 24 * 3600);
-        if (typeof b.task === "string" && /^[0-9a-f]{10}$/.test(b.task) && (b.size === "XS" || b.size === "S" || b.size === "M")) {
-          await redis.hset(foundKey, b.task, b.size);
-          await redis.expire(foundKey, 60 * 24 * 3600);
-        }
-        return json(res, 200, { ok: true });
-      }
-      if (req.method !== "GET") return json(res, 405, { error: "GET." });
-      const now = Date.now();
-      const tasks = (await later.list()).filter((t) => t.ownerId === me.id);
-      const sizes = (await redis.hgetall(foundKey).catch(() => ({}))) as Record<string, string>;
-      const landed = await Promise.all(
-        tasks
-          // Only what was queued for a time: a task started with Start is a chat the person opened then, not something waiting for them.
-          // (FRIDAY_TODAY_AHEAD_MS lets a walk queue one a minute ahead; a person never sets it.)
-          .filter((t) => t.at - t.created >= (Number(process.env.FRIDAY_TODAY_AHEAD_MS) || QUEUED_AHEAD_MS))
-          .filter((t) => (t.status === "running" && t.startedAt && now - t.startedAt <= LANDED_MS) || ((t.status === "missed" || t.status === "failed") && now - t.at <= LANDED_MS))
-          .map(async (t) => {
-            const st = t.sid ? await store.state(t.sid).catch(() => null) : null;
-            const row = landedRow(t, st);
-            const clip = t.sid ? (JSON.parse((await redis.get(clipKey(t.sid)).catch(() => null)) ?? "null") as LandedRow["clip"] | null) : null;
-            if (clip && (clip.file || clip.making)) return { ...row, clip };
-            // No clip of its change (clips set to When I ask, or one that failed): offered, when the change drew a page.
-            const d = st?.diffs?.[MAIN_LANE];
-            const clipable = !!d && hasUiChange(d.files) && (st?.clips?.[MAIN_LANE]?.seq ?? 0) < d.seq && (row.state === "ready" || row.state === "pr") && !!t.sid && (await proofModeOf(t.sid)) !== "off";
-            return { ...row, ...(clip?.failed ? { clip } : {}), ...(clipable ? { clipable: true as const } : {}) };
-          }),
-      );
-      const tonight = tasks
-        .filter((t) => t.status === "queued" && t.at - now <= TONIGHT_MS)
-        .sort((a, b) => a.at - b.at)
-        .map((t) => ({ id: t.id, title: t.title, folder: t.folder, tool: t.tool, at: t.at, minutes: minutesFor(t, sizes[t.id] ? { size: sizes[t.id] as FoundSize } : null) }));
-      // Found work is looked for on the person's own computer; a look takes a few seconds the first time, then an hour's answer is kept there.
-      let found: FoundWork = { items: [], looked: [], at: 0 };
-      let foundError: string | undefined;
-      if (!computerHere(me.id)) foundError = "Your computer isn't connected.";
-      else {
-        const skip = await redis.smembers(skipKey).catch(() => [] as string[]);
-        const params = { skip, fresh: url.searchParams.get("fresh") === "1" };
-        const token = links.tokenFor(me.id);
-        found = await (token ? links.call(token, "today.find", params, 90_000) : callHost("today.find", params, hostCtx(me))).then(
-          (r) => r as FoundWork,
-          (e) => ((foundError = (e as Error).message || "Couldn't look through your repos."), found),
-        );
-      }
-      const body: Today = { landed: sortLanded(landed), tonight, found: found.items, looked: found.looked, foundAt: found.at, ...(foundError ? { foundError } : {}) };
-      return json(res, 200, body);
-    }
 
-    // The files the IDE has unsaved edits in (vscode-dirty.ts): the extension posts them (its token), Friday's page reads them before it
-    // asks to rewind a chat, so the confirm can say which of the files going back the person is still typing in.
-    if (url.pathname === "/api/vscode/dirty" && o.local && localEdition()) {
-      if (req.method === "POST") {
-        const want = Buffer.from(vscodeToken() ?? "");
-        const given = Buffer.from(String(req.headers["x-friday-vscode"] ?? ""));
-        if (!want.length || given.length !== want.length || !timingSafeEqual(given, want)) return json(res, 401, { error: "Not from Friday's IDE." });
-        return void readJson(req).then(
-          (body) => (rememberDirty(vscodeDirty, readDirty(body, Date.now()), Date.now()), json(res, 200, { ok: true })),
-          () => json(res, 400, { error: "That body is not JSON." }),
-        );
-      }
-      if (req.method !== "GET") return json(res, 405, { error: "GET or POST." });
-      return json(res, 200, freshAllDirty(vscodeDirty, Date.now()));
-    }
-
-    // The IDE's Friday palette (Arun, 2026-11-19, wave 4: "one key for every Friday action from the IDE"): the page says what it holds
-    // that the IDE can't see (POST), and the IDE reads it when the palette opens (GET, by its token). The actions themselves go by
-    // /api/vscode/key.
-    if (url.pathname === "/api/vscode/palette" && o.local && localEdition()) {
-      if (req.method === "POST") {
-        // Only Friday's own page may say it: the feed carries session invites that the IDE then offers to open.
-        if (crossSite(req)) return json(res, 403, { error: "Not from Friday's page." });
-        return void readJson(req).then(
-          (body) => {
-            palettePage = cleanFeed(body);
-            return json(res, 200, { ok: true });
-          },
-          () => json(res, 400, { error: "That body is not JSON." }),
-        );
-      }
-      if (req.method !== "GET") return json(res, 405, { error: "GET or POST." });
-      const want = Buffer.from(vscodeToken() ?? "");
-      const given = Buffer.from(String(req.headers["x-friday-vscode"] ?? ""));
-      if (!want.length || given.length !== want.length || !timingSafeEqual(given, want)) return json(res, 401, { error: "Not from Friday's IDE." });
-      return json(res, 200, palettePage);
-    }
-
-    // The IDE's Stack view (Arun, 2026-11-19, wave 3: "Stacked PRs… kept rebased for you"): where each part of a folder's stacks stands (GET)
-    // and Restack (POST), by the IDE's token. The page's "Make the stack" goes by /api/runner/stack.make; the work is runner/stack-pr.ts.
-    if (url.pathname === "/api/vscode/stack" && o.local && localEdition()) {
-      const want = Buffer.from(vscodeToken() ?? "");
-      const given = Buffer.from(String(req.headers["x-friday-vscode"] ?? ""));
-      if (!want.length || given.length !== want.length || !timingSafeEqual(given, want)) return json(res, 401, { error: "Not from Friday's IDE." });
-      if (req.method === "GET") return void stackOp("stack.status", { root: url.searchParams.get("root") ?? "" }).then((v) => json(res, 200, v as object), (e) => json(res, 200, { stacks: [], error: (e as Error).message }));
-      if (req.method !== "POST") return json(res, 405, { error: "GET or POST." });
-      return void readJson(req).then(
-        (body) => stackOp("stack.restack", { root: str(body.root, 1000), ...(str(body.id, 120) ? { id: str(body.id, 120) } : {}) }).then((v) => json(res, 200, v as object), (e) => json(res, 200, { ok: false, error: (e as Error).message })),
-        () => json(res, 400, { error: "That body is not JSON." }),
-      );
-    }
-    // Dev servers managed (Arun, 2026-11-19, wave 4: "Friday starts your app's server, keeps it running across agent runs, shows its port and
-    // logs, and restarts it when it crashes."): the folder's servers and what is running, start / stop / restart, and a server's log from a
-    // line on, by the IDE's token. The runner owns the processes (runner/dev-servers.ts), so neither a run nor an IDE reload ends them.
-    if (url.pathname === "/api/vscode/servers" && o.local && localEdition()) {
-      const want = Buffer.from(vscodeToken() ?? "");
-      const given = Buffer.from(String(req.headers["x-friday-vscode"] ?? ""));
-      if (!want.length || given.length !== want.length || !timingSafeEqual(given, want)) return json(res, 401, { error: "Not from Friday's IDE." });
-      const fail = (e: unknown) => json(res, 200, { error: (e as Error).message });
-      if (req.method === "GET") {
-        const log = str(url.searchParams.get("log"), 200);
-        const root = url.searchParams.get("root") ?? "";
-        return void serversOp(log ? "log" : "list", { root, id: log, since: Number(url.searchParams.get("since")) || 0, external: url.searchParams.get("external") !== "0" }).then((v) => json(res, 200, v as object), (e) => json(res, 200, { servers: [], external: [], error: (e as Error).message }));
-      }
-      if (req.method !== "POST") return json(res, 405, { error: "GET or POST." });
-      return void readJson(req).then(
-        (body) => {
-          const op = ["start", "stop", "restart", "stop-port"].includes(String(body.op)) ? String(body.op) : "";
-          if (!op) return json(res, 400, { error: "Unknown call." });
-          return serversOp(op, { root: str(body.root, 4000), id: str(body.id, 200), port: Number(body.port) || 0 }).then((v) => json(res, 200, v as object), fail);
-        },
-        () => json(res, 400, { error: "That body is not JSON." }),
-      );
-    }
-    // CI in the IDE (Arun, 2026-11-19, wave 3: "the PR's checks in the status bar; a failure opens at the failing line with the log, and
-    // Fix with Friday"): the folder's branch, its open pull request and that pull request's checks, through this computer's own gh
-    // (runner/ci-checks.ts). ?log=<check name> is one check's failing log, ?fix=1 the words the agent is told for the failed ones.
-    // Read by the IDE with its token, as the task board is.
-    if (url.pathname === "/api/vscode/ci" && req.method === "GET" && o.local && localEdition()) {
-      const want = Buffer.from(vscodeToken() ?? "");
-      const given = Buffer.from(String(req.headers["x-friday-vscode"] ?? ""));
-      if (!want.length || given.length !== want.length || !timingSafeEqual(given, want)) return json(res, 401, { error: "Not from Friday's IDE." });
-      const folder = str(url.searchParams.get("folder"), 4000);
-      if (!folder) return json(res, 400, { error: "Which folder?" });
-      const name = str(url.searchParams.get("log"), 300);
-      if (name) return void ciCheckLog(folder, name).then((r) => json(res, 200, { log: r.log, link: r.link, found: !!r.check }), () => json(res, 200, { log: "", link: "", found: false }));
-      if (url.searchParams.get("fix") === "1") return void ciFixText(folder).then((r) => json(res, 200, r ?? { text: "", count: 0 }), () => json(res, 200, { text: "", count: 0 }));
-      return void ciOverview(folder, url.searchParams.get("fresh") === "1").then((r) => json(res, 200, r));
-    }
-
-    // The agent's self-review, to be shown in the IDE as read-only comment threads on the lines it names (Arun, 2026-11-19: "The agent
-    // reviews its own diff the way a senior engineer would… and fixes what it finds before you see it"): the page posts the findings
-    // of the newest review card, the IDE reads them back with its token.
-    if (url.pathname === "/api/vscode/review" && o.local && localEdition()) {
-      if (req.method === "POST") {
-        return void readJson(req).then(
-          (body) => {
-            const sev = ["bug", "security", "test", "style", "for-you"];
-            const list = Array.isArray(body.findings) ? body.findings : [];
-            const sid = str(body.sid, 200);
-            const at = typeof body.seq === "number" && Number.isFinite(body.seq) && body.seq > 0 ? Math.floor(body.seq) : 0;
-            // An older review of the chat already shown is stale (its lines no longer match the fixed code): kept out.
-            if (sid && sid === codeReview.sid && at < codeReview.at) return json(res, 200, { ok: true, seq: codeReview.seq, stale: true });
-            const next = {
-              sid,
-              at,
-              seq: codeReview.seq + 1,
-              folder: str(body.folder, 4000),
-              findings: list
-                .filter((x: unknown): x is Record<string, unknown> => !!x && typeof x === "object")
-                .map((x) => ({
-                  title: str(x.title, 200),
-                  severity: sev.includes(String(x.severity)) ? String(x.severity) : "style",
-                  status: x.status === "fixed" ? "fixed" : "open",
-                  detail: str(x.detail, 1000),
-                  file: str(x.file, 1000),
-                  line: typeof x.line === "number" && Number.isFinite(x.line) && x.line > 0 ? Math.floor(x.line) : 0,
-                }))
-                .filter((x) => x.title)
-                .slice(0, 50),
-            };
-            // The same review again changes nothing, so the IDE's open threads aren't folded and redrawn.
-            if (next.folder === codeReview.folder && JSON.stringify(next.findings) === JSON.stringify(codeReview.findings)) {
-              codeReview.sid = sid;
-              codeReview.at = Math.max(at, codeReview.at);
-              return json(res, 200, { ok: true, seq: codeReview.seq });
-            }
-            codeReview = next;
-            return json(res, 200, { ok: true, seq: codeReview.seq });
-          },
-          () => json(res, 400, { error: "That body is not JSON." }),
-        );
-      }
-      if (req.method !== "GET") return json(res, 405, { error: "GET or POST." });
-      if (req.headers["x-friday-vscode"] !== undefined) {
-        const want = Buffer.from(vscodeToken() ?? "");
-        const given = Buffer.from(String(req.headers["x-friday-vscode"]));
-        if (!want.length || given.length !== want.length || !timingSafeEqual(given, want)) return json(res, 401, { error: "Not from Friday's IDE." });
-      }
-      return json(res, 200, codeReview);
-    }
-
-    // Review a teammate's pull request in the IDE (pr-ide.ts, extension pr-review.js; Arun, 2026-11-19, wave 3). The extension asks
-    // by this start's token for what is in the copy it has open, never for a folder it names: the pull request is the one the copy
-    // was checked out for (read back from the copy's own git folder), and a folder that is not one of Friday's copies is nobody's.
-    // "context": which pull request, "threads": its review threads, "firstpass": the agent's draft comments, "submit": post the review
-    // as the person (the extension asks them first; it is the one button that speaks as them).
-    if (url.pathname === "/api/vscode/pr" && req.method === "POST" && o.local && localEdition()) {
-      const want = Buffer.from(vscodeToken() ?? "");
-      const given = Buffer.from(String(req.headers["x-friday-vscode"] ?? ""));
-      if (!want.length || given.length !== want.length || !timingSafeEqual(given, want)) return json(res, 401, { error: "Not from Friday's IDE." });
-      return void readJson(req).then(
-        async (body) => {
-          const r = await prIdeRoute(body);
-          return json(res, r.status, r.body);
-        },
-        () => json(res, 400, { error: "That body is not JSON." }),
-      );
-    }
-
-    // Settings › Let other agents use Friday: the line for each agent, and Add, which runs that agent's own `mcp add` in a
-    // Terminal window of the person's own, as Run in Terminal does for a tool's install (local-api.ts install). The line is made
-    // here from the agent's name, never taken from the page. Friday's own page only (localOnly, above).
     if (url.pathname === "/api/outside/setup" && o.local?.outside) {
       const lines = outsideSetup(outsideCommand(o.local.outside.shim));
       if (req.method === "GET") return json(res, 200, { ...lines, shim: o.local.outside.shim });
@@ -9304,7 +9947,7 @@ export async function createApp(o: AppOptions) {
         controlMode: body.controlMode === "takeover" ? "takeover" : "ask",
         // Only this computer's Friday (the open-source edition) makes a Work session: the hosted one and anyone else's ignore it (its tools
         // run in auto mode with the person's browser), whatever the request says (Arun, 2026-10-28: "iron everything and ensure we are good… any logic errors").
-        ...(o.local && localEdition() && body.work === true ? { work: true, webSearch: true } : {}),
+        ...(o.local && localEdition() && body.work === true ? { work: true, webSearch: true } : {}), ...(body.kind === "code" && body.work !== true ? { oneAgent: true } : {}), // and one agent per Code thread (spec 31 phase 3)
         mcp: body.mcp !== false,
         // The composer's choice if it made one, else the agent's own default.
         // "" is a choice — it means Friday's model — so absent and empty are
@@ -9526,12 +10169,16 @@ export async function createApp(o: AppOptions) {
       // whatever computer the page has picked for new work. Opening a session whose agent was on another computer used to start
       // it again here, in this computer's copy of the same path (2026-11-04 linking test).
       // A new agent for "Any computer with room" (machine-pool.ts): placed by the pool, in that computer's clone of the folder's repo.
-      if (localLinks && method === "start" && req.headers["x-friday-machine"] === "any" && typeof params.newLane === "string" && typeof params.cwd === "string" && typeof params.sid === "string") {
+      // Or one picked under the new-thread box's Work in › Another computer (spec 32 phase 5): placed there, from a bundle of this folder.
+      const placeOn = typeof params.placeOn === "string" && /^[0-9a-f]{16}$/.test(params.placeOn) ? params.placeOn : "";
+      delete params.placeOn;
+      if (localLinks && method === "start" && ((req.headers["x-friday-machine"] === "any" && typeof params.newLane === "string") || placeOn) && typeof params.cwd === "string" && typeof params.sid === "string") {
         const who = await identity(req);
         if (!who) return json(res, 401, { error: "Sign in to start a coding agent." });
         params.actorToken = signActor(o.secret, params.sid, who.id);
+        if (typeof params.title !== "string") params.title = (await store.state(params.sid).catch(() => null))?.title ?? "";
         try {
-          const placed = await startPlaced(params.sid, who, params, { cwd: params.cwd, tool: String(params.tool ?? "claude") as EngineTool, machine: "any" });
+          const placed = await startPlaced(params.sid, who, params, { cwd: params.cwd, tool: String(params.tool ?? "claude") as EngineTool, machine: placeOn || "any" });
           if (placed) return json(res, 201, placed);
         } catch (e) {
           return json(res, 409, { error: (e as Error).message });
@@ -9577,6 +10224,7 @@ export async function createApp(o: AppOptions) {
         if (!who) return json(res, 401, { error: "Sign in to start a coding agent." });
         if (!sid) return json(res, 400, { error: "Which session?" });
         params.actorToken = signActor(o.secret, sid, who.id);
+        if (params.worktree && typeof params.title !== "string") params.title = (await store.state(sid).catch(() => null))?.title ?? ""; // spec 32: copies named for the thread
       }
       // Connecting GitHub is GitHub's device flow under Friday's own OAuth app: its client id is public, and is this server's to say.
       if (method === "github.connect") params.clientId = (process.env.GITHUB_DEVICE_CLIENT_ID || process.env.GITHUB_CLIENT_ID || process.env.GITHUB_MCP_CLIENT_ID || "").trim();
@@ -9767,10 +10415,89 @@ export async function createApp(o: AppOptions) {
       return r.ok ? json(res, 201, { seq: r.seq }) : json(res, 400, { error: r.error ?? "Could not send that." });
     }
 
+    // Fix it, on the "main went red after #N" card (landed-watch.ts): a fix turn with the failing log, on a branch of its own and
+    // a pull request. Sent as the person, so the session's own rules on who may steer it apply.
+    const landedFixRoute = url.pathname.match(/^\/api\/sessions\/([\w-]+)\/landed-fix$/);
+    if (landedFixRoute && req.method === "POST") {
+      const sid = landedFixRoute[1]!;
+      const inv = verifyInvite(o.secret, url.searchParams.get("invite"));
+      if (!inv || inv.sid !== sid) return json(res, 403, { error: "Invalid invite for this session" });
+      const user = await identity(req);
+      if (!user) return json(res, 401, { error: "Missing user identity" });
+      const body = (await readJson(req)) as { seq?: unknown };
+      const seq = Math.floor(Number(body.seq));
+      const events = await store.events(sid);
+      const red = events.find((e) => e.seq === seq);
+      if (red?.body.type !== "pr.landed" || red.body.state !== "red") return json(res, 404, { error: "There's no red main to fix there." });
+      const prUrl = red.body.prUrl;
+      if (events.some((e) => e.seq > seq && e.body.type === "pr.landed" && e.body.prUrl === prUrl && e.body.state === "fixing")) return json(res, 409, { error: "A fix is already under way." });
+      const lane = red.lane ?? MAIN_LANE;
+      const text = await landed.fixFor(sid, red.body, lane).catch(() => null);
+      if (!text) return json(res, 400, { error: "Friday couldn't read what failed." });
+      const r = await core.handle(sid, { id: user.id, name: user.name }, { type: "instruct", text, ...(lane !== MAIN_LANE ? { lane } : {}) });
+      if (!r.ok) return json(res, 400, { error: r.error ?? "Could not start the fix." });
+      await store.append(sid, FRIDAY, { type: "pr.landed", prUrl, state: "fixing" }, { lane });
+      return json(res, 201, { seq: r.seq });
+    }
+
     /**
      * Merge into main, from Code Review's ready branches (Arun, 2026-12-09: "I need this product to be so easy to use and navigate"; the
      * audit's fix 13): a folder with no remote to push to ends there, by the session's own folder.git merge, the driver's or an owner's.
      */
+    /**
+     * Ship (ship-run.ts): GET the session's ship and its project's mode; POST { action } to start (ready: Ship what's ready; force:
+     * Ship anyway; with agents at work it waits for them; with the pull request open it updates it), merge, undo, release (tag),
+     * dismiss, ask (the agent, about failing checks or a clash), cancel (a ship waiting on agents), or set the project's mode. Whoever steers the session, or its owner.
+     */
+    const shipRoute = url.pathname.match(/^\/api\/sessions\/([\w-]+)\/ship$/);
+    if (shipRoute && (req.method === "GET" || req.method === "POST")) {
+      const sid = shipRoute[1]!;
+      if (!shipper) return json(res, 404, { error: "Ship works in the desktop app." });
+      const me = await memberOnly(req, res, sid);
+      if (!me) return;
+      if (req.method === "GET") {
+        const st = await store.state(sid);
+        const { mode, repo } = await shipper.sessionMode(sid).catch(() => ({ mode: "pr" as const, repo: "" }));
+        return json(res, 200, { ship: st.ship, mode, repo });
+      }
+      const st = await store.state(sid);
+      const steering = st.members[me.id]?.role === "owner" || driverOf(st, MAIN_LANE)?.id === me.id;
+      if (!steering) return json(res, 403, { error: "Whoever is steering the session ships it." });
+      const body = (await readJson(req).catch(() => ({}))) as Record<string, unknown>;
+      const m: Member = { id: me.id, name: me.name, role: st.members[me.id]?.role ?? "editor" };
+      const action = str(body.action, 20);
+      if (action === "mode") {
+        const mode = cleanMode(body.mode);
+        if (!mode) return json(res, 400, { error: "Which way to ship?" });
+        return json(res, 200, { mode: await shipper.setMode(sid, mode) });
+      }
+      const r =
+        action === "start" ? await shipper.start(sid, m, { ready: body.ready === true, force: body.force === true })
+        : action === "merge" ? await shipper.merge(sid, m)
+        : action === "undo" ? await shipper.undo(sid, m)
+        : action === "release" ? await shipper.release(sid, m, str(body.tag, 40) || undefined)
+        : action === "dismiss" ? await shipper.dismiss(sid, m)
+        : action === "ask" ? await shipper.askAgent(sid, m)
+        : action === "cancel" ? await shipper.cancel(sid, m)
+        : ({ ok: false, error: "Ship what?" } as const);
+      // The watcher looks straight away, so a pull request opened a moment ago shows its checks without waiting a tick.
+      if (r.ok) void shipper.tickOne(sid).catch(() => {});
+      return r.ok ? json(res, 200, { ship: r.ship }) : json(res, 400, { error: r.error });
+    }
+    /** Ready for you (ship-run.ts queue): every session on this computer whose ship waits on the person or is under way. */
+    if (url.pathname === "/api/ship/queue" && req.method === "GET") {
+      if (!shipper) return json(res, 200, { items: [] });
+      const me = await identity(req);
+      if (!me) return json(res, 401, { error: "Sign in first." });
+      const items = await shipper.queue();
+      const mine = [];
+      for (const it of items) {
+        const st = await store.state(it.sid).catch(() => null);
+        if (st?.members[me.id] && !st.members[me.id]!.removed) mine.push({ ...it, invite: signInvite(o.secret, it.sid, st.members[me.id]!.role === "owner" ? "owner" : "editor") });
+      }
+      return json(res, 200, { items: mine });
+    }
+
     const mergeRoute = url.pathname.match(/^\/api\/sessions\/([\w-]+)\/merge$/);
     if (mergeRoute && req.method === "POST") {
       const sid = mergeRoute[1]!;
@@ -10397,69 +11124,7 @@ export async function createApp(o: AppOptions) {
         return json(res, 400, { error: (e as Error).message });
       }
     }
-    if (url.pathname === "/api/brain" || url.pathname.startsWith("/api/brain/")) {
-      const ctx = await context(req);
-      if (!ctx) return json(res, 401, { error: "Sign in first." });
-      const brain = ctx.t.brain;
-      const repo = str(url.searchParams.get("repo"), 300);
-      const kind = (v: unknown) => (["correction", "decision", "pitfall", "convention", "fact"].includes(String(v)) ? (String(v) as BrainKind) : undefined);
-      try {
-        let mayToggle = true;
-        if (req.method === "GET" && url.pathname === "/api/brain") return json(res, 200, { enabled: await brain.enabled(), repos: await brain.repos(), ...(o.local ? {} : { mayToggle }) });
-        if (req.method === "POST" && url.pathname === "/api/brain/settings") {
-          if (!mayToggle) return json(res, 403, { error: "Only the workspace's admins and owners turn learning off or on." });
-          const b = await readJson(req);
-          const was = await brain.enabled();
-          await brain.setEnabled(b.enabled !== false);
-          return json(res, 200, { enabled: b.enabled !== false });
-        }
-        if (!repo) return json(res, 400, { error: "Which repo?" });
-        if (req.method === "GET" && url.pathname === "/api/brain/entries") return json(res, 200, { entries: await brain.list(repo) });
-        // What an agent starting here on `task` would be told, for the page to show; looking doesn't count as a briefing.
-        if (req.method === "GET" && url.pathname === "/api/brain/brief") {
-          const chosen = pickBrief(await brain.list(repo), str(url.searchParams.get("task"), 500));
-          return json(res, 200, { ids: chosen.map((e) => e.id), used: chosen.reduce((s, e) => s + e.text.length + 4, 0), budget: BRIEF_BUDGET });
-        }
-        if (req.method === "POST" && url.pathname === "/api/brain/entries") {
-          const b = await readJson(req);
-          const name = (await brain.repos()).find((r) => r.key === repo)?.name ?? repoNameOf(repo);
-          return json(res, 201, { entry: await brain.add(repo, name, { text: String(b.text ?? ""), ...(kind(b.kind) ? { kind: kind(b.kind)! } : {}) }, ctx.me) });
-        }
-        const id = str(url.searchParams.get("id"), 20);
-        if (url.pathname === "/api/brain/entry" && id && req.method === "PATCH") {
-          const b = await readJson(req);
-          return json(res, 200, { entry: await brain.update(repo, id, { ...(typeof b.text === "string" ? { text: b.text } : {}), ...(kind(b.kind) ? { kind: kind(b.kind)! } : {}), ...(typeof b.pinned === "boolean" ? { pinned: b.pinned } : {}), ...(b.restore === true ? { restore: true } : {}) }) });
-        }
-        // An offered check: added (Friday runs it after agents change files here) or not; and an added one taken off.
-        if (url.pathname === "/api/brain/check" && id && req.method === "POST") {
-          const b = await readJson(req);
-          return json(res, 200, { entry: await answerCheck(ctx.workspace.id, ctx.me, repo, id, b.take === true) });
-        }
-        // A rule written or changed by a person (rules.ts): kept at once; one offered in a session is answered there too.
-        if (url.pathname === "/api/brain/rule" && req.method === "POST") {
-          const b = await readJson(req);
-          const how = b.how === "lines" || b.how === "runs" || b.how === "paths" ? b.how : null;
-          if (!how) return json(res, 400, { error: "How should it be checked?" });
-          const list = (v: unknown) => (typeof v === "string" ? globsOf(v) : Array.isArray(v) ? v.filter((g): g is string => typeof g === "string").map((g) => g.trim()).filter(Boolean).slice(0, 20) : []);
-          const name = (await brain.repos()).find((r) => r.key === repo)?.name ?? repoNameOf(repo);
-          const entry = await brain.putRule(repo, name, { ...(id ? { id } : {}), text: String(b.text ?? ""), check: { how, pattern: str(b.pattern, 300), only: list(b.only), except: list(b.except) } }, ctx.me);
-          const at = entry.check?.sid;
-          if (id && at && (await store.exists(at))) {
-            const events = await store.events(at);
-            const offer = events.findLast((e) => e.body.type === "brain.check.proposed" && e.body.entry === id);
-            if (offer && !events.some((e) => e.seq > offer.seq && e.body.type === "brain.check.answered" && e.body.entry === id)) await store.append(at, { id: ctx.me.id, name: ctx.me.name, kind: "human" }, { type: "brain.check.answered", entry: id, take: true }, { lane: offer.lane ?? MAIN_LANE });
-          }
-          return json(res, 200, { entry });
-        }
-        if (url.pathname === "/api/brain/entry" && id && req.method === "DELETE") {
-          await brain.remove(repo, id);
-          return json(res, 200, { ok: true });
-        }
-        return json(res, 404, { error: "Not found" });
-      } catch (err) {
-        return json(res, 400, { error: (err as Error).message });
-      }
-    }
+    if ((url.pathname === "/api/brain" || url.pathname.startsWith("/api/brain/")) && (await brainRoutes(brainDeps, req, res, url))) return;
 
     // Saved commands: a prompt the team keeps and runs with /name.
     if (url.pathname === "/api/commands" || url.pathname.startsWith("/api/commands/")) {
@@ -10664,6 +11329,8 @@ export async function createApp(o: AppOptions) {
             // deleted or gone").
             row.agents = Object.keys(state.engines ?? {}).length;
             if (state.options.work) row.work = true; // the sidebar's Work list (client/WorkMode.tsx)
+            if (state.options.parent || state.groupPlanned?.length) Object.assign(row, { ...(state.options.parent ? { parent: state.options.parent } : {}), ...(state.options.shared ? { shared: true } : {}), ...(state.groupPlanned?.length ? { planned: state.groupPlanned } : {}) }); // filed under its parent, its queued ones counted (spec 31 phase 3)
+            { const on = Object.values(state.engines ?? {}).find((e) => e?.computer || e?.workspace?.kind === "machine"); if (on) row.machine = (on.computer && localLinks?.list().find((c) => c.id === localLinks.current(on.computer!))?.label) || on.workspace?.machine || on.machine || "Another computer"; } // spec 32: the sidebar's machine heading
             // An agent at work in it now, for the standup's "Today" (spec 26, item 8).
             if (state.run?.status === "running" || Object.values(state.laneRuns ?? {}).some((r) => r.status === "running")) row.running = true;
             // Its project and coding tools, for the phone's Sessions filters (Arun, 2026-11-17: "add filters and stuff like status,
@@ -10938,6 +11605,7 @@ export async function createApp(o: AppOptions) {
       // session has stood as it does, for the time on its row.
       const unread: string[] = [];
       const since: Record<string, number> = {};
+      const checking: ({ sid: string } & CheckingNow)[] = [];
       for (const r of read) {
         if (!r) continue;
         const { state, line, seen } = r;
@@ -10952,6 +11620,11 @@ export async function createApp(o: AppOptions) {
         // A team whose only work is check-ins isn't working, so nothing says it finished: one with news says so as news (app.ts teamLook).
         if (busy && state.options.team && teammates && (await teamOnlyCheckingIn(state))) busy = null;
         if (busy) working.push(busy);
+        // Its work being checked now (checking-now.ts): read only for a thread whose turn ended within the cap, so the poll stays cheap.
+        if (!busy && state.run.status !== "running" && Date.now() - (state.run.sinceAt ?? 0) < CHECK_CAP_MS) {
+          const c = checkingNow(await store.events(state.id), driverLane(state));
+          if (c) checking.push({ sid: state.id, ...c });
+        }
         if (!busy && !needs.length && finishedSeq(state) > seen) unread.push(state.id);
         const said = previewOf(state);
         if (said) previews.push(said);
@@ -10976,7 +11649,7 @@ export async function createApp(o: AppOptions) {
         for (const m of (await managers.list().catch(() => [])).filter((x) => x.on))
           for (const a of openAsks(m)) if (a.sid) items.unshift({ sid: a.sid, title: `${m.project.name} · Captain`, kind: "question", text: a.text, seq: a.at, lane: askLane(m.id, a.at), agent: "Captain" });
       }
-      return json(res, 200, { items, ...(marks ? { needs: marks.needs, off: marks.off } : {}), working, previews, crews, prs, facts, unread, since, overlaps: Object.fromEntries(overlapsAcross([...mine, ...theirs])), ...(body.summaries === true ? { summaries } : {}), ...(gone.length ? { gone } : {}) });
+      return json(res, 200, { items, ...(marks ? { needs: marks.needs, off: marks.off } : {}), working, checking, previews, crews, prs, facts, unread, since, overlaps: Object.fromEntries(overlapsAcross([...mine, ...theirs])), ...(body.summaries === true ? { summaries } : {}), ...(gone.length ? { gone } : {}) });
     }
     // Mark as unread: this person's place in it set back to before its last finished turn, so every device shows it as new again.
     const unreadRoute = url.pathname.match(/^\/api\/sessions\/([\w-]+)\/unread$/);
@@ -11459,7 +12132,6 @@ export async function createApp(o: AppOptions) {
         return json(res, 400, { error: (e as Error).message });
       }
     }
-
 
 
     // An MCP server's sign-in, back from the person's browser to this computer's Friday (runner/connections.ts startSignin): the
@@ -12222,6 +12894,75 @@ export async function createApp(o: AppOptions) {
           if (sent.ok) void bus.wake(at, lane);
           return json(res, 200, { ok: true });
         }
+        // Always allow on a mate's go-ahead card (mate-rules.ts; spec 28): the rule the card names is saved on the mate, a line in the room
+        // says so with Undo, and this one is answered yes. From the phone only a rule that is scoped and can be undone (phoneMayAlways).
+        if (req.method === "POST" && url.pathname === "/api/teammates/always-allow") {
+          const b = (await readJson(req)) as { sid?: unknown; id?: unknown; via?: unknown };
+          const at = typeof b.sid === "string" ? b.sid : "";
+          const id = typeof b.id === "string" ? b.id : "";
+          const via = b.via === "phone" ? ("phone" as const) : ("desktop" as const);
+          const rooms = await teammates.rooms();
+          if (![sid, ...rooms.map((r) => r.sid)].includes(at)) return json(res, 404, { error: "That isn't one of your crew's rooms." });
+          const [events, state] = await Promise.all([store.events(at), store.state(at)]);
+          const ask = events.find((e) => e.body.type === "engine.approval" && e.body.id === id);
+          if (ask?.body.type !== "engine.approval") return json(res, 404, { error: "That request isn't there any more." });
+          const lane = ask.lane ?? MAIN_LANE;
+          if (state.approvals[lane]?.id !== id) return json(res, 409, { error: "That request was already answered." });
+          const list = await teammates.list();
+          const room = rooms.find((r) => r.sid === at);
+          const mate = at === sid ? list.find((x) => x.lane === lane) : list.find((x) => room?.lanes[x.id] === lane);
+          if (!mate) return json(res, 404, { error: "That isn't one of your crew mates' requests." });
+          const facts = { guard: ask.body.guard ?? "", items: ask.body.items, target: ask.body.target };
+          const made = ruleFor(facts);
+          if (!made) return json(res, 400, { error: "That can't be saved as a rule: it has no one place to name, or it is one a rule never allows." });
+          if (via === "phone" && !phoneMayAlways(facts)) return json(res, 400, { error: "Open Friday on your computer to make this a rule." });
+          // A rule that says ask first beats an allow, so saving one next to it would say "Saved as a rule" and never fire: say so instead.
+          const asking = verdict(rulesOf(mate), facts);
+          if (asking.answer === "ask" && asking.rule) return json(res, 409, { error: `${mate.name} has a rule to ask first about this (${ruleSentence(mate.name, asking.rule)}), and asking beats allowing. Change that rule on its Rules page, or say yes to just this one.` });
+          const rule: Rule = { id: `r-${Date.now().toString(36)}`, what: made.what, where: made.where, answer: "allow", at: Date.now(), from: "card" };
+          let kept: Rule | null = rule;
+          const saved = await teammates.update(mate.id, (cur) => {
+            const have = rulesOf(cur);
+            const twin = have.find((r) => sameRule(r, rule));
+            if (twin) return (kept = twin), null;
+            if (have.length >= MAX_RULES) return (kept = null), null;
+            return { ...cur, rules: [...have, rule], trust: undefined };
+          });
+          if (!kept) return json(res, 400, { error: `${mate.name} has ${MAX_RULES} rules already. Remove one first.` });
+          void saved;
+          const who = { ...owner, kind: "human" as const };
+          await store.append(at, who, { type: "rule.saved", mate: mate.id, name: mate.name, ruleId: (kept as Rule).id, rule: ruleSentence(mate.name, kept as Rule), via, ask: id }, { lane });
+          const r = await core.handle(at, owner, { type: "approval.answer", lane, id, approve: true });
+          return json(res, r.ok ? 200 : 400, r.ok ? { ok: true, rule: kept } : { error: r.error ?? "Couldn't answer that." });
+        }
+        // Undo on a saved rule: from the phone only for ten minutes after it was saved.
+        if (req.method === "POST" && url.pathname === "/api/teammates/rule-undo") {
+          const b = (await readJson(req)) as { mate?: unknown; ruleId?: unknown; via?: unknown };
+          const m = (await teammates.list()).find((x) => x.id === b.mate);
+          const rule = m && rulesOf(m).find((r) => r.id === b.ruleId);
+          if (!m || !rule) return json(res, 200, { ok: true });
+          if (b.via === "phone" && Date.now() - rule.at > PHONE_UNDO_MS) return json(res, 400, { error: "Undo is open for ten minutes from the phone. Open Friday on your computer to take this rule back." });
+          await teammates.update(m.id, (cur) => ({ ...cur, rules: rulesOf(cur).filter((r) => r.id !== rule.id), trust: undefined }));
+          return json(res, 200, { ok: true });
+        }
+        // Ask again on a go-ahead that expired (a background run's, after half an hour): the mate kept the draft and is told to ask now.
+        if (req.method === "POST" && url.pathname === "/api/teammates/ask-again") {
+          const b = (await readJson(req)) as { sid?: unknown; id?: unknown };
+          const at = typeof b.sid === "string" ? b.sid : "";
+          const id = typeof b.id === "string" ? b.id : "";
+          if (![sid, ...(await teammates.rooms()).map((r) => r.sid)].includes(at)) return json(res, 404, { error: "That isn't one of your crew's rooms." });
+          const events = await store.events(at);
+          const gone = events.find((e) => e.body.type === "goahead.expired" && e.body.id === id);
+          const ask = events.find((e) => e.body.type === "engine.approval" && e.body.id === id);
+          if (!gone || ask?.body.type !== "engine.approval") return json(res, 404, { error: "There's nothing to ask again there." });
+          if (events.some((e) => e.body.type === "goahead.reasked" && e.body.id === id)) return json(res, 200, { ok: true });
+          const lane = ask.lane ?? MAIN_LANE;
+          const who = { ...owner, kind: "human" as const };
+          await store.append(at, who, { type: "goahead.reasked", id }, { lane });
+          const sent = await store.append(at, who, { type: "instruction", text: `I'm here now. Ask me again for the go-ahead you kept as a draft (${(ask.body.items[0] ?? "it").slice(0, 300)}), and carry on once I answer.`, interrupt: false }, { lane });
+          if (sent.ok) void bus.wake(at, lane);
+          return json(res, 200, { ok: true });
+        }
         if (url.pathname === "/api/teammates/decisions" && req.method === "GET") {
           const days = Math.min(90, Math.max(1, Number(url.searchParams.get("days")) || 30));
           const m = (await teammates.list()).find((x) => x.id === url.searchParams.get("mate"));
@@ -12422,6 +13163,74 @@ export async function createApp(o: AppOptions) {
           return said ? json(res, said.startsWith("That room") ? 404 : 400, { error: said }) : team();
         }
         // What it reads and its memory's history (crew-knowledge.ts): the Knowledge page, and the browser extension's "add to knowledge".
+        // Its suggestions: the card's Add and Not now, and "Ask before saving facts" (mate-suggestions.ts).
+        // What it made (mate-library.ts): its pages, the files its turns added and the links in what it said, across everywhere it works;
+        // a pin is kept on the mate.
+        const lib = url.pathname.match(/^\/api\/teammates\/([\w-]{4,40})\/library(\/pin)?$/);
+        if (lib) {
+          const t = await teammates.get(lib[1]!);
+          if (!t) return json(res, 404, { error: "That teammate isn't in your crew any more." });
+          if (lib[2] && req.method === "POST") {
+            const b = (await readJson(req)) as { id?: unknown; on?: unknown };
+            if (typeof b.id !== "string" || !b.id) return json(res, 400, { error: "Say which item." });
+            const next = await teammates.update(t.id, (cur) => ({ ...cur, pinned: withPin(cur.pinned, String(b.id), b.on !== false) }));
+            return next ? json(res, 200, { pinned: next.pinned ?? [] }) : json(res, 404, { error: "That teammate isn't in your crew any more." });
+          }
+          if (req.method !== "GET") return json(res, 405, { error: "Not allowed" });
+          const items: LibraryItem[] = [];
+          const since = Date.now() - 120 * 86_400_000;
+          const home = await teammates.team();
+          const places = [...(home ? [{ sid: home, lane: t.lane }] : []), ...(await teammates.rooms()).flatMap((r) => (r.lanes[t.id] ? [{ sid: r.sid, lane: r.lanes[t.id]! }] : []))];
+          for (const p of places) {
+            const lane = p.lane;
+            if (!lane) continue;
+            const [events, artifacts] = await Promise.all([store.events(p.sid).catch(() => [] as SessionEvent[]), artifactStore ? artifactStore.list(p.sid).catch(() => []) : Promise.resolve([])]);
+            items.push(...itemsFrom({ sid: p.sid, lane, events, artifacts, since }));
+          }
+          return json(res, 200, { items: libraryOf(items, t.pinned), now: Date.now() });
+        }
+        // When it speaks up (mate-initiative.ts), and that the person is typing to it (so nothing posts meanwhile).
+        const speaks = url.pathname.match(/^\/api\/teammates\/([\w-]{4,40})\/(initiative|typing|phone-done)$/);
+        if (speaks && crewInit) {
+          const t = await teammates.get(speaks[1]!);
+          if (!t) return json(res, 404, { error: "That teammate isn't in your crew any more." });
+          if (speaks[2] === "typing" && req.method === "POST") return (typingAt.set(t.id, Date.now()), json(res, 200, { ok: true }));
+          if (speaks[2] === "initiative" && req.method === "GET") return json(res, 200, { initiative: initiativeOf(t), looked: await crewInit.state(t.id) });
+          if (speaks[2] === "phone-done" && req.method === "POST") {
+            const on = ((await readJson(req)) as { on?: unknown }).on;
+            if (typeof on !== "boolean") return json(res, 400, { error: "on is true or false." });
+            const next = await teammates.update(t.id, (cur) => ({ ...cur, phoneDone: on || undefined }));
+            return next ? json(res, 200, { phoneDone: !!next.phoneDone }) : json(res, 404, { error: "That teammate isn't in your crew any more." });
+          }
+          if (speaks[2] === "initiative" && req.method === "POST") {
+            const mode = cleanInitiative(((await readJson(req)) as { mode?: unknown }).mode);
+            if (!mode) return json(res, 400, { error: "mode is asked, needs or offers." });
+            const next = await teammates.update(t.id, (cur) => ({ ...cur, initiative: mode }));
+            return next ? json(res, 200, { initiative: initiativeOf(next) }) : json(res, 404, { error: "That teammate isn't in your crew any more." });
+          }
+          return json(res, 405, { error: "Not allowed" });
+        }
+        const suggested = url.pathname.match(/^\/api\/teammates\/([\w-]{4,40})\/(suggestions(?:\/[\w-]{3,40}\/(?:add|dismiss))?|facts-ask)$/);
+        if (suggested && crewSuggest) {
+          const t = await teammates.get(suggested[1]!);
+          if (!t) return json(res, 404, { error: "That teammate isn't in your crew any more." });
+          const method = req.method ?? "GET";
+          const sub = suggested[2]!;
+          const b = method === "POST" ? ((await readJson(req)) as Record<string, unknown>) : {};
+          // An answer comes from a card in one of the crew's own sessions (the Crew room or a room): said nowhere else.
+          if (typeof b.sid === "string" && !(await teammates.sessions()).includes(b.sid)) return json(res, 400, { error: "That isn't one of the crew's chats." });
+          const r = await crewSuggest.http(t, method, sub, b);
+          return json(res, r.status, r.body);
+        }
+        // Teach by showing (crew-teach.ts): record a task in the mate's own browser, draft it, test it, save it as a skill and a routine.
+        const taught = url.pathname.match(/^\/api\/teammates\/([\w-]{4,40})\/teach\/([\w/-]{3,40})$/);
+        if (taught && crewTeachApi) {
+          const t = await teammates.get(taught[1]!);
+          if (!t) return json(res, 404, { error: "That teammate isn't in your crew any more." });
+          const method = req.method ?? "GET";
+          const r = await crewTeachApi.http(t, method, taught[2]!, method === "POST" ? ((await readJson(req)) as Record<string, unknown>) : {});
+          return json(res, r.status, r.body);
+        }
         const known = url.pathname.match(/^\/api\/teammates\/([\w-]{4,40})\/(knowledge(?:\/[\w-]{1,40}(?:\/refresh)?)?|memory\/history(?:\/[\w-]{1,40})?|memory\/restore|memory\/undo)$/);
         if (known && crewKnow) {
           const t = await teammates.get(known[1]!);
@@ -12648,7 +13457,7 @@ export async function createApp(o: AppOptions) {
             // An account is its tool's: a new tool drops the old one's, unless the edit names one (2026-10-28 audit: Codex started
             // as Claude's account). Back on its own tool, the account it had there.
             const model = c.model ?? back?.fromModel, account = back ? (c.account ?? back.fromAccount) : c.tool !== t2.tool && !("account" in body) ? undefined : c.account, effort = c.effort ?? (back && !("effort" in body) ? back.fromEffort : undefined);
-            const next: Teammate = { ...t2, ...budgetPatch(body), ...("machine" in c ? { machine: c.machine } : {}), name: c.name, role: c.role, tool: c.tool, model, account, ...(c.mode ? { mode: c.mode === "full" ? undefined : c.mode } : {}), ...(c.look ? { look: c.look } : {}), ...(c.projects ? { projects: c.projects, project: undefined } : {}), ...("effort" in body || c.tool !== t2.tool ? { effort } : {}), ...("backup" in body ? { backup } : {}), ...("backups" in body ? { backups: cleanBackups(body.backups, own) } : {}), ...("onLimit" in body ? { onLimit: body.onLimit === "ask" ? ("ask" as const) : undefined } : {}), ...("trust" in body ? { trust: cleanTrust(body.trust) } : {}), ...("overnight" in body ? { overnight: cleanOvernight(body.overnight) } : {}), ...("apps" in body ? { apps: cleanApps(body.apps) } : {}), ...(c.tool !== t2.tool ? { switchAsk: undefined } : {}), ...(c.checkins ? { checkins: c.checkins.map((x) => keepRunState(x, t2.checkins?.find((y) => y.id === x.id))) } : {}), ...(c.tool !== t2.tool ? { switched: undefined } : {}), ...(body.keep === true ? { madeBy: undefined } : {}) };
+            const next: Teammate = { ...t2, ...budgetPatch(body), ...("machine" in c ? { machine: c.machine } : {}), name: c.name, role: c.role, tool: c.tool, model, account, ...(c.mode ? { mode: c.mode === "full" ? undefined : c.mode } : {}), ...(c.look ? { look: c.look } : {}), ...(c.projects ? { projects: c.projects, project: undefined } : {}), ...("effort" in body || c.tool !== t2.tool ? { effort } : {}), ...("backup" in body ? { backup } : {}), ...("backups" in body ? { backups: cleanBackups(body.backups, own) } : {}), ...("onLimit" in body ? { onLimit: body.onLimit === "ask" ? ("ask" as const) : undefined } : {}), ...("trust" in body ? { trust: cleanTrust(body.trust) } : {}), ...(Array.isArray(body.rules) ? { rules: cleanRules(body.rules), trust: undefined } : "trust" in body && t2.rules ? { rules: [...revokedTrust(t2.rules, cleanTrust(body.trust) ?? []), ...migrateRules(cleanTrust(body.trust), Date.now())].slice(0, MAX_RULES), trust: undefined } : {}), ...("access" in body ? { access: body.access === "full" ? ("full" as const) : undefined } : {}), ...("unlocked" in body ? { unlocked: cleanUnlocked(body.unlocked) } : {}), ...("ownRules" in body ? { ownRules: cleanOwnRules(body.ownRules) } : {}), ...("overnight" in body ? { overnight: cleanOvernight(body.overnight) } : {}), ...("apps" in body ? { apps: cleanApps(body.apps) } : {}), ...(c.tool !== t2.tool ? { switchAsk: undefined } : {}), ...(c.checkins ? { checkins: c.checkins.map((x) => keepRunState(x, t2.checkins?.find((y) => y.id === x.id))) } : {}), ...(c.tool !== t2.tool ? { switched: undefined } : {}), ...(body.keep === true ? { madeBy: undefined } : {}) };
             // Folders on another computer of yours are that computer's to have: not looked for here.
             const missing = next.machine ? null : await missingDirOf(c.projects?.filter((d) => !projectsOf(t2).includes(d)));
             if (missing) return `There's no folder at ${missing} on this computer.`;
@@ -13048,6 +13857,12 @@ export async function createApp(o: AppOptions) {
       // A path an agent named from its own folder, without saying which of the session's folders: the first that has it, or
       // the newest of that name further in (work-files.ts findWork).
       if (!file && !url.searchParams.has("root") && !abs) file = await findWork(roots, rel);
+      // A picture named by its file name alone, kept outside the folders (a tool's screenshot): where the session's log said it was.
+      if (!file && !url.searchParams.has("root") && !abs) {
+        const bodies = (await store.events(sid)).map((e) => JSON.stringify(e.body));
+        const said = namedPicture(bodies, rel);
+        if (said) file = await shownFile(said, roots, (p) => namedIn(bodies, p));
+      }
       if (!file) return json(res, 404, { error: "That file isn't in this session's folders." });
       return serveWork(req, res, file);
     }
@@ -13629,14 +14444,27 @@ export async function createApp(o: AppOptions) {
           // Resumed there when it arrived: the same conversation, said to the hub as carried so its history isn't posted again.
           const resume = made.resume?.tool === e.tool ? made.resume : null;
           if (!resume && packed.conversationWhy) console.log(`[continue] ${sid}: ${ENGINE_NAMES[e.tool]}'s conversation stays behind: ${packed.conversationWhy}`);
+          // A one-agent thread moves its one agent (Arun, 2026-12-16: one agent per thread, its tool and place free to change): started
+          // on the same lane there, which replaces the runner here, then that one stopped. A lane of its own there was refused as a
+          // second writer, after the folder was already packed and its run cancelled.
+          const inPlace = codeThread(st) && (!!st.options.oneAgent || st.driverLane !== undefined);
           const params = {
-            ...(resume ? { resumeId: resume.id, resumeTool: resume.tool, resumeIfHere: true, resumeCarried: true, resumeTitle: (st.title || "this session").slice(0, 120) } : {}), sid, invite: signInvite(o.secret, sid, "owner"), actorToken: signActor(o.secret, sid, me.id), tool: e.tool, mode: e.mode ?? "full", cwd: made.path, newLane: `${ENGINE_NAMES[e.tool]} on ${toName}`.slice(0, 40), ...(e.model ? { model: e.model } : {}), ...(to ? { keepTurnMs: REMOTE_KEEP_MS } : {}) };
+            ...(resume ? { resumeId: resume.id, resumeTool: resume.tool, resumeIfHere: true, resumeCarried: true, resumeTitle: (st.title || "this session").slice(0, 120) } : {}), sid, invite: signInvite(o.secret, sid, "owner"), actorToken: signActor(o.secret, sid, me.id), tool: e.tool, mode: e.mode ?? "full", cwd: made.path, ...(inPlace ? { lane } : { newLane: `${ENGINE_NAMES[e.tool]} on ${toName}`.slice(0, 40) }), ...(e.model ? { model: e.model } : {}), ...(to ? { keepTurnMs: REMOTE_KEEP_MS } : {}) };
           const started = await callOn<{ lane: string }>(to, "start", params, 10 * 60_000);
           const task = moveTask({ fromName, toName, branch: made.branch, changed: packed.changed, unpushed: packed.unpushed, working, resumed: !!resume, brief: handoffBrief(await store.events(sid), lane, Infinity) });
-          const handed = await handOff(store, bus, sid, lane, { to: started.lane, reason: `Moved to ${toName}`, carried: [], task, as: { id: me.id, name: me.name, kind: "human" } });
-          if (!handed.ok) console.error(`[continue] ${sid}: the hand-off to ${started.lane} didn't go: ${handed.error}`);
-          await stopOnMachine(sid, me, lane).catch(() => {});
-          await core.handle(sid, me, { type: "lane.rename", laneId: lane, name: movedName(laneName(st, lane), toName) }).catch(() => {});
+          if (inPlace) {
+            // Stopped where it was, by that computer's name: the lane's computer is the new one now.
+            await callOn(from, "stop", { sid, lane }, 30_000).catch(() => {});
+            const now = await store.state(sid);
+            const sent = await store.append(sid, { id: me.id, name: me.name, kind: "human" }, { type: "instruction", text: task.slice(0, 8000), interrupt: false }, { lane, expectDriver: driverOf(now, lane)?.id ?? "" });
+            if (sent.ok) void bus.wake(sid, lane);
+            else console.error(`[continue] ${sid}: the task didn't reach ${lane} on ${toName}`);
+          } else {
+            const handed = await handOff(store, bus, sid, lane, { to: started.lane, reason: `Moved to ${toName}`, carried: [], task, as: { id: me.id, name: me.name, kind: "human" } });
+            if (!handed.ok) console.error(`[continue] ${sid}: the hand-off to ${started.lane} didn't go: ${handed.error}`);
+            await stopOnMachine(sid, me, lane).catch(() => {});
+            await core.handle(sid, me, { type: "lane.rename", laneId: lane, name: movedName(laneName(st, lane), toName) }).catch(() => {});
+          }
           await noteRemote({ at: Date.now(), machine: to, name: toName, what: "sent", sid, lane: started.lane, tool: e.tool, by: me.name, note: `moved from ${fromName}` });
           console.log(`[continue] ${sid}: ${ENGINE_NAMES[e.tool]} moved from ${fromName} to ${toName} (${packed.changed} changed, ${packed.unpushed} unpushed, ${Math.round(packed.bytes / 1024)} KB${resume ? ", its conversation resumed" : ""}) into ${made.path}`);
           return json(res, 200, { ok: true, lane: started.lane, toName, branch: made.branch, path: made.path, changed: packed.changed, unpushed: packed.unpushed, resumed: !!resume, ...(cloned ? { cloned: true } : {}) });
@@ -13730,53 +14558,29 @@ export async function createApp(o: AppOptions) {
       if (req.method === "POST" && url.pathname === "/api/computers/code") return json(res, 200, phone ? await phone.pairCode("computer") : { error: "Friday here can't take other computers." });
       if (req.method === "DELETE" && url.pathname === "/api/computers/code") return json(res, 200, (await phone?.dropCode?.(), { ok: true }));
       // An extra machine without the app (add-computer.ts): the hosts in this person's ~/.ssh/config, to pick from.
-      if (req.method === "GET" && url.pathname === "/api/computers/hosts") return json(res, 200, { hosts: sshConfigHosts(await readFile(path.join(osHome(), ".ssh", "config"), "utf8").catch(() => "")).slice(0, 100) });
+      // Local Linux VMs (Lima, Colima, OrbStack) and Include files too (add-computer.ts sshHostsFrom).
+      if (req.method === "GET" && url.pathname === "/api/computers/hosts") return json(res, 200, { hosts: await sshHostsFrom() });
       // Added over SSH (Friday installs and starts it there as a service, paired with a fresh code) or with one command to paste.
       if (req.method === "POST" && url.pathname === "/api/computers/add") {
         if (!phone) return json(res, 400, { error: "Friday here can't take other computers." });
-        const b = (await readJson(req)) as { how?: unknown; host?: unknown };
-        const host = typeof b.host === "string" ? b.host.trim() : "";
-        if (b.how === "ssh" && !SSH_HOST.test(host)) return json(res, 400, { error: "That isn't a host ssh can take: a name from your ~/.ssh/config, a host name, or user@host." });
+        const b = (await readJson(req)) as { how?: unknown; host?: unknown; follow?: unknown };
+        // Over SSH, a job (add-computer.ts ComputerAdds) that makes its own code once Friday is installed there: `follow` answers
+        // with it at once, to be followed at /api/computers/add/<id>; without, the answer waits for its end, as it did.
+        if (b.how === "ssh") {
+          const job = computerAdds?.add(typeof b.host === "string" ? b.host : "");
+          if (!job || "error" in job) return json(res, 400, { error: job?.error ?? "Friday here can't take other computers." });
+          if (b.follow === true) return json(res, 200, job);
+          const end = await computerAdds!.finished(job);
+          return json(res, 200, end.ok ? { ok: true, how: end.how, ...(end.warn ? { warn: end.warn } : {}), ...(end.linked ? { linked: end.linked } : {}) } : { ok: false, error: end.error ?? "It didn't finish." });
+        }
         const made = (await phone.pairCode("computer")) as { link?: string; until?: number; error?: string };
         if (!made.link) return json(res, 400, { error: made.error ?? "Couldn't make a code for it." });
-        const link = made.link;
-        if (b.how !== "ssh") return json(res, 200, { link, until: made.until, ...joinCommand(link) });
-        // Its own ssh (accept-new: a host never connected to before is taken, one whose key changed is refused), a script on stdin.
-        const ssh = (script: string, ms: number) =>
-          new Promise<{ code: number | null; out: string }>((resolve) => {
-            const child = spawnChild("ssh", ["-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "StrictHostKeyChecking=accept-new", "--", host, "sh -s"], { stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
-            let out = "";
-            const take = (d: Buffer) => void (out = (out + d.toString("utf8")).slice(-20_000));
-            child.stdout.on("data", take);
-            child.stderr.on("data", take);
-            const timer = setTimeout(() => child.kill("SIGTERM"), ms);
-            child.on("error", (e: Error) => (clearTimeout(timer), resolve({ code: null, out: `${out}\n${e.message}` })));
-            child.on("close", (code: number | null) => (clearTimeout(timer), resolve({ code, out })));
-            child.stdin.end(script);
-          });
-        // Installed first, and only then a code made for it: a slow install outlived the code's ten minutes (2026-11-04 research).
-        const installed = await ssh(joinScript("", host, "install"), 15 * 60_000);
-        if (!/^FRIDAY_INSTALLED$/m.test(installed.out)) return json(res, 200, joinSshResult(installed.code, installed.out, host));
-        const fresh = (await phone.pairCode("computer")) as { link?: string; error?: string };
-        if (!fresh.link) return json(res, 200, { ok: false, error: fresh.error ?? "Couldn't make a code for it." });
-        const before = new Set(localLinks.list().map((c) => c.id));
-        const ran = await ssh(joinScript(fresh.link, host, "service"), 2 * 60_000);
-        const got = joinSshResult(ran.code, ran.out, host);
-        if (!got.ok) return json(res, 200, got);
-        // Set up is not linked: a machine that can't reach this one (a cloud VM off this network) was said to be set up, and
-        // never showed up (2026-11-04 linking test). It is waited for, and if it doesn't link, why, with its log's last lines.
-        const wait = Number(process.env.FRIDAY_LINK_WAIT_MS) || 45_000;
-        for (let at = Date.now(); Date.now() - at < wait; await new Promise((r) => setTimeout(r, 500))) {
-          const linked = localLinks.list().find((c) => !before.has(c.id));
-          if (linked) return json(res, 200, { ...got, linked: linked.label });
-        }
-        const where = ((await phone.state()) as { computers?: { port: number | null; addresses: string[] } }).computers;
-        // Its own lines about linking, where it has them; Node's warnings and the start banner say nothing about why.
-        const lines = (await ssh(logTailScript, 20_000)).out.split(/\r?\n/).filter((l) => l.trim() && !/Warning|--trace-|^Kept in |^Friday is running/.test(l));
-        const said = lines.filter((l) => l.startsWith("[computers]"));
-        const tail = (said.length ? said : lines).slice(-2).join(" / ").slice(0, 400);
-        const at = where?.addresses.length ? ` at ${where.addresses.join(", ")}${where.port ? ` (port ${where.port})` : ""}` : "";
-        return json(res, 200, { ok: false, error: `${host} is set up, but it can't reach this computer${at}. Both need to be on the same network, or both on Tailscale.${tail ? ` Its log: ${tail}` : ""}` });
+        return json(res, 200, { link: made.link, until: made.until, ...joinCommand(made.link) });
+      }
+      const addJob = /^\/api\/computers\/add\/([0-9a-f]{16})$/.exec(url.pathname);
+      if (req.method === "GET" && addJob) {
+        const j = computerAdds?.job(addJob[1]!);
+        return j ? json(res, 200, j) : json(res, 404, { error: "No such job." });
       }
       // Nearby (local/nearby.ts): the Fridays on this network, a link offered to one, and the offers waiting here for a yes.
       const nearby = o.local.nearby;
@@ -14116,6 +14920,7 @@ export async function createApp(o: AppOptions) {
               return {};
             }
           })(),
+          ...workspaceParam(q("workspace", 24_000)),
           cwd: q("cwd", 400),
           copyOf: q("copyOf", 400),
           ...(q("share", 2) === "1" ? { share: true } : {}),
@@ -14558,18 +15363,40 @@ export async function createApp(o: AppOptions) {
       const ownWay = new Set(teammates ? await teammates.sessions() : []);
       // What had something going. The first time (no list kept yet), the newest sixty, as before, which then fill it.
       const listed = await store.liveSessions();
-      const look = [...new Set([...(listed ?? (await store.mine(me.id, 60).catch(() => [])).map((x) => x.sid)), ...ownWay])];
+      // And what a start lately said offline because the Friday holding it was gone: one killed right after saying so (two
+      // launches seconds apart) left those lanes looking offline from before, and they waited to be opened.
+      const cut = new Set(await store.cutSince(Date.now() - CUT_WINDOW_MS).catch(() => [] as string[]));
+      const look = [...new Set([...(listed ?? (await store.mine(me.id, 60).catch(() => [])).map((x) => x.sid)), ...cut, ...ownWay])];
       const wasLive = new Set<string>();
       for (const sid of look) {
         if (closing) return;
         const state = await store.state(sid).catch(() => null);
-        if (state && liveIn(state)) wasLive.add(sid);
+        if (state && (liveIn(state) || cut.has(sid))) wasLive.add(sid);
         // What the last run of this app held, said gone (EngineHub.sole): its lanes still read online, so nothing below, and
         // nothing on the page, would have brought them back.
         if (state) await hub.reap(sid, false).catch((e) => console.error("[engine] reap:", e));
       }
       // A crew mate's lane in a coding session (crew-code.ts) comes back its own way below too, with the conversation it has there.
       const crewLanes = new Set((await visits.all().catch(() => [] as Visit[])).map((v) => `${v.sid}|${v.lane}`));
+      // A thread that ended its turn to wait on its own background jobs lost them with the restart, and their end was what would
+      // have woken it: told so in one line, it has work waiting and comes back first, rather than sitting until it is opened
+      // (restart-continue.ts jobsCutByRestart).
+      const hereName = process.env.FRIDAY_MACHINE_NAME || hostname().replace(/\.local$/i, "");
+      for (const sid of wasLive) {
+        if (closing) return;
+        if (ownWay.has(sid)) continue;
+        const [state, events] = await Promise.all([store.state(sid).catch(() => null), store.events(sid).catch(() => null)]);
+        if (!state || !events) continue;
+        for (const { lane } of lanesToReattach(state, me.id, hereName, null)) {
+          if (crewLanes.has(`${sid}|${lane}`) || workWaiting(state, lane)) continue;
+          const jobs = jobsCutByRestart(events, lane);
+          if (!jobs.length) continue;
+          await store
+            .append(sid, { id: "friday", name: "Friday", kind: "system" }, { type: "instruction", text: jobsCutWords(jobs), interrupt: false, ownTurn: true }, { lane })
+            .then(() => console.log(`[friday] told ${sid} ${lane} its background jobs stopped with the restart`))
+            .catch((e) => console.error("[friday] telling a thread its jobs stopped:", e));
+        }
+      }
       const tools = reattachAll(me, {
         // The lanes that were going, newest first: a lane that was already offline before Friday closed waits to be opened.
         mine: async (uid) => (await store.mine(uid, 10_000)).filter((x) => wasLive.has(x.sid) && !ownWay.has(x.sid)),
@@ -14607,8 +15434,8 @@ export async function createApp(o: AppOptions) {
           : Promise.resolve();
       await Promise.all([tools, mates]);
       if (closing) return;
-      // A crew mate's go-ahead still open from before: its half hour starts again (it was kept only in memory), so one asked in work
-      // nobody started doesn't wait for good after a restart (crew review, 2026-12-01).
+      // A crew mate's go-ahead still open from before: its timer was kept only in memory, so it is set again for what is left of its
+      // half hour from when it was asked (the card's time in the log), and one long overdue expires at once (crew review, 2026-12-01).
       if (teammates)
         for (const sid of await teammates.sessions().catch(() => [] as string[])) {
           const [st, evs] = await Promise.all([store.state(sid).catch(() => null), store.events(sid).catch(() => null)]);
@@ -14659,6 +15486,9 @@ export async function createApp(o: AppOptions) {
         const from = raw ? (JSON.parse(raw) as { cwd: string; tool: EngineTool; owner: { id: string; name: string } }) : null;
         const st = await store.state(run.sid).catch(() => null);
         if (!from || !st || st.engines[run.lane]?.online) continue;
+        // A one-agent thread's agent isn't handed to a lane beside it, which is refused as a second writer (after a copy was made): it
+        // carries on on that computer when it is back, its turn kept through the drop (runner.ts keepTurn).
+        if (codeThread(st) && (!!st.options.oneAgent || st.driverLane !== undefined)) continue;
         const brief = handoffBrief(await store.events(run.sid), run.lane, Infinity);
         try {
           const { lane } = await startTool(run.sid, from.owner, { tool: from.tool, cwd: from.cwd, mode: "full", copy: true, newLane: `${ENGINE_NAMES[from.tool]} (from ${name})`.slice(0, 40), project: path.basename(from.cwd), machine: "any" });
@@ -14752,10 +15582,11 @@ export async function createApp(o: AppOptions) {
   const stopMockFocus = o.prefix.startsWith("mock") ? startMockFocus({ redis, prefix: o.prefix, store, bus }) : () => {};
 
   // Today's count a minute after starting (the tools found by then), then each hour: a day that rolls over while it runs counts too.
-  const usageFirst = setTimeout(() => void usage?.tick().catch(() => {}), 60_000);
-  usageFirst.unref?.();
-  const usageLoop = setInterval(() => void usage?.tick().catch(() => {}), 60 * 60_000);
-  usageLoop.unref?.();
+  const tickUsage = () => void usage?.tick().catch(() => {});
+  const usageFirst = usage ? setTimeout(tickUsage, 60_000) : undefined;
+  usageFirst?.unref?.();
+  const usageLoop = usage ? setInterval(tickUsage, 60 * 60_000) : undefined;
+  usageLoop?.unref?.();
 
   return {
     url: `http://localhost:${port}`,
@@ -14772,9 +15603,10 @@ export async function createApp(o: AppOptions) {
     /** Automations watching GitHub: for tests to look now rather than on the two-minute clock. */
     githubWatch: { tick: tickGithub },
     resumes: { tick: tickResumes },
+    wakeTimers: { tick: tickWakes },
     boards: { tick: tickBoards },
     mesh,
-    teammates: { now: () => crewNowFn(), home: crewHome, slept: (at: number) => crewSlept(at), woke: (at: number, ms: number) => crewWoke(at, ms), starts: teammateStarts, dry: teammateDry, rooms: async () => (await teammates?.rooms()) ?? [], checkIns: (now: Date) => runCheckIns(now), wakes: (now?: number) => runWakes(now), quiet: (now?: number) => runQuiet(now), back: () => runBack(), away: (now?: number) => runAway(now), awake: () => awake(), note: async (sid: string, lane: string) => ((n) => (n ? [n.note, ...n.preamble.map((p) => p.text).filter(Boolean)].join("\n\n") : null))(await (hub.teammate?.(sid, lane) ?? Promise.resolve(null))) },
+    teammates: { now: () => crewNowFn(), home: crewHome, slept: (at: number) => crewSlept(at), woke: (at: number, ms: number) => crewWoke(at, ms), starts: teammateStarts, dry: teammateDry, rooms: async () => (await teammates?.rooms()) ?? [], checkIns: (now: Date) => runCheckIns(now), wakes: (now?: number) => runWakes(now), quiet: (now?: number) => runQuiet(now), back: () => runBack(), away: (now?: number) => runAway(now), awake: () => awake(), running: () => hostRunning(), note: async (sid: string, lane: string) => ((n) => (n ? [n.note, ...n.preamble.map((p) => p.text).filter(Boolean)].join("\n\n") : null))(await (hub.teammate?.(sid, lane) ?? Promise.resolve(null))) },
     workflows: { tick: (now?: Date) => workflows?.tick(now) ?? Promise.resolve([]), engine: () => workflows },
     briefs: { tick: (now?: number) => briefs.tick(now) },
     /** Slack and Linear (channels/): for tests to read Linear now rather than on its timer. */
@@ -14782,6 +15614,8 @@ export async function createApp(o: AppOptions) {
     async close() {
       unlistenBurn();
       closing = true;
+      // The go-aheads' expiry timers: the next start sets them again from the log (crewGoAhead).
+      for (const g of goAheads.values()) clearTimeout(g.timer);
       crewHome?.stop();
       channels?.linear.stop();
       channels?.slack.stop();
@@ -14789,18 +15623,15 @@ export async function createApp(o: AppOptions) {
       clearInterval(presenceLoop);
       clearTimeout(usageFirst);
       clearInterval(usageLoop);
-      clearInterval(shepherdLoop);
-      clearInterval(autopilotLoop);
-      clearInterval(githubLoop);
+      clock.stop();
       if (tidyLoop) clearInterval(tidyLoop);
       if (tidyStart) clearTimeout(tidyStart);
       if (retiring.timer) clearTimeout(retiring.timer);
-      clearInterval(resumeLoop);
-      clearInterval(wakeLoop);
       if (reapAtStart) clearTimeout(reapAtStart);
       for (const t of teamTimers) clearInterval(t);
+      if (memLog) clearInterval(memLog);
+      groups?.stopAll();
       for (const t of retryTimers) clearTimeout(t);
-      clearInterval(boardLoop);
       clearInterval(briefLoop);
       stopMockFocus();
       for (const stop of stopBeats) stop();
@@ -14838,6 +15669,8 @@ export function forkKind(state: SessionState, mine: boolean): { options: Session
   // A Work session's fork is Work too (its rail, its note, listed under Work), its agents leading as they did in the one folder
   // they share: Work's agents never work in copies. It came up as a Code session, under the Code tab.
   if (mine && state.options.work) Object.assign(kind, { options: { ...kind.options, work: true, webSearch: true }, lead: !!state.lead, copy: false });
+  // A one-agent Code thread's fork is one too: it came up without the mark, and took a second agent beside its own.
+  else if (state.options.oneAgent) kind.options = { ...kind.options, oneAgent: true };
   return kind;
 }
 
@@ -14854,7 +15687,10 @@ let appVersion: Promise<string> | undefined;
 const ourVersion = () => (appVersion ??= readFile(new URL("../package.json", import.meta.url), "utf8").then((t) => String((JSON.parse(t) as { version?: unknown }).version ?? ""), () => ""));
 
 export function forkTools(state: SessionState, local: boolean): { lane?: string; tool: EngineTool; cwd: string; mode: EngineMode }[] | string {
-  const lanes = [{ id: MAIN_LANE, name: "" }, ...state.lanes.map((l) => ({ id: l.id, name: laneName(state, l.id) }))];
+  // A one-agent thread forks its one agent, on the fork's main lane: its driver, not a main lane that only reads beside it (a thread
+  // switched the old way), which came up as a second writer in the fork.
+  const one = codeThread(state) && (!!state.options.oneAgent || state.driverLane !== undefined);
+  const lanes = one ? [{ id: leadOf(state, MAIN_LANE), name: "" }] : [{ id: MAIN_LANE, name: "" }, ...state.lanes.map((l) => ({ id: l.id, name: laneName(state, l.id) }))];
   const out = lanes.flatMap(({ id, name }) => {
     const e = state.engines[id];
     return e?.tool ? [{ ...(id === MAIN_LANE ? {} : { lane: name }), tool: e.tool, cwd: e.copyOf ?? e.cwd, mode: e.mode }] : [];
@@ -14903,97 +15739,6 @@ function shieldedOutput(output: string): string {
   }
 }
 
-/** What a debug ask keeps of its stack and variables, whatever was sent (15 frames, 60 variables, values to 200 characters). */
-function debugBits(body: Record<string, unknown>) {
-  const list = (v: unknown, max: number) => (Array.isArray(v) ? v.slice(0, max).filter((x): x is Record<string, unknown> => !!x && typeof x === "object") : []);
-  const stack = list(body.stack, 15).map((f) => ({ name: str(f.name, 120), path: str(f.path, 400), line: typeof f.line === "number" && Number.isFinite(f.line) ? Math.max(0, Math.floor(f.line)) : 0 }));
-  const vars = list(body.vars, 60).map((v) => ({ name: str(v.name, 120), value: typeof v.value === "string" ? v.value.slice(0, 200) : "", ...(str(v.type, 60) ? { type: str(v.type, 60) } : {}), ...(str(v.scope, 40) ? { scope: str(v.scope, 40) } : {}) }));
-  return { reason: str(body.reason, 40), ...(body.reproduce === true ? { reproduce: true } : {}), stack, vars };
-}
-
-/** The latest ask from VS Code (⌘L), numbered: see /api/vscode/ask. */
-let vscodeAsk: { seq: number; ask: { path: string; from: number; to: number; text: string; root: string; at: number; kind?: "fix" | "explain" | "test" | "refactor" | "edit" | "debug" | "bisect" | "cover" | "restructure" | "restack" | "todo" | "question" | "ci"; problem?: string; source?: string; cwd?: string; line?: number; symbol?: string; symbolKind?: string; instruction?: string; reason?: string; reproduce?: boolean; stack?: { name: string; path: string; line: number }[]; vars?: { name: string; value: string; type?: string; scope?: string }[] } | null } = { seq: 0, ask: null };
-/** Pages holding a long poll on /api/vscode/asks, woken by a new ask or key. */
-const vscodeWaiters = new Set<() => void>();
-const wakeVscode = () => {
-  for (const w of [...vscodeWaiters]) w();
-};
-/** The latest Friday key pressed inside VS Code, numbered: see /api/vscode/key. */
-let vscodeKey: { seq: number; key: "mode" | "agent" | "root" | "task" | "new" | "needs" | "action" | null; root?: string; sid?: string; action?: string; invite?: string; inCode?: boolean } = { seq: 0, key: null };
-/** What the page says for the IDE's Friday palette (/api/vscode/palette): Agents sessions to open and the chat Code's column shows. */
-let palettePage: PaletteFeed = { agents: [], chat: null };
-/** Whether the IDE's quiet-while-typing setting is on (null: never said), and the last number a key was typed at: see /api/vscode/key "focus". */
-let vscodeFocus: { seq: number; quiet: boolean | null; typedSeq: number } = { seq: 0, quiet: null, typedSeq: 0 };
-/** The newest self-review's findings, for the IDE's comment threads (/api/vscode/review). */
-let codeReview: { sid: string; at: number; seq: number; folder: string; findings: { title: string; severity: string; status: string; detail: string; file: string; line: number }[] } = { sid: "", at: 0, seq: 0, folder: "", findings: [] };
-/** Code's chats as the page last said them, for the IDE's task board (/api/vscode/tasks). */
-let codeTasks: { sid: string; title: string; folder: string; tool: string; at: number; linked?: boolean }[] = [];
-/** The Agents sessions working in the IDE's folder, as the page last said (/api/vscode/tasks): listed on the Tasks view beside Code's chats. */
-let codeAgentTasks: { sid: string; title: string; folder: string; tool: string; at: number; linked?: boolean }[] = [];
-/** How many of Agents' Needs you wait on the person, as the page last said: the IDE's status bar shows it beside Code's own. */
-let codeAgentsWaiting = 0;
-/** What each IDE window has unsaved (vscode-dirty.ts), by its folder, for a rewind's confirm. */
-const vscodeDirty = new Map<string, DirtyFiles>();
-
-/**
- * The files a task's agents have changed and not committed, as full paths on this computer, with the newest report's number, so
- * the IDE can mark them in its Explorer and say when more change (Arun, 2026-11-19: "it made some changes but idk if it is
- * registering properly on the ide").
- */
-function taskChanges(st: SessionState | null): { files: { path: string; status: string; add: number; del: number }[]; changeSeq: number; editing: string[]; base: string } {
-  if (!st) return { files: [], changeSeq: 0, editing: [], base: "" };
-  const files: { path: string; status: string; add: number; del: number }[] = [];
-  let changeSeq = 0;
-  // `editing`: the files the agents' current runs have named in their edit calls so far (a tool reports its change set only when its
-  // turn ends, so this is what says which file it is in now); `base`: the commit the change set is measured from, so the IDE can read
-  // a file as it was before the agent (Keep / Undo on each block).
-  const editing: string[] = [];
-  let base = "";
-  for (const [lane, list] of Object.entries(st.runWrote ?? {})) {
-    if (st.lanes?.find((l) => l.id === lane)?.name.startsWith("Race · ")) continue;
-    const cwd = st.engines?.[lane]?.cwd ?? "";
-    for (const p of list) editing.push(cwd && !path.isAbsolute(p) ? path.join(cwd, p) : p);
-  }
-  // A race's copies are left out: their changes are not in the IDE's folder until one is kept, and the race card in the column says
-  // them. Counted here, the IDE said "Claude Code changed 3 files in “Race: …”: README.md, README.md…" (three racers' files, under
-  // the first tool's name) with a Review that opened the folder's own, empty diff (2026-12-08 race rework).
-  const racer = (lane: string) => !!st.lanes?.find((l) => l.id === lane)?.name.startsWith("Race · ");
-  for (const [lane, d] of Object.entries(st.diffs ?? {})) {
-    if (racer(lane)) continue;
-    const cwd = st.engines?.[lane]?.cwd ?? "";
-    changeSeq = Math.max(changeSeq, d.seq);
-    if (!base && /^[0-9a-f]{7,64}$/i.test(d.base ?? "")) base = d.base;
-    for (const f of d.files.slice(0, 300)) {
-      files.push({ path: cwd && !path.isAbsolute(f.path) ? path.join(cwd, f.path) : f.path, status: f.status, add: f.additions, del: f.deletions });
-    }
-  }
-  return { files: files.slice(0, 300), changeSeq, editing: editing.slice(0, 300), base };
-}
-
-/**
- * Where a task stands, read from its session: waiting on you (a question, an approval, an agent stopped to ask), running, a pull
- * request open (its number), or done. `since` is when it got there, for "18m"; `detail` is the line under its name.
- */
-function taskStanding(st: SessionState | null): { status: "waiting" | "running" | "pr" | "done"; detail: string; since: number; pr?: string } {
-  if (!st) return { status: "done", detail: "", since: 0 };
-  const runs = [st.run, ...Object.values(st.laneRuns ?? {})];
-  const since = Math.max(0, ...runs.map((r) => r.sinceAt ?? 0));
-  const q = Object.values(st.openQuestions ?? {})[0] as { question?: string; text?: string } | undefined;
-  const ask = Object.values(st.asks ?? {})[0]?.questions?.[0] as { question?: string; text?: string } | undefined;
-  const approvals = Object.keys(st.approvals ?? {}).length;
-  if (q || ask || approvals || runs.some((r) => r.status === "waiting_for_human")) {
-    const words = (q?.question ?? q?.text ?? ask?.question ?? ask?.text ?? "").replace(/\s+/g, " ").trim();
-    return { status: "waiting", detail: approvals && !words ? "asks to run something" : words ? `asks: ${words.slice(0, 120)}` : "waiting on you", since };
-  }
-  if (runs.some((r) => r.status === "running")) return { status: "running", detail: "working", since };
-  if (runs.some((r) => r.status === "error")) return { status: "waiting", detail: `stopped: ${(runs.find((r) => r.status === "error")?.error ?? "an error").slice(0, 100)}`, since };
-  const pr = st.pr && !st.pr.merged ? st.pr.url : "";
-  if (pr) return { status: "pr", detail: `PR #${/\/pull\/(\d+)/.exec(pr)?.[1] ?? ""} open`.replace(" # ", " "), since, pr };
-  return { status: "done", detail: st.pr?.merged ? "merged" : "", since };
-}
-const str = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
-
-/** A request from another site: its own page can't be trusted to speak for this one. */
 /**
  * Whether a request to the open-source edition is this computer's own page asking. It has no sign-in: anything that reaches
  * it can run commands through the coding tools, so it listens on 127.0.0.1 only, and also refuses a request naming any other
@@ -15007,15 +15752,6 @@ export function localOnly(req: Pick<http.IncomingMessage, "headers">, appOrigin:
   return origin === undefined || origin === appOrigin;
 }
 
-function crossSite(req: http.IncomingMessage): boolean {
-  const origin = req.headers.origin;
-  if (!origin) return false;
-  try {
-    return new URL(origin).host !== req.headers.host;
-  } catch {
-    return true;
-  }
-}
 
 
 /**
@@ -15039,32 +15775,8 @@ const isLoopback = (req: http.IncomingMessage) => ["127.0.0.1", "::1", "::ffff:1
 
 
 /** An API answer, packed for a client that can read it packed (packJson): a long session's log went out whole on every first read. */
-function json(res: http.ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}) {
-  const { body: out, encoding, varies } = packJson(JSON.stringify(body), res.req?.headers["accept-encoding"]);
-  res.writeHead(status, {
-    ...headers,
-    "Content-Type": "application/json",
-    ...(encoding ? { "Content-Encoding": encoding } : {}),
-    ...(varies ? { Vary: withVary(headers.Vary ?? res.getHeader("Vary"), "Accept-Encoding") } : {}),
-  });
-  res.end(out);
-}
 
-async function readBody(req: http.IncomingMessage, max: number): Promise<Buffer> {
-  let size = 0;
-  const chunks: Buffer[] = [];
-  for await (const c of req) {
-    size += (c as Buffer).length;
-    if (size > max) {
-      req.destroy();
-      throw new Error("Body too large");
-    }
-    chunks.push(c as Buffer);
-  }
-  return Buffer.concat(chunks);
-}
 
-const JSON_MAX = 256 * 1024;
 const BIG_JSON = /(?!)/; // no route here reads JSON bigger than readJson does
 
 /** A page size for the token API: a whole number from 1 to 100, `dflt` for anything else (Testing API-19: 1.5 was a 500). */
@@ -15073,15 +15785,6 @@ export function pageLimit(raw: string | null, dflt: number): number {
   return Number.isFinite(n) && n >= 1 ? Math.min(100, n) : dflt;
 }
 
-/** A request's JSON body as an object: anything else (`null`, a number, a list, nonsense) is an empty one (Testing API-11). */
-async function readJson(req: http.IncomingMessage): Promise<Record<string, unknown>> {
-  try {
-    const v: unknown = JSON.parse((await readBody(req, JSON_MAX)).toString() || "{}");
-    return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
-  } catch {
-    return {};
-  }
-}
 
 function deriveTitle(goal: string): string {
   const first = goal.split("\n")[0]!.trim().replace(/\s+/g, " ");
@@ -15224,14 +15927,16 @@ async function serveStatic(req: http.IncomingMessage, pathname: string, res: htt
   try {
     const info = await stat(file);
     const route: ShellRoute = "app";
-    let data = rel === "index.html" ? await shellHtml(file, `${info.mtimeMs}:${info.size}`, route) : await readFile(file);
+    const stamp = `${info.mtimeMs}:${info.size}`;
+    const kept = rel === "index.html" ? undefined : await fileBody(file, stamp);
+    let data = kept ? kept.data : await shellHtml(file, stamp, route);
     // The app's page says what may run on it (page-csp.ts): its own script files and the inline scripts it was sent with.
     const policy = (html: Buffer) => rel === "index.html" && res.setHeader("Content-Security-Policy", shellPolicy(html, pageSources.get(res)));
     policy(data);
     // Revalidated every load so a stylesheet can never drift from the freshly bundled client, but a reload that finds nothing changed is a "not modified".
     // The bare address's page carries an absolute address, which without appUrl is the host it was asked on: kept apart by it.
     // A stylesheet the build packed already (src/pack-built.ts) goes as packed.
-    const br = rel === "index.html" ? undefined : await readFile(`${file}.br`).catch(() => undefined);
+    const br = kept?.br;
     await sendAsset(req, res, `${file}:${info.mtimeMs}:${info.size}:${data.length}:${route}`, data, TYPES[path.extname(file)] ?? "application/octet-stream", "no-cache", br);
   } catch {
     json(res, 404, { error: "Not found" });

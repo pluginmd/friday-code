@@ -116,3 +116,38 @@ test("what has something going is kept on the list as it is written, and taken o
   await f.app.store.settleLive(sid, liveIn);
   assert.deepEqual(await f.app.store.liveSessions(), [], "ended: off");
 });
+
+test("a lane one start said offline, then died before bringing it back, is brought back by the next start", async (t) => {
+  // Two launches seconds apart (an update's relaunch): the first says the last Friday's lanes gone and is killed before it
+  // starts them again; the second used to find them offline already and leave them for the session to be opened (Arun,
+  // 2026-12-12: "on load it should be auto connected").
+  const home = path.join(scratch, "home4");
+  const first = await friday(home);
+  await first.app.restored;
+  const sid = (await first.post("/api/sessions", { title: "Cut" })).sessionId;
+  await first.app.store.append(sid, me, { type: "engine.attached", engine: { tool: "claude", cwd: scratch, hostId: "local", hostName: "Me", mode: "full", node: "a-friday-gone" } });
+  await first.app.hub.reap(sid, false);
+  assert.equal((await first.app.store.state(sid)).engines[MAIN_LANE]?.online, false, "said gone by the first start");
+  assert.deepEqual(await first.app.store.cutSince(Date.now() - 60_000), [sid], "and remembered as cut by a restart");
+  await first.close();
+
+  const said: string[] = [];
+  const log = console.log;
+  console.log = (...a: unknown[]) => (said.push(a.map(String).join(" ")), log(...a));
+  t.after(() => void (console.log = log));
+  const second = await friday(home);
+  t.after(() => second.close());
+  await second.app.restored;
+  assert.ok(said.some((l) => l.includes(sid) && /brought back/.test(l)), `the second start tried to bring it back (${said.filter((l) => l.includes("[friday]")).join(" | ")})`);
+});
+
+test("a lane this Friday's own runner dropped is not marked as cut by a restart", async (t) => {
+  const home = path.join(scratch, "home5");
+  const f = await friday(home);
+  t.after(() => f.close());
+  await f.app.restored;
+  const sid = (await f.post("/api/sessions", { title: "Own" })).sessionId;
+  await f.app.store.append(sid, me, { type: "engine.attached", engine: { tool: "claude", cwd: scratch, hostId: "local", hostName: "Me", mode: "full", node: f.app.hub.node } });
+  await f.app.hub.reap(sid, false);
+  assert.deepEqual(await f.app.store.cutSince(Date.now() - 60_000), []);
+});

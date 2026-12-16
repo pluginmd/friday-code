@@ -49,6 +49,16 @@ export function quitDecision(n: CrewNow | null, pref: QuitPref | undefined, now 
   return pref === "keep" || pref === "quit" ? pref : "ask";
 }
 
+/** ⌘Q with no crew in hand but agents mid-turn in the person's own sessions (agent gaps, 2026-12-12): asked, never stopped silently. */
+export function busyQuit(working: number): { message: string; detail: string; buttons: [string, string] } | null {
+  if (!(working > 0)) return null;
+  return {
+    message: working === 1 ? "An agent is still working" : `${working} agents are still working`,
+    detail: "Quitting stops them mid-turn. They carry on when Friday opens again, but a command they were running is cut short.",
+    buttons: ["Keep Friday open", "Quit anyway"],
+  };
+}
+
 /** The ⌘Q question's one line of detail: what the crew has going, in plain words. */
 export function quitDetail(n: CrewNow, machine: string, now = Date.now()): string {
   const what =

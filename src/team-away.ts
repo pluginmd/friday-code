@@ -1,6 +1,8 @@
+import { HAND_OVER_HEAD, handOverOf } from "./browser-screen.js";
 import { isCheckIn, saysNoUpdate } from "./teammate-checkins.js";
 import { budgetStops } from "./team-budget.js";
 import { briefProof, handInProof, runProof } from "./team-proof.js";
+import { mateBriefs, type ReadAsk } from "./mate-brief.js";
 import { MAIN_LANE, type SessionEvent, type TeamBrief } from "./types.js";
 
 /**
@@ -185,9 +187,11 @@ function leadIn(events: readonly SessionEvent[]): string | null {
  * teammate's results otherwise, its errors, the questions left for the person, the assumptions noted, and the usage. One pass
  * over each log. Each teammate is named by its Team room lane (`teamLane`), wherever the line came from.
  */
-export function teamBrief(places: readonly Place[], mates: readonly { id: string; name: string; lane: string }[], since: number, until: number): TeamBrief {
+export function teamBrief(places: readonly Place[], mates: readonly { id: string; name: string; lane: string }[], since: number, until: number, readAsk?: ReadAsk): TeamBrief {
   const brief: TeamBrief = { since, until, done: [], failed: [], waiting: [], assumptions: [], usage: [] };
   const used = new Map<string, { turns: number; minutes: number; tokens: number }>();
+  /** Steps a mate left for the person while they were away (a sign-in, a robot check, a code): they lead what waits on them. */
+  const handovers: TeamBrief["waiting"] = [];
   for (const p of places) {
     const where = (sid: string) => (p.room === null ? {} : { sid });
     const mateOn = new Map(Object.entries(p.lanes).flatMap(([id, lane]) => {
@@ -231,6 +235,17 @@ export function teamBrief(places: readonly Place[], mates: readonly { id: string
         if (m) brief.assumptions.push({ lane: m.lane, name: m.name, text: clip(`${b.text}`, 400), seq: e.seq, ...where(p.sid) });
       }
     }
+    // A hand-over asked in the stretch and not done since: still the person's.
+    for (const e of p.events) {
+      const b = e.body;
+      if (e.ts < since || e.ts > until || b.type !== "tool.result") continue;
+      const ask = handOverOf(b.output);
+      const m = ask && mateOn.get(e.lane ?? MAIN_LANE);
+      if (!ask || !m) continue;
+      const lane = e.lane ?? MAIN_LANE;
+      const done = p.events.some((x) => x.seq > e.seq && (x.lane ?? MAIN_LANE) === lane && ((x.body.type === "instruction" && /handed the page back|skipped (signing in|the )/.test(x.body.text)) || (x.body.type === "tool.result" && !handOverOf(x.body.output) && x.body.output.includes(ask.host))));
+      if (!done && !handovers.some((h) => h.lane === m.lane && h.text.includes(ask.host))) handovers.push({ lane: m.lane, name: m.name, text: `${HAND_OVER_HEAD(ask.host, ask.kind)}. ${m.name} left this step for you and did the rest.`, seq: e.seq, ...where(p.sid) });
+    }
     // Stops for a budget or hours, and a run stopped by its budget (team-budget.ts).
     const stops = budgetStops(p.events, (l) => mateOn.get(l), since, until, p.room === null ? undefined : p.sid);
     if (stops.length) brief.stops = [...(brief.stops ?? []), ...stops];
@@ -272,6 +287,10 @@ export function teamBrief(places: readonly Place[], mates: readonly { id: string
         brief.waiting.push({ lane: m.lane, name: m.name, text: clip(last.said.split(/(?<=[.!?])\s+/).filter((s) => s.includes("?")).slice(-2).join(" ") || last.said, 400), seq: last.saidSeq, ...where(p.sid) });
     }
   }
+  brief.waiting.unshift(...handovers);
+  // Each mate's part as the card draws it: did, skipped and why, waits on the person (mate-brief.ts).
+  const per = mateBriefs(places, mates, brief, handovers, since, until, readAsk);
+  if (per.length) brief.mates = per;
   for (const m of mates) {
     const u = used.get(m.id);
     if (u && (u.turns || u.minutes)) brief.usage.push({ lane: m.lane, name: m.name, turns: u.turns, minutes: u.minutes, ...(u.tokens ? { tokens: u.tokens } : {}) });
@@ -297,7 +316,7 @@ function leadLine(events: readonly SessionEvent[], lane: string, r: LaneRun): st
  */
 export const BRIEF_MIN_MS = 10 * 60_000;
 export function briefWorthPosting(b: TeamBrief): boolean {
-  if (b.done.length || b.failed.length || b.waiting.length || b.assumptions.length || b.stops?.length || b.overnight?.length) return true;
+  if (b.done.length || b.failed.length || b.waiting.length || b.assumptions.length || b.stops?.length || b.overnight?.length || b.mates?.length) return true;
   return b.until - b.since >= BRIEF_MIN_MS && b.usage.some((u) => u.turns > 0 || u.minutes > 0);
 }
 

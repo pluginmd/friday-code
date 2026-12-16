@@ -1,0 +1,46 @@
+/* Teach by showing (MateTeach.tsx; mocks 07a and 07b): the recording pill with the steps seen so far, and the review drawer. */
+.tch-rec { position: fixed; top: 104px; left: 50%; z-index: 130; display: flex; flex-direction: column; align-items: center; gap: 8px; transform: translateX(-50%); }
+.tch-pill { display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 4px 0 12px; border-radius: var(--r-md); background: var(--card); box-shadow: 0 0 0 1px var(--border), 0 6px 24px rgb(0 0 0 / .18); color: var(--ink); font: 500 13px var(--font); }
+.tch-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--red); animation: tch-beat 1.6s ease-in-out infinite; }
+.tch-dot.is-paused { background: var(--text-muted); animation: none; }
+.tch-time { margin-right: 4px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+@keyframes tch-beat { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .tch-dot { animation: none; } }
+.tch-seen { width: 340px; max-height: 38vh; overflow-y: auto; border-radius: var(--r-lg); background: var(--card); box-shadow: 0 0 0 1px var(--border), 0 6px 24px rgb(0 0 0 / .18); }
+.tch-seen-head { display: flex; align-items: center; gap: 8px; padding: 10px 14px; color: var(--ink); font-size: 13px; }
+.tch-seen-head b { flex: 1; font-weight: 600; }
+.tch-badge { height: 18px; padding: 0 6px; border-radius: 5px; background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); font: 500 12px/18px var(--font); }
+.tch-li { display: grid; grid-template-columns: 22px minmax(0, 1fr); align-items: center; gap: 8px; min-height: 34px; padding: 6px 14px; border-top: 1px solid var(--border); color: var(--ink); font-size: 13px; line-height: 18px; overflow-wrap: anywhere; }
+.tch-k { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--hover); color: var(--text-muted); font-size: 10px; }
+.tch-li.is-done .tch-k { background: color-mix(in srgb, var(--green) 16%, transparent); color: var(--green); }
+.tch-drawer { position: fixed; top: 56px; right: 12px; bottom: 12px; z-index: 130; display: flex; flex-direction: column; width: min(560px, calc(100vw - 24px)); border-radius: var(--r-lg); background: var(--bg); box-shadow: 0 0 0 1px var(--border-strong), 0 12px 40px rgb(0 0 0 / .28); overflow: hidden; }
+.tch-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px 10px 14px; border-bottom: 1px solid var(--border); }
+.tch-tab { color: var(--ink); font: 500 13px/20px var(--font); }
+.tch-body { display: flex; flex: 1; flex-direction: column; gap: 14px; min-height: 0; padding: 14px 16px 16px; overflow-y: auto; }
+.tch-says { margin: 0; color: var(--ink-2); font-size: 13px; line-height: 19px; }
+.tch-steps { display: flex; flex-direction: column; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--card); list-style: none; overflow: hidden; }
+.tch-step { display: flex; align-items: center; gap: 6px; min-height: 42px; padding: 6px 8px 6px 12px; }
+.tch-step + .tch-step { border-top: 1px solid var(--border); }
+.tch-n { flex: none; width: 22px; color: var(--text-muted); font-size: 12px; text-align: center; font-variant-numeric: tabular-nums; }
+.tch-steps .tch-edit { flex: 1; min-width: 0; height: 30px; padding: 0 4px; border: 0; border-radius: var(--r-sm); background: none; color: var(--ink); font: 13px var(--font); box-shadow: none; outline: 0; }
+.tch-steps .tch-edit:focus { background: var(--hover); box-shadow: inset 0 0 0 1.5px var(--accent); }
+.tch-step.is-now .tch-n { flex: none; width: 22px; color: var(--accent); }
+.tch-step.is-ok .tch-n { flex: none; width: 22px; color: var(--green); }
+.tch-step.is-failed { background: color-mix(in srgb, var(--red) 8%, transparent); }
+.tch-step.is-failed .tch-n { flex: none; width: 22px; color: var(--red); }
+.tch-add { padding: 0; }
+.tch-addbtn { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 40px; padding: 0 12px; border: 0; background: none; color: var(--text-muted); font: 13px var(--font); text-align: left; cursor: pointer; }
+.tch-addbtn:hover { background: var(--hover); color: var(--ink); }
+.tch-addbtn svg { width: 14px; height: 14px; }
+.tch-blanks { display: flex; flex-direction: column; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--card); list-style: none; overflow: hidden; }
+.tch-blanks li { display: grid; grid-template-columns: minmax(0, 1fr) 150px auto; align-items: center; gap: 8px; padding: 6px 12px; }
+.tch-blanks li + li { border-top: 1px solid var(--border); }
+.tch-blanks b { font-size: 13px; font-weight: 400; color: var(--ink); }
+.tch-blanks input { height: 30px; }
+.tch-chip { padding: 1px 7px; border-radius: 5px; background: var(--hover); color: var(--text-muted); font: 12px/18px var(--font); white-space: nowrap; }
+.tch-test { display: flex; align-items: flex-start; gap: 8px; color: var(--ink-2); font-size: 13px; line-height: 19px; }
+.tch-test .rt-st { margin-top: 1px; flex: none; }
+.tch-ask { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: var(--r-md); background: color-mix(in srgb, var(--amber, var(--accent)) 10%, transparent); box-shadow: inset 0 0 0 1px var(--border-strong); color: var(--ink); font-size: 13px; line-height: 18px; }
+.tch-ask > span:first-child { flex: 1; min-width: 0; }
+.tch-ask-acts { display: inline-flex; gap: 6px; }
+.tch-drawer .rt-icon.is-on { background: var(--hover); color: var(--accent); }

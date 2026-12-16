@@ -59,6 +59,16 @@ test("only commands still failing when the run stopped are offered for fixing", 
   assert.match(text, /Don't skip or disable anything/);
 });
 
+test("a check run again with a variable set first stands for the bare one that failed", () => {
+  const msg = (calls: [string, string][]) => ({ body: { type: "agent.message", text: "", toolCalls: calls.map(([id, command]) => ({ id, name: "shell", arguments: JSON.stringify({ command }) })) } }) as never;
+  const res = (id: string, isError: boolean, output = "") => [id, { body: { type: "tool.result", callId: id, name: "shell", output, isError } }] as const;
+  const results = new Map([res("1", true, "(exited 1)\nECONNREFUSED"), res("2", false, "(exited 0)\n# pass 23")]) as never;
+  const cmd = "npm test -- test/computer.test.ts 2>&1 | tail -20";
+  assert.deepEqual(failingCommands([msg([["1", cmd], ["2", `REDIS_URL=redis://127.0.0.1:6461 FRIDAY_NO_TELEMETRY=1 ${cmd}`]])], results), []);
+  // A different command after it is still its own: the failure stands.
+  assert.equal(failingCommands([msg([["1", cmd], ["2", "REDIS_URL=x npm run lint"]])], results).length, 1);
+});
+
 test("the fix instruction doesn't repeat the command line the shell already echoed", () => {
   const text = fixFailuresText([{ command: "npm test", output: "$ npm test\n(exited 1)\nFAIL" }]);
   assert.equal(text.split("$ npm test").length - 1, 1);

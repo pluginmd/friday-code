@@ -1,7 +1,7 @@
 import { useRootFlag } from "./root-flags.js";
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { approvers, steersLane } from "../agent-state.js";
-import { questionsTo, runOf, type OpenQuestion, type SessionState } from "../session/projection.js";
+import { canDriveLane, driverOf, questionsTo, runOf, type OpenQuestion, type SessionState } from "../session/projection.js";
 import type { Ask } from "../ask-parse.js";
 import type { SessionEvent } from "../types.js";
 import { MAIN_LANE } from "../types.js";
@@ -26,7 +26,8 @@ import "./decision-dock.css";
  * decision" on an open decision) clears an item. Keys: 1–9 answer, ↑/↓ move between rows, ↓ from the last row into the field.
  */
 
-export type DockKind = "approval" | "question" | "ask" | "decision";
+/** merge: a clash waiting while threads are brought together; peer: another thread's message held for someone who can steer (Arun, 2026-12-16). */
+export type DockKind = "approval" | "question" | "ask" | "decision" | "merge" | "peer";
 export interface DockItem {
   key: string;
   kind: DockKind;
@@ -40,14 +41,15 @@ export interface DockItem {
  * What waits on `meId` in this session, as the dock shows it: oldest first, one per thing asked. The same rules as attention.ts
  * attentionIn, which counts them for the sidebar (it can't be loaded here: it brings the server's session code with it).
  */
-export function dockItems(state: SessionState, meId: string, lane?: string | null): DockItem[] {
+export function dockItems(state: SessionState, meId: string, lane?: string | null, events: readonly SessionEvent[] = []): DockItem[] {
   const out: DockItem[] = [];
   const add = (kind: DockKind, l: string, seq: number, text: string) => (!lane || l === lane) && out.push({ key: `${kind}:${l}:${seq}`, kind, lane: l, seq, text });
   for (const q of questionsTo(state, meId)) add("question", q.lane, q.seq, q.question);
   for (const l of [MAIN_LANE, ...state.lanes.map((x) => x.id)]) {
     const ask = state.approvals[l];
     if (ask && approvers(state, l)?.ids.includes(meId)) {
-      add("approval", l, ask.seq, ask.items[0] ?? "");
+      // A crew mate's go-ahead stays in its reply, where it asked (the v4 group chat mock, Arun 2026-12-12), not over the box.
+      if (!state.options.team) add("approval", l, ask.seq, ask.items[0] ?? "");
       continue;
     }
     const asked = state.asks[l];
@@ -57,6 +59,12 @@ export function dockItems(state: SessionState, meId: string, lane?: string | nul
     const run = runOf(state, l);
     if (steersLane(state, meId, l) && !(run.status === "running" && run.sinceSeq < d.seq)) add("decision", l, d.seq, d.title);
   }
+  // A clash waiting on a settle while threads are brought together, a side a press away (the agent was asked too: first wins).
+  const combine = events.findLast((e) => e.body.type === "split.combine");
+  const clash = combine?.body.type === "split.combine" && combine.body.view.state === "settling" ? combine.body.view.conflicts.at(-1) : undefined;
+  if (combine && clash && !clash.settled && clash.places && steersLane(state, meId, MAIN_LANE)) add("merge", MAIN_LANE, combine.seq, `${clash.file} clashes`);
+  // Another thread's message held for someone who can steer this agent.
+  for (const h of state.peersHeld ?? []) if (canDriveLane(state, meId, h.lane) || driverOf(state, h.lane)?.id === meId) add("peer", h.lane, h.seq, `${h.fromName} wrote from “${h.fromTitle}”`);
   return out.sort((x, y) => x.seq - y.seq);
 }
 
@@ -71,6 +79,7 @@ export function DecisionDock({
   send,
   dismiss,
   onShow,
+  act,
 }: {
   sid: string;
   state: SessionState;
@@ -89,10 +98,14 @@ export function DecisionDock({
   onReply?: (lane: string) => void;
   /** Scroll the chat to where it was asked. */
   onShow: (seq: number) => void;
+  /** A command of the session's own (split.act settle, peer.settle), for the clash and held-message cards. */
+  act?: (cmd: { type: string; [k: string]: unknown }) => Promise<{ ok: boolean; error?: string }>;
 }) {
   useMountDock(sid);
   // Read every render: the session's state is changed in place as events arrive, so a memo on it would keep the first answer.
-  const items = dockItems(state, meId, lane);
+  // A clash handed back to the agent ("Let it settle it") steps out of the dock; the Bring together card keeps it.
+  const [handed, setHanded] = useState<string[]>([]);
+  const items = dockItems(state, meId, lane, events).filter((i) => !handed.includes(i.key));
   const [pick, setPick] = useState<string | null>(null);
   const idx = Math.max(0, items.findIndex((i) => i.key === pick));
   const current = items[idx];
@@ -202,9 +215,10 @@ export function DecisionDock({
     if (groups.length === 1) requestAnimationFrame(() => [...body.querySelectorAll<HTMLButtonElement>("button")].find((b) => /^Send answers?$/.test(b.textContent?.trim() ?? ""))?.click());
   };
 
-  const mine = who(current.lane);
+  const held = current.kind === "peer" ? state.peersHeld?.find((h) => h.seq === current.seq) : undefined;
+  const mine = current.kind === "merge" ? { name: "Bring together", mark: <span className="dkd-dot" aria-hidden="true" /> } : held ? { name: held.fromName, mark: <span className="dkd-dot" aria-hidden="true" /> } : who(current.lane);
   const age = waited(now - tsOf(current.seq));
-  const asks = current.kind === "decision" ? "needs your decision" : current.kind === "approval" && !state.approvals[current.lane]?.questions?.length ? "asks to go ahead" : "asks";
+  const asks = current.kind === "merge" ? "found a clash" : held ? `wrote to ${who(held.lane).name}` : current.kind === "decision" ? "needs your decision" : current.kind === "approval" && !state.approvals[current.lane]?.questions?.length ? "asks to go ahead" : "asks";
   let card: ReactNode = null;
   if (current.kind === "approval") card = render.approval(current.seq);
   else if (current.kind === "question") {
@@ -213,6 +227,21 @@ export function DecisionDock({
   } else if (current.kind === "ask") {
     const a = state.asks[current.lane];
     card = a ? render.ask(current.lane, a.seq, a.questions) : null;
+  } else if (current.kind === "merge" || current.kind === "peer") {
+    const ev = events.find((e) => e.seq === current.seq);
+    const run = (cmd: { type: string; [k: string]: unknown }) => (act ? act(cmd) : Promise.resolve({ ok: false, error: "That can't be done from here." }));
+    if (ev?.body.type === "split.combine") {
+      const at = ev.body.view.conflicts.length - 1;
+      const c = ev.body.view.conflicts[at]!;
+      const agent = who(MAIN_LANE).name;
+      const ours = c.ours ?? "Already in";
+      const theirs = c.theirs ?? "Theirs";
+      const keep = (k: string) => (k === "agent" ? (setHanded((h) => [...h, current.key]), Promise.resolve({ ok: true })) : run({ type: "split.act", action: "settle", file: c.file, keep: k, at }));
+      card = <AskRows key={current.key} question={`${c.file} clashes in ${c.places === 1 ? "1 place" : `${c.places} places`}: ${ours} vs ${theirs}`} note={`${agent} was asked to settle it too. Whichever answers first is used.`} options={[{ label: `Keep ${ours}`, send: "ours" }, { label: `Keep ${theirs}`, send: "theirs" }, { label: "Both", send: "both", detail: `${ours}'s lines, then ${theirs}'s` }, { label: `Let ${agent} settle it`, send: "agent" }]} onAnswer={keep} />;
+    } else if (ev?.body.type === "peer.held" && held) {
+      const body = ev.body;
+      card = <AskRows key={current.key} question={body.text} note={`${body.from.by.name} can't steer this agent, so you decide whether it reaches it.`} options={[{ label: "Let it through", send: "1" }, { label: "Turn away", send: "0" }]} onAnswer={(d) => run({ type: "peer.settle", id: body.id, deliver: d === "1", lane: held.lane })} />;
+    }
   } else {
     const d = state.decisions?.[current.lane];
     if (d) card = <DecisionRows key={d.seq} id={d.seq} question={d.title} more={d.more ?? []} recommend={d.recommend} options={d.options} recommended={d.recommended} onAnswer={(text) => send(current.lane, text)} />;
@@ -280,7 +309,7 @@ function Chevron({ dir }: { dir: "prev" | "next" }) {
  * ↑/↓ between them, Enter or its number answers, ↓ from the last into the field), the recommended one first and tagged; and the
  * row for your own words, which sends on Enter (Shift+Enter for a new line). Pressed, it says what went while it goes.
  */
-export function DecisionRows({ question, more, recommend, options, recommended, onAnswer }: { id: number; question: string; more: string[]; recommend?: string | undefined; options: { label: string; send: string; detail?: string }[]; recommended?: string | undefined; onAnswer: (text: string) => Promise<boolean> }) {
+export function DecisionRows({ question, more, recommend, options, recommended, onAnswer, own = true }: { id: number; question: string; more: string[]; recommend?: string | undefined; options: { label: string; send: string; detail?: string }[]; recommended?: string | undefined; onAnswer: (text: string) => Promise<boolean>; /** The last row for your own words (not for a clash's sides or a yes/no). */ own?: boolean }) {
   const qid = useId();
   const [sent, setSent] = useState<{ text: string; state: "sending" | "sent" } | null>(null);
   const [draft, setDraft] = useState("");
@@ -350,7 +379,7 @@ export function DecisionRows({ question, more, recommend, options, recommended, 
               ))}
             </div>
           )}
-          <div className="dkc-own">
+          {own && <div className="dkc-own">
             {/* Numbered after the choices; with none, a number would read as answering the first question only. */}
             {shown.length > 0 && (
               <span className="dkc-key" aria-hidden="true">
@@ -382,9 +411,27 @@ export function DecisionRows({ question, more, recommend, options, recommended, 
                 <path d="M6 11l6-6 6 6" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.2" />
               </svg>
             </button>
-          </div>
+          </div>}
         </>
       )}
     </div>
+  );
+}
+
+/**
+ * A clash's sides or a held message's yes and no, as the decision card's numbered rows (Arun, 2026-12-16: decisions as option cards
+ * over the box, T3 and Orca's way): pressed, it says what went while it goes, and what was refused if it was ("already settled").
+ */
+function AskRows({ question, note, options, onAnswer }: { question: string; note: string; options: { label: string; send: string; detail?: string }[]; onAnswer: (send: string) => Promise<{ ok: boolean; error?: string }> }) {
+  const [err, setErr] = useState("");
+  return (
+    <>
+      <DecisionRows id={0} question={question} more={[]} recommend={note} options={options} own={false} onAnswer={(send) => (setErr(""), onAnswer(send).then((r) => (r.ok || setErr(r.error ?? "That didn't go through."), r.ok)))} />
+      {err && (
+        <p className="dkc-rec dkc-err" role="alert">
+          {err}
+        </p>
+      )}
+    </>
   );
 }

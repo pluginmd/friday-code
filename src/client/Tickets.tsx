@@ -9,6 +9,7 @@ import { Icon } from "./icons.js";
 import { openOutside } from "./openOutside.js";
 import { Switch } from "./settings-kit.js";
 import { SetRow, SetSection } from "./settings/kit.js";
+import { PageHeader } from "./components/dass/PageHeader.js";
 import { loadRecents, type Identity } from "./storage.js";
 import { relTime } from "./ui.js";
 import "./pr-commands.css";
@@ -16,8 +17,8 @@ import "./tickets.css";
 
 /**
  * Ticket → PR and the CI fixer, on the page (ship-loop.ts; Arun, 2026-12-06: "Ticket to pr and ci fixer"). Four small parts, each where
- * it fits the Captains v5 design and nothing louder:
- *   TicketsSection   the Captains page's Tickets list: each ticket's stage on a six-step track with its time and agent, the plan card
+ * it stays quiet:
+ *   TicketsSection   the Tickets page's list: each ticket's stage on a six-step track with its time and agent, the plan card
  *                    with Start (and Split across N) while it plans, the pull request's line with Open PR, Merge and Ask for changes.
  *   FromTicketDialog "From a ticket" (⌘K, the Tickets list): a link or an id, read into its plan card, then Start.
  *   TicketStrip      a ticket's session: one line above the chat with where it stands, the same buttons, and its CI line.
@@ -175,7 +176,7 @@ function Agent({ tool }: { tool?: EngineTool }) {
   );
 }
 
-/** The Captains page's Tickets list (Captains v5: a section heading over hairline rows, as Goals and Threads are). */
+/** The Tickets list: a section heading over hairline rows. */
 export function TicketsSection({ identity, narrow, quietEmpty }: { identity: Identity; narrow?: boolean; /** Nothing at all while there are no tickets (an empty page says how to start one). */ quietEmpty?: boolean }) {
   const { data, load, setData } = useShip(identity);
   const [open, setOpen] = useState<string | null>(null);
@@ -188,7 +189,7 @@ export function TicketsSection({ identity, narrow, quietEmpty }: { identity: Ide
       <div className="sec">
         <b>Tickets</b>
         {shown.length}
-        <span className="cps-sp" />
+        <span className="tk-sp" />
         <Button size="sm" variant="ghost" icon={<Icon name="plus" size={13} />} onClick={() => dispatchEvent(new Event("friday:from-ticket"))}>
           From a ticket
         </Button>
@@ -359,10 +360,20 @@ export function TicketStrip({ sid, identity }: { sid: string; identity: Identity
   const [got, setGot] = useState<{ ticket: TicketJob | null; watch: CiWatch | null } | null>(null);
   useEffect(() => {
     let gone = false;
-    const load = () => api<{ ticket: TicketJob | null; watch: CiWatch | null }>(identity, `/api/tickets?sid=${encodeURIComponent(sid)}`).then((r) => !gone && setGot(r), () => {});
-    void load();
-    const t = setInterval(() => document.visibilityState === "visible" && void load(), 4000);
-    return () => ((gone = true), clearInterval(t));
+    // Every 4 s while the session has a ticket on its way or a CI watch; a session with neither (nearly all of them), or whose
+    // ticket is merged or closed, looks once a minute: it asked every 4 s for nothing, 15 requests a minute on an idle page.
+    let t: ReturnType<typeof setTimeout> | undefined;
+    const load = (): void =>
+      void api<{ ticket: TicketJob | null; watch: CiWatch | null }>(identity, `/api/tickets?sid=${encodeURIComponent(sid)}`)
+        .then((r) => (gone ? null : (setGot(r), r)), () => null)
+        .then((r) => {
+          if (gone) return;
+          const live = !!r?.watch || (!!r?.ticket && r.ticket.stage !== "merged" && r.ticket.stage !== "closed");
+          t = setTimeout(next, live ? 4000 : 60_000);
+        });
+    const next = () => (document.visibilityState === "visible" ? load() : void (t = setTimeout(next, 4000)));
+    load();
+    return () => ((gone = true), clearTimeout(t));
   }, [sid, identity]);
   const t = got?.ticket;
   const w = got?.watch;
@@ -396,7 +407,7 @@ export function TicketStrip({ sid, identity }: { sid: string; identity: Identity
 export function ShipSettings({ identity }: { identity: Identity }) {
   const { data, err, setData } = useShip(identity, 15_000);
   const [saveErr, setSaveErr] = useState("");
-  if (!data) return err ? <SetSection id="tickets" title="Ticket to PR"><SetRow label="Couldn't load" sub={err} /></SetSection> : null;
+  if (!data) return err ? <SetSection id="tickets" title="Ticket to PR"><SetRow label="Couldn't read these settings" sub={`${err.replace(/\.?$/, ".")} Trying again shortly.`} /></SetSection> : null;
   const save = async (path: "" | "/ci", change: Record<string, unknown>) => {
     setData(path ? { ...data, ci: { ...data.ci, ...change } } : { ...data, settings: { ...data.settings, ...change } });
     try {
@@ -414,18 +425,18 @@ export function ShipSettings({ identity }: { identity: Identity }) {
         <SetRow
           label="Start as soon as it's read"
           setting="tickets-auto"
-          help={`A ticket from the box, ⌘K, the Tickets list or /friday on an issue is planned first and waits for your Start. On, it starts at once. From a GitHub issue${data.linear ? " or a Linear issue" : ""}: plan, its own branch, Friday's check, another agent's review, then the pull request. You merge.`}
+          help={`Off, a new ticket is planned and waits for your Start. On, it starts at once: plan, its own branch, a check, another agent's review, then the pull request${data.linear ? ", from GitHub or Linear" : ""}. You merge.`}
         >
           <Switch aria-label="Start tickets as soon as they're read" checked={data.settings.autoStart} onCheckedChange={(autoStart) => void save("", { autoStart })} />
         </SetRow>
-        <SetRow label="/friday on an issue" help="Answered in the repositories /friday in PR comments answers in, through the same look every 2 minutes: your own ask starts, a collaborator's waits as a plan card." />
+        <SetRow label="/friday on an issue" help="In the repositories where /friday answers PR comments, looked at every 2 minutes. Your own ask starts; a collaborator's waits as a plan card." />
         <SetRow label="The friday label" help="Turned on per project from its thread card: each labelled issue becomes a ticket and starts." />
       </SetSection>
       <SetSection id="ci-fixer" title="CI fixer">
         <SetRow
           label="Fix red CI"
           setting="ci-fixer"
-          help="A red run is re-run once first: if it passes it was flaky and no code changes. Red again, an agent reproduces it in the pull request's copy, fixes it and pushes to its branch, and Friday comments what failed, why, what changed and the local re-run. Never main or the default branch."
+          help="A red run is re-run once in case it was flaky. Red again, an agent fixes it on the pull request's branch and comments what failed and what changed. Never on the default branch."
           sub={c.on ? "Looks every 30 s while Friday runs on this computer" : "Off"}
         >
           <Switch aria-label="Fix red CI" checked={c.on} onCheckedChange={(on) => void save("/ci", { on })} />
@@ -477,5 +488,17 @@ export function ShipSettings({ identity }: { identity: Identity }) {
         {saveErr && <SetRow label="Didn't save" sub={saveErr} />}
       </SetSection>
     </>
+  );
+}
+
+/** The Tickets page (?view=tickets, ⌘K "Tickets"): the list, on a page of its own since Captains went (2026-12-12). */
+export function TicketsPage({ identity }: { identity: Identity }) {
+  return (
+    <div className="page px-6! max-[640px]:px-4!" data-testid="tickets-page">
+      <div className="page-inner tk-page">
+        <PageHeader title="Tickets" />
+        <TicketsSection identity={identity} />
+      </div>
+    </div>
   );
 }

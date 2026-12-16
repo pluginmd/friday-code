@@ -131,3 +131,26 @@ for await (const l of createInterface({ input: process.stdin })) {
   assert.deepEqual(s.names, ["look", "wipe", "plain"]);
   assert.deepEqual(s.hints, { look: "ro", wipe: "x" });
 });
+
+test("a mate's note names the apps connected here it may ask for", () => {
+  const line = A.appsNote({}, () => null, ["GitHub", "Slack"]);
+  assert.match(line, /no apps/);
+  assert.match(line, /yours to ask for: GitHub, Slack/);
+  assert.match(line, /Plugins page/);
+  assert.match(A.appsNote({}, () => null), /None are connected on this computer/);
+});
+
+test("request_app for an app not connected here: a card with Connect for one in the directory, else the Plugins page", async () => {
+  const S = await import("../src/mate-apps-server.js");
+  const mate = { id: "m1", name: "Ivy", apps: {} } as unknown as Parameters<typeof S.requestApp>[0];
+  const slack = await S.requestApp(mate, { app: "Slack", why: "To post the summary" });
+  assert.ok(!slack.isError);
+  assert.ok(slack.output.startsWith(A.APP_MISSING), slack.output);
+  assert.match(slack.output, /Slack isn't connected/);
+  const mail = await S.requestApp(mate, { app: "my email", why: "To read the inbox" });
+  assert.match(mail.output, /Gmail isn't connected/, "loose words find their directory entry");
+  const odd = await S.requestApp(mate, { app: "Zzqx Tracker", why: "To look" });
+  assert.equal(odd.isError, true);
+  assert.match(odd.output, /Plugins page/);
+  assert.doesNotMatch(odd.output, /MCP servers page/);
+});

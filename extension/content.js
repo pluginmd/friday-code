@@ -233,7 +233,7 @@
   async function type(m) {
     const el = byRef(m.ref);
     if (!el) return { ok: false, output: `There's no [${m.ref}] on the page now: read the page again.` };
-    if (secret(el)) return { ok: false, output: "That's a password, card or code field: crew mates never type into those. Ask the person to fill it in." };
+    if (secret(el)) return { ok: false, output: "That's a password, card or code field: crew mates never type into those. Tell the person this step needs them, ask them to finish it in their own Chrome tab, and wait until they say they are done." };
     if (!el.matches("input, textarea, select") && !el.isContentEditable) return { ok: false, output: `[${m.ref}] isn't a field you can type into.` };
     el.scrollIntoView({ block: "center", behavior: "instant" });
     flag(el, `Typing in “${clip(nameOf(el), 36)}”`, true);

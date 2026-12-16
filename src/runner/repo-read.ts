@@ -390,6 +390,22 @@ async function fairWalk(base: string, dir: string, out: string[], depth: number,
   return used;
 }
 
+/**
+ * The files in the folder whose path ends with `rel` (git's list, tracked and new, so ignored folders aren't walked), nearest the top
+ * first: the same pick the Files panel makes (Tree.tsx resolvePath). None outside git, or for a path that leaves the folder.
+ */
+export async function locate(base: string, rel: string): Promise<string[]> {
+  const want = rel.replace(/\\/g, "/").replace(/^\.\//, "").replace(/^\/+/, "");
+  if (!want || want.split("/").includes("..")) return [];
+  const listed = await new Promise<string>((resolve) =>
+    execFile("git", ["ls-files", "--cached", "--others", "--exclude-standard", "-z"], { cwd: base, maxBuffer: 64 * 1024 * 1024, timeout: 5_000, windowsHide: true }, (e, out) => resolve(e ? "" : out)),
+  );
+  const tail = `/${want}`;
+  return [...new Set(listed.split("\0"))]
+    .filter((p) => p && (p === want || p.endsWith(tail)))
+    .sort((a, b) => a.split("/").length - b.split("/").length || a.length - b.length);
+}
+
 async function tree(base: string, rel: string): Promise<string> {
   const dir = within(base, rel);
   if (!dir) return "That path is outside the folder this agent is working in.";
@@ -405,7 +421,12 @@ async function read(base: string, rel: string, offset: number, raw = false, pers
   const file = within(base, rel);
   if (!file) return "That path is outside the folder this agent is working in.";
   const s = await stat(file).catch(() => null);
-  if (!s) return `There's no file at ${rel}.`;
+  if (!s) {
+    // A file named by its name or the end of its path ("merge-settle.ts" for src/merge-settle.ts), as agents write them in chat:
+    // where it is, so the panel opens it and an agent reads it (Arun, 2026-12-16: "THE FILES NEED TO BE THERE").
+    const at = await locate(base, rel);
+    return at.length ? `There's no file at ${rel}; it is at ${at[0]}.${at.length > 1 ? ` (Also: ${at.slice(1, 4).join(", ")}.)` : ""}` : `There's no file at ${rel}.`;
+  }
   if (s.isDirectory()) return tree(base, rel);
   if (credentials(file)) return CREDS_WORDS;
   if (secretEnv(file) && !person) {

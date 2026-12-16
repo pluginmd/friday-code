@@ -2,7 +2,9 @@
 // it, at most three times in five minutes on a lane.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CONTINUE_RESTART, cutShortTurn, RESTART_LIMIT, restartsLately } from "../src/restart-continue.js";
+import { CONTINUE_RESTART, cutShortTurn, jobsCutByRestart, jobsCutWords, JOBS_CUT_PREFIX, RESTART_LIMIT, restartsLately } from "../src/restart-continue.js";
+import { machineKey, sameMachine } from "../src/machine-name.js";
+import { lanesToReattach } from "../src/reattach.js";
 import { MAIN_LANE, type ActorRef, type EventBody, type SessionEvent } from "../src/types.js";
 
 const ada: ActorRef = { id: "u-ada", name: "Ada", kind: "human" };
@@ -15,7 +17,7 @@ function log(rows: [ActorRef, EventBody, number?][]): SessionEvent[] {
 const asked: EventBody = { type: "instruction", text: "Fix the cart total.", interrupt: false };
 
 test("a turn the tool had got going on is resumed with a line; one cut before it did anything is sent again whole", () => {
-  assert.equal(CONTINUE_RESTART, "Continue where you left off. Your last turn was cut short when Friday restarted.");
+  assert.match(CONTINUE_RESTART, /^Continue where you left off\. Your last turn was cut short when Friday restarted\. Before you redo a step that changes something .*, check whether it already ran\.$/);
   const worked = log([
     [ada, asked],
     [tool, { type: "run.started", causedBy: 1 }],
@@ -49,4 +51,40 @@ test("restarts are counted per lane over the last five minutes", () => {
   assert.equal(restartsLately(events, MAIN_LANE, NOW), 4);
   assert.ok(restartsLately(events, MAIN_LANE, NOW) > RESTART_LIMIT, "a fourth in five minutes isn't carried on by itself");
   assert.equal(restartsLately(events, "lx", NOW), 1);
+});
+
+test("a thread waiting on its own background jobs is told they stopped with the restart, once, and only when it was waiting", () => {
+  const waiting = log([
+    [ada, asked],
+    [tool, { type: "run.started", causedBy: 1 }],
+    [tool, { type: "agent.task", id: "b1", status: "running", description: "Run the project test suite", agentType: "command", background: true }],
+    [tool, { type: "agent.message", text: "Waiting on the suite; I'll be woken when it finishes.", toolCalls: [] }],
+    [tool, { type: "run.ended", outcome: "done" }],
+  ]);
+  assert.deepEqual(jobsCutByRestart(waiting, MAIN_LANE, NOW), ["Run the project test suite"]);
+  assert.match(jobsCutWords(["Run the project test suite"]), /^\[Friday\] Friday restarted, and the background jobs you were waiting on stopped with it \(“Run the project test suite”\)\. Check how far they got/);
+  // Told already: not again at the next restart.
+  const told = [...waiting, { seq: 6, ts: NOW, actor: tool, body: { type: "instruction", text: jobsCutWords(["x"]), interrupt: false } } as SessionEvent];
+  assert.ok(jobsCutWords([]).startsWith(JOBS_CUT_PREFIX));
+  assert.deepEqual(jobsCutByRestart(told, MAIN_LANE, NOW), []);
+  // The job ended: nothing to say.
+  const ended = [...waiting, { seq: 6, ts: NOW, actor: tool, body: { type: "agent.task", id: "b1", status: "done", summary: "passed" } } as SessionEvent];
+  assert.deepEqual(jobsCutByRestart(ended, MAIN_LANE, NOW), []);
+  // At work again, or a day-old job: nothing either.
+  const again = [...waiting, { seq: 6, ts: NOW, actor: tool, body: { type: "run.started", causedBy: 1 } } as SessionEvent];
+  assert.deepEqual(jobsCutByRestart(again, MAIN_LANE, NOW), []);
+  assert.deepEqual(jobsCutByRestart(waiting, MAIN_LANE, NOW + 25 * 3_600_000), []);
+  // Another lane's jobs are not this one's.
+  assert.deepEqual(jobsCutByRestart(waiting, "lx", NOW), []);
+});
+
+test("a Mac renamed by a clash on its network is still the same computer, and its lanes come back after a restart", () => {
+  assert.equal(machineKey("Aruns-Mac-Studio-5"), machineKey("ArunsMacStudio"));
+  assert.ok(sameMachine("ArunsMacStudio", "Aruns-Mac-Studio-5"));
+  assert.ok(sameMachine("arun-mbp.local", "Arun-MBP (2)"));
+  assert.ok(!sameMachine("ArunsMacStudio", "mac-mini"));
+  assert.ok(!sameMachine("studio", undefined));
+  const state = { lanes: [], engines: { main: { tool: "claude", online: false, hostId: "local", cwd: "/w/edge", machine: "ArunsMacStudio" } } } as unknown as Parameters<typeof lanesToReattach>[0];
+  assert.deepEqual(lanesToReattach(state, "local", "Aruns-Mac-Studio-5", null).map((l) => l.lane), [MAIN_LANE], "renamed: still this computer's lane");
+  assert.deepEqual(lanesToReattach(state, "local", "mac-mini", null), [], "another computer's lane stays there");
 });

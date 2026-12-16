@@ -1,6 +1,7 @@
 import { engineName, MAIN_LANE, type DiffFile, type EventBody, type SessionEvent } from "./types.js";
 import { laneName } from "./session/core.js";
 import { runOf, type SessionState } from "./session/projection.js";
+import { latestPlan } from "./left-off.js";
 
 /**
  * The thinking behind passing work between agents, kept apart from the plumbing so it can be read, and tested, on
@@ -190,6 +191,10 @@ export function pathsReadBy(command: string): string[] {
   return out;
 }
 
+/** The most files read and commands run a hand-off brief lists, newest kept (spec 31 F6). */
+export const HANDOFF_FILES = 30;
+export const HANDOFF_COMMANDS = 12;
+
 /**
  * The brief for a handoff from `from`, given before event `before` (the handoff itself). Empty when the first agent did
  * nothing yet worth carrying.
@@ -256,11 +261,16 @@ export function handoffBrief(events: SessionEvent[], from: string, before: numbe
   };
 
   add("What it was asked:", asked.slice(-6).map((a) => `- ${a}`).join("\n"));
+  // Its own checklist, where it stood (agent gaps, 2026-12-12: the next agent redid or skipped steps): done ones are done.
+  const plan = latestPlan(window, from);
+  if (plan.length && plan.some((p) => !p.done)) add("Its checklist, where it stopped (carry on from the first step not done; don't redo the done ones):", plan.map((p) => `- [${p.done ? "x" : " "}] ${p.title}`).join("\n"));
   // Its answer whole: the plan, the findings, the numbers. This is the part the next agent would otherwise redo.
   if (answer) add("What it concluded (its own words):", clipTo(answer, 9_000));
-  if (read.size) add("Files it already read (don't reopen these to rediscover what's above; open one only to change it or check a detail):", [...read].slice(0, 80).map((p) => `- ${p}`).join("\n"));
+  // Lists kept short (spec 31 F6): the most recent files and commands are the ones the next agent builds on; 80 files and 25
+  // commands were most of a brief nobody reread.
+  if (read.size) add("Files it already read (don't reopen these to rediscover what's above; open one only to change it or check a detail):", [...read].slice(-HANDOFF_FILES).map((p) => `- ${p}`).join("\n"));
   if (searched.size) add("Searches it ran:", [...searched].slice(0, 20).map((s) => `- ${s}`).join("\n"));
-  if (ran.length) add("Commands it ran:", ran.slice(-25).map((r) => `- ${r.ok === false ? "failed" : r.ok ? "ok" : "no result"}: ${r.command}`).join("\n"));
+  if (ran.length) add("Commands it ran:", ran.slice(-HANDOFF_COMMANDS).map((r) => `- ${r.ok === false ? "failed" : r.ok ? "ok" : "no result"}: ${r.command}`).join("\n"));
   if (diff.length) {
     const list = diff.map((f) => `- ${f.path} (${f.status}, +${f.additions} −${f.deletions})`).join("\n");
     add("What it changed:", list);
@@ -281,4 +291,56 @@ export function handoffBrief(events: SessionEvent[], from: string, before: numbe
     add("What it noticed along the way, oldest first:", kept.join("\n"));
   }
   return parts.join("\n\n");
+}
+
+/**
+ * A thread's coding tool switched in place (Arun, 2026-12-16: "the threads dont need to be confined to one tool"; client
+ * AgentSwitch restarts the lane's runner on the other tool): what the tool now on `lane` hasn't seen, given with its next turn. Its
+ * own conversation is kept per tool (runner.ts resumeKey), so a tool new here knows nothing of the thread, and one switched back to
+ * knows only up to its own last turn. Null when the lane's last turn before this one (`turn`, the delivery already logged) was this
+ * tool's own, or no other tool worked here. `before`: this turn's first message.
+ */
+export function toolTakeover(events: readonly SessionEvent[], lane: string, tool: string, turn: string, before: number): { from: string; since: number; brief: string; cut: boolean } | null {
+  let holder: string | null = null;
+  let mine = 0;
+  let wasMine = 0;
+  let other: { tool: string; seq: number } | null = null;
+  // Who held the lane's last delivery, so a turn that failed before it read anything (out of usage, not signed in) doesn't count as
+  // this tool having heard what it was told: told again on its next turn.
+  let last: "mine" | "other" | null = null;
+  for (const e of events) {
+    if ((e.lane ?? MAIN_LANE) !== lane) continue;
+    const b = e.body;
+    if (b.type === "engine.attached") holder = b.engine.tool ?? "";
+    // Handed back to Friday Code (Switch to Friday Code, a tool let go): what runs the lane now is Friday's own agent.
+    else if (b.type === "engine.detached" && (b.reason === "released" || b.reason === "removed")) holder = "";
+    else if (b.type === "instructions.delivered" && !b.steer && b.turn !== turn && holder !== null) {
+      if (holder === tool) (wasMine = mine), (mine = e.seq), (last = "mine");
+      else (other = { tool: holder, seq: e.seq }), (last = "other");
+    } else if (b.type === "run.ended" && b.outcome === "error" && last === "mine" && !b.cut) (mine = wasMine), (last = null);
+  }
+  if (!other || other.seq < mine) return null;
+  // From where the other tool took the lane (its own last turn ran on after its delivery), up to this turn's own message (`before`),
+  // which the tool is given as the task, not as part of the record.
+  const away = mine ? (events.find((e) => e.seq > mine && (e.lane ?? MAIN_LANE) === lane && e.body.type === "engine.attached" && (e.body.engine.tool ?? "") !== tool)?.seq ?? mine) : 0;
+  const since = events.filter((e) => e.seq > away);
+  const brief = handoffBrief(since as SessionEvent[], lane, before);
+  // Stopped mid-turn to make the switch (AgentSwitch stops a running turn first) counts as cut off: its edit may be half made.
+  // The turn before this one: the hub logs this turn's own start before it builds the turn.
+  const lastStart = events.findLast((e) => e.seq < before && (e.lane ?? MAIN_LANE) === lane && e.body.type === "run.started")?.seq ?? 0;
+  const stopped = events.some((e) => e.seq > lastStart && e.seq < before && (e.lane ?? MAIN_LANE) === lane && e.body.type === "run.pause");
+  const cut = cutOffBefore(events, lane, before) || (!!lastStart && stopped);
+  return { from: other.tool ? engineName(other.tool as Parameters<typeof engineName>[0]) : "Friday Code", since: mine, brief, cut };
+}
+
+/** What `toolTakeover` found, as said to the tool ahead of its turn. "" when there is nothing to say. */
+export function takeoverText(t: ReturnType<typeof toolTakeover>): string {
+  if (!t) return "";
+  const head = t.since
+    ? `[Friday] This thread was switched back to you. Since your last turn here, ${t.from} worked on it in this folder.`
+    : `[Friday] You are taking this thread over from ${t.from}: its coding tool was switched to you, in the same folder.`;
+  const body = t.brief
+    ? `\n\nWhat ${t.from} did, from the session's record. ${t.cut ? "Read it for what was tried and found, then trust the code and the tests over it" : "Treat it as done and known: don't re-read files or re-run commands to rediscover it; check something only where you are about to rely on it or change it"}.\n\n${t.brief}`
+    : "";
+  return `${head}${t.cut ? ` ${CUT_OFF_CHECK}` : ""}${body}\n\n`;
 }

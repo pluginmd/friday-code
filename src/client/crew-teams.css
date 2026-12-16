@@ -53,12 +53,18 @@
 .crew-face-tool { position: absolute; right: -3px; bottom: -3px; display: grid; place-items: center; width: 13px; height: 13px; border-radius: 4px; background: var(--card); box-shadow: 0 0 0 1.5px var(--sidebar-bg, var(--bg)); }
 .crew-face-tool svg { width: 9px; height: 9px; }
 .crew-one { display: flex; flex: 1; align-items: baseline; gap: 7px; min-width: 0; overflow: hidden; padding-right: 22px; }
+/* The pin and menu icons take the row's right end on hover, focus and the open row: its line stops short of them with an ellipsis. */
+.crew-tree-row:hover .crew-one, .crew-tree-row:focus-within .crew-one, .crew-tree-row > .oss-crew-row[data-active] .crew-one { padding-right: 52px; }
 .crew-one b { flex: none; font-weight: 500; }
 /* Its role, quiet beside its name; it stays whole, and a status line after it is what gives way. */
 .crew-one-role { flex: none; font-size: 12px; color: var(--text-muted); white-space: nowrap; }
 .crew-one-line { min-width: 0; overflow: hidden; font-size: 12px; white-space: nowrap; text-overflow: ellipsis; color: var(--text-muted); }
 .crew-one-line.s-amber { color: var(--amber); }
 .crew-one-line.s-red { color: var(--red); }
+/* The unread dot after its last words (MateLast.tsx): where the row's actions show on hover, so they take its place. */
+.crew-tree-row .oss-crew-row { position: relative; }
+.crew-one-dot { position: absolute; top: 50%; right: 12px; width: 7px; height: 7px; margin-top: -3.5px; border-radius: 50%; background: var(--accent); }
+.crew-tree-row:hover .crew-one-dot, .crew-tree-row:focus-within .crew-one-dot { opacity: 0; }
 .crew-tree-row .crew-working-orb { top: 50%; right: 8px; bottom: auto; transform: translateY(-50%) scale(.8); }
 .crew-tree-row .crew-acts { top: 50%; }
 .crew-tree-row:hover .crew-working-orb, .crew-tree-row:focus-within .crew-working-orb { opacity: 0; }

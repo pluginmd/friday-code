@@ -374,10 +374,25 @@ export class PhoneAccess {
     },
   ) {
     this.reach = new ReachHome({ kv: o.kv, port: () => this.port, relay: o.relay ?? null, log: (l) => console.log(`[phone] ${l}`) });
+    this.reachComputers = new ReachHome({ kv: o.kv, port: () => this.port, relay: o.relay ?? null, name: "computers", log: (l) => console.log(`[computers] ${l}`) });
   }
 
   /** This computer through the relay, for phones away from its network (reach.ts). */
   private reach: ReachHome;
+  /**
+   * Your other computers' own way in through the relay (reach.ts relayRoute): one that can't reach this computer directly (a cloud
+   * VM, another network, no Tailscale) links through it, the same pinned TLS inside. An identity apart from the phones', so a phone
+   * removed (which makes theirs again) never strands a computer. Held while a computer is paired or a code for one is out.
+   */
+  private reachComputers: ReachHome;
+
+  /** Where a computer finds this one through the relay: started now if it wasn't. Only with a certificate. */
+  private async computerRoute(): Promise<{ id: string; relay: string } | null> {
+    if (!this.secure) return null;
+    await this.reachComputers.resume().catch(() => {});
+    const r = await this.reachComputers.state(true);
+    return r.id && r.relay ? { id: r.id, relay: r.relay } : null;
+  }
 
   /** The relay's own switch, kept for older callers: it is on whenever phone access is, so turning that off closes the relay too. */
   async setReach(on: boolean): Promise<PhoneState> {
@@ -429,6 +444,7 @@ export class PhoneAccess {
     if ((await this.phoneOn()) || (await this.hasComputer())) await this.listen().catch((e) => (this.error = (e as Error).message));
     if (await this.phoneOn()) await this.reach.resume().catch(() => {});
     else await this.forgetReach();
+    if (this.secure && (await this.hasComputer())) await this.reachComputers.resume().catch(() => {});
   }
 
   /**
@@ -473,8 +489,10 @@ export class PhoneAccess {
    * a computer opens it without turning phone access on, and cancelling closes it again (audit REST-1, Arun 2026-11-04).
    */
   private async settle(): Promise<void> {
-    if (!this.server) return;
     const code = this.codes.computer;
+    // No computer paired and no code for one out: the computers' relay identity goes, as the phones' does (forgetReach).
+    if (!(await this.hasComputer()) && !(code && Date.now() < code.until)) await this.reachComputers.forget().catch(() => {});
+    if (!this.server) return;
     if ((await this.phoneOn()) || (await this.hasComputer()) || (code && Date.now() < code.until)) return;
     await this.stop();
   }
@@ -505,7 +523,7 @@ export class PhoneAccess {
     const names = kind === "computer" ? await this.names() : [];
     // A phone's code carries the relay route too (only with a certificate: the relay must never
     // carry plain HTTP).
-    const relay = kind === "phone" && this.secure ? await this.route() : null;
+    const relay = !this.secure ? null : kind === "phone" ? await this.route() : await this.computerRoute();
     const q = new URLSearchParams({ h: [...addresses.map((a) => a.address), ...names].join(","), p: String(this.port), c: code, s: this.secure ? "https" : "http", n: this.o.computer, ...(this.secure ? { f: this.fingerprint } : {}), ...(relay ? { r: relay.id, rb: relay.relay } : {}) });
     return { code, until: c.until, link: `friday://${kind === "computer" ? "computer" : "pair"}?${q}` };
   }
@@ -723,6 +741,7 @@ export class PhoneAccess {
 
   async stop(): Promise<void> {
     this.reach.stop();
+    this.reachComputers.stop();
     clearTimeout(this.portRetry);
     this.portRetry = undefined;
     const s = this.server;
@@ -758,7 +777,7 @@ export class PhoneAccess {
     if (req.method === "POST" && url.pathname === "/phone/pair") {
       const body = await readBody(req, 4096).catch(() => null);
       const b = (body ? safeJson(body) : null) as { code?: unknown; name?: unknown; kind?: unknown; machine?: unknown; push?: unknown } | null;
-      const got = typeof b?.code === "string" ? await this.pair(b.code, typeof b.name === "string" ? b.name : "", req.socket.remoteAddress ?? "", b.kind === "computer" ? "computer" : "phone", typeof b.machine === "string" ? b.machine : "", pushOf(b.push), this.relayed(req.socket)) : null;
+      const got = typeof b?.code === "string" ? await this.pair(b.code, typeof b.name === "string" ? b.name : "", this.relayed(req.socket) ? "relay" : (req.socket.remoteAddress ?? ""), b.kind === "computer" ? "computer" : "phone", typeof b.machine === "string" ? b.machine : "", pushOf(b.push), this.relayed(req.socket)) : null;
       if (!got) return refuse(401, { error: "That code didn't work. Make a new one in Friday on your computer." });
       return end(res, 200, { token: got.token, device: got.id, computer: this.o.computer });
     }
@@ -795,7 +814,7 @@ export class PhoneAccess {
     if (url.pathname === "/phone/hello" && req.method === "POST" && device.kind === "computer") {
       const b = safeJson((await readBody(req, 4096).catch(() => "")) || "{}") as { version?: unknown } | null;
       if (typeof b?.version === "string") (await this.note(device.id, { version: b.version.slice(0, 40) }), this.hooks.heard?.(device.id, b.version.slice(0, 40)));
-      return end(res, 200, { computer: this.o.computer, device: device.id, ...(this.o.version ? { version: this.o.version } : {}), addresses: [...this.addresses().map((a) => a.address), ...(await this.names())], port: this.port });
+      return end(res, 200, { computer: this.o.computer, device: device.id, ...(this.o.version ? { version: this.o.version } : {}), addresses: [...this.addresses().map((a) => a.address), ...(await this.names())], port: this.port, ...(await this.computerRoute().then((relay) => (relay ? { relay } : {}), () => ({}))) });
     }
     // Stop, on another computer: it is forgotten here too, rather than left as a row that never connects again.
     if (url.pathname === "/phone/leave" && req.method === "POST" && device.kind === "computer") {
@@ -827,7 +846,7 @@ export class PhoneAccess {
     this.sockets.set(device.id, mine.add(socket));
     socket.on("close", () => mine.delete(socket));
     const up = net.connect(this.o.appPort, "127.0.0.1", () => {
-      const headers = passedHeaders(req.headers, this.o.appPort, device, req.socket.remoteAddress, this.o.key);
+      const headers = passedHeaders(req.headers, this.o.appPort, device, this.relayed(socket) ? "relay" : req.socket.remoteAddress, this.o.key);
       const lines = [`GET ${url.pathname}${url.search} HTTP/1.1`, ...Object.entries(headers).flatMap(([k, v]) => (Array.isArray(v) ? v : [v]).map((x) => `${k}: ${x}`)), "", ""];
       up.write(lines.join("\r\n"));
       if (head.length) up.write(head);

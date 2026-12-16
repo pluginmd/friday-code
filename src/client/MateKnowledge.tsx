@@ -2,9 +2,10 @@ import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type Dra
 import { ChevronLeftIcon, FileTextIcon, FolderIcon, GlobeIcon, StickyNoteIcon, UploadIcon } from "lucide-react";
 import { api } from "./api.js";
 import type { Identity } from "./storage.js";
-import { MenuButton, SkeletonLines, useConfirm, type MenuItem } from "./ui.js";
+import { MenuButton, Segmented, SkeletonLines, useConfirm, type MenuItem } from "./ui.js";
 import { WorkspaceCard } from "./Workspace.js";
-import { refreshTeam } from "./Teammates.js";
+import { refreshTeam, useTeamNow } from "./Teammates.js";
+import { factsAskOf, type FactsAsk } from "../mate-suggestion-words.js";
 import type { KnowledgeSource } from "../mate-knowledge.js";
 import type { MemoryChange } from "../mate-memory.js";
 import "./mate-knowledge.css";
@@ -67,6 +68,12 @@ export function MateKnowledge({ identity, id, name, onMemory }: { identity: Iden
   const pickBtn = useRef<HTMLButtonElement>(null);
   const fileIn = useRef<HTMLInputElement>(null);
   const base = `/api/teammates/${encodeURIComponent(id)}`;
+  const factsAsk = factsAskOf(useTeamNow()?.teammates.find((m) => m.id === id) ?? {});
+  const setFactsAsk = (mode: FactsAsk) =>
+    void api(identity, `${base}/facts-ask`, { method: "POST", body: JSON.stringify({ mode }), headers: { "Content-Type": "application/json" } }).then(
+      () => refreshTeam(identity),
+      (e: Error) => setErr(e.message || "That didn't save."),
+    );
 
   const load = useCallback(() => api<View>(identity, `${base}/knowledge`).then(setV, (e: Error) => setErr(e.message)), [identity, base]);
   // Kept live while open: a turn that learns something shows here without leaving the page.
@@ -235,6 +242,11 @@ export function MateKnowledge({ identity, id, name, onMemory }: { identity: Iden
             <small>{s.people?.length ? peopleLine(s.people, s.count) : s.count ? plural(s.count, "thing") : "Nothing yet"}</small>
           </button>
         ))}
+      </div>
+
+      <div className="kn-ask">
+        <b id="kn-ask-label">Ask before saving facts</b>
+        <Segmented className="kn-ask-seg" value={factsAsk} options={[["never", "Never"], ["people", "People and money"], ["always", "Always"]]} onChange={setFactsAsk} />
       </div>
 
       {!!v?.learned.length && (

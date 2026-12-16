@@ -447,7 +447,7 @@ export function DocView({ sid, invite, roots, file, files, onOpen, onBack, back 
               {/* Its name as its title only where no heading of its own is one, which would then be said twice. */}
               {text !== null && !headingOf(text) && <h1 className="work-prose-title">{titleOf(text, file.path)}</h1>}
               <DocCtx.Provider value={links}>
-                <Streamdown mode="static" parseIncompleteMarkdown={false} controls={false} components={DOC_PARTS}>
+                <Streamdown mode="static" parseIncompleteMarkdown={false} controls={false} tableMaxHeight="none" components={DOC_PARTS}>
                   {source}
                 </Streamdown>
               </DocCtx.Provider>

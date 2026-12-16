@@ -15,6 +15,7 @@ import { hopBehind, MAX_HOPS, MODE_RANK, type MeshResult, type MeshToolDef, type
 import type { AgentSchedule } from "./agents.js";
 import type { Bus } from "./bus.js";
 import { heldByPerson } from "./held.js";
+import { codeThread, leadOf, mayWrite, NOT_LINKED } from "./orchestration.js";
 import { laneName } from "./session/core.js";
 import { laneOf, runOf, type SessionState } from "./session/projection.js";
 import type { SessionStore } from "./session/store.js";
@@ -33,6 +34,12 @@ export { MODE_RANK };
 
 const agent = (name: string): ActorRef => ({ id: "agent", name, kind: "agent" });
 const lanesOf = (s: SessionState) => [MAIN_LANE, ...s.lanes.map((l) => l.id)];
+/** What an agent last said, cut at 1,500 characters unless the reader asked for it whole (a report, a findings table), then at 40,000. */
+const lastSaid = (text: string, full: boolean) => {
+  const max = full ? 40_000 : 1500;
+  return text.length > max ? `${text.slice(0, max)}…${full ? "" : " (cut: read_session with full: true for the whole message)"}` : text;
+};
+
 const status = (s: SessionState, lane: string) => {
   const r = runOf(s, lane).status;
   return r === "running" ? "working" : r === "waiting_for_human" ? "waiting for the person" : "ready";
@@ -131,7 +138,7 @@ export class LocalPeers implements Peers {
     return s?.ownerId === me.ownerId ? { s } : found;
   }
 
-  async read(sid: string, _lane: string, to: string): Promise<{ ok: true; text: string } | { ok: false; error: string }> {
+  async read(sid: string, _lane: string, to: string, full = false): Promise<{ ok: true; text: string } | { ok: false; error: string }> {
     const { me, near, team } = await this.around(sid);
     const found = await this.find(sid, me, near, to);
     if (typeof found === "string") return { ok: false, error: found };
@@ -142,7 +149,7 @@ export class LocalPeers implements Peers {
       if (s.options.team && l === MAIN_LANE) return [];
       const said = events.findLast((e) => (e.lane ?? MAIN_LANE) === l && e.body.type === "agent.message" && !!e.body.text.trim());
       const text = said?.body.type === "agent.message" ? said.body.text.trim() : "";
-      return [`${laneName(s, l)}, ${status(s, l)}.${text ? ` Last said (${ago(said!.ts)}):\n${text.length > 1500 ? `${text.slice(0, 1500)}…` : text}` : " Hasn't said anything yet."}`];
+      return [`${laneName(s, l)}, ${status(s, l)}.${text ? ` Last said (${ago(said!.ts)}):\n${lastSaid(text, full)}` : " Hasn't said anything yet."}`];
     });
     const open = (s.board?.tasks ?? []).filter((t) => t.status !== "done" && t.status !== "cancelled").slice(0, 10);
     const files = [...new Set(s.claims.map((c) => c.path))];
@@ -169,10 +176,16 @@ export class LocalPeers implements Peers {
     const found = await this.find(sid, me, near, req.to);
     if (typeof found === "string") return { ok: false, error: found };
     const s = found.s;
+    // Only inside a group (spec 31 F5): the thread that started this one, the threads it started, and their siblings.
+    const [ownLog, theirLog] = await Promise.all([this.store.events(sid), this.store.events(s.id)]);
+    if (!mayWrite({ sid, state: me, events: ownLog }, { sid: s.id, state: s, events: theirLog })) return { ok: false, error: NOT_LINKED };
     // Which agent there: by name, or a part of it; its main one when none is named (a team's first teammate, its room having none).
     const lanes = lanesOf(s).filter((l) => !(s.options.team && l === MAIN_LANE));
     const want = (req.agent ?? "").trim().toLowerCase();
-    const at = want ? (lanes.find((l) => laneName(s, l).toLowerCase() === want) ?? lanes.find((l) => laneName(s, l).toLowerCase().includes(want))) : (s.lead && lanes.includes(s.lead) ? s.lead : lanes[0]);
+    const named = want ? (lanes.find((l) => laneName(s, l).toLowerCase() === want) ?? lanes.find((l) => laneName(s, l).toLowerCase().includes(want))) : (s.lead && lanes.includes(s.lead) ? s.lead : lanes[0]);
+    // A Code thread has one agent at work, its driver: a report for the one it had before its tool was switched (a linked thread
+    // told to write to "Claude Code") goes to the one driving it now, not to the old, read-only lane or nowhere.
+    const at = codeThread(s) && s.driverLane !== undefined ? leadOf(s, named ?? MAIN_LANE) : named;
     if (!at) return { ok: false, error: `"${s.title}" has ${lanes.length ? `no agent called "${req.agent}". Its agents: ${lanes.map((l) => laneName(s, l)).join(", ")}.` : "no agents yet: start one there, or start_session a new one."}` };
     if (laneOf(s, at)?.control.kind === "standing") return { ok: false, error: `${laneName(s, at)} in "${s.title}" runs on its own triggers and takes no messages. Write to another agent there.` };
     // Never further than the sender may go itself: a plan-mode agent telling a full-mode one what to do is it doing that work
@@ -218,16 +231,55 @@ export const APP_TOOLS: MeshToolDef[] = [
   {
     name: "start_session",
     description:
-      "Start a new Friday session on this computer with a task, run by a coding tool: a Code session for work in a repo, a Work session for writing, research, posts, images or video. Use it when the person asks for work to go on in its own session, or for a separate piece of work that needs its own agent (not for a step of your own task). It starts at once; you get its id to read_session or message_session later.",
+      "Ask the person to open threads: new Friday sessions on this computer, each with a task and its own copy of the repo, run by a coding tool. Use it for separate pieces of work that can go on alongside each other (not for a step of your own task): split a task into 2-4 threads that touch different files with `threads`, or one thread with title and task. Nothing opens at once: the person sees one card listing them and presses Start (or asks you to do it here). You're told which started, with their ids to read_session or message_session. When they're done, the person brings them together into one commit from the card.",
     inputSchema: obj(
       {
+        threads: {
+          type: "array",
+          description:
+            "The threads, 1-4: each its title, its task as a complete instruction (what, where, what done looks like), and what it does in a few words for the card. Give a thread its own tool, model or account only when the person named one for it (\"Codex for the server\", \"Opus 5.5 for the UI\", \"on my work account\"): write it as they did and Friday finds it. Never pick one yourself; left out, a thread runs on yours.",
+          items: obj(
+            {
+              title: { type: "string" },
+              task: { type: "string" },
+              does: { type: "string" },
+              tool: { type: "string", description: "Its coding tool, when the person named one: claude, codex, cursor…" },
+              model: { type: "string", description: "Its model, as the person named it: \"Opus 5.5\", \"GPT-6.3 Astra\", \"sonnet\"." },
+              account: { type: "string", description: "Which of the tool's accounts on this computer, as the person named it: \"work\", \"personal\"." },
+              after: { type: "array", items: { type: "string" }, description: "Titles of threads in this same call it must wait for: it starts once they finish. Only when it truly builds on their work." },
+              owns: { type: "array", items: { type: "string" }, description: "The files or folders it changes (src/server/, src/api.ts): Friday tells the threads when another one edits them." },
+            },
+            ["title", "task"],
+          ),
+        },
         kind: { type: "string", enum: ["code", "work"], description: "Code (default) or Work." },
-        title: { type: "string", description: "A short title, as the person would name it." },
-        task: { type: "string", description: "What its agent should do, as a complete instruction: what, where, and what done looks like." },
-        tool: { type: "string", description: "Its coding tool: claude, codex, cursor… Yours if left out." },
-        folder: { type: "string", description: "The full path of the folder or repo it works in. Leave empty for a new project folder." },
+        title: { type: "string", description: "One thread's short title, as the person would name it (without threads)." },
+        task: { type: "string", description: "One thread's task (without threads)." },
+        tool: { type: "string", description: "Their coding tool: claude, codex, cursor… Yours if left out." },
+        folder: { type: "string", description: "The full path of the folder or repo they work in. Yours if left out." },
       },
-      ["title", "task"],
+      [],
+    ),
+    annotations: { destructiveHint: false, openWorldHint: false },
+  },
+  {
+    name: "manage_threads",
+    description:
+      "The person's threads in this project: ones you opened and ones they already had. list: each one, where it stands, its branch, when it last moved, and whether the person is writing in it. check: one's latest work (what its agent last said, uncommitted files, last commits; full: true for its last message whole). rename: give one a clearer title. hand_off: send one a note its agent acts on. stop: stop one's running turn. close: close one whose work is already in your branch (brought together, or it changed nothing); refused while it works or has work not in yours, so nothing is lost. bring_together: bring threads together as one commit on your branch now, committed by itself once merged, with no checks run by Friday (you check what lands): the threads named in threads (ids or titles), else every finished linked thread (Friday also does this by itself when the last linked thread finishes). settle: a conflict Friday asked you about while bringing threads together, by keep (one side or both) or the whole settled file as content. list also names the branch the finished linked threads are merged on as they finish.",
+    inputSchema: obj(
+      {
+        action: { type: "string", enum: ["list", "check", "rename", "hand_off", "stop", "close", "bring_together", "settle"] },
+        thread: { type: "string", description: "Which thread: its id or title (check, rename, hand_off, stop, close)." },
+        threads: { type: "array", items: { type: "string" }, description: "Which threads to bring together, by id or title (bring_together). Leave out for every finished linked thread." },
+        title: { type: "string", description: "Its new title (rename)." },
+        note: { type: "string", description: "What its agent should do or know (hand_off)." },
+        file: { type: "string", description: "The conflicted file, as Friday named it (settle)." },
+        keep: { type: "string", enum: ["ours", "theirs", "both"], description: "Settle every conflict in the file by one side: ours (already in), theirs (the thread being merged) or both, ours first (settle). Leave out to send content." },
+        content: { type: "string", description: "The whole settled file, no conflict markers, when neither side alone is right (settle)." },
+        why: { type: "string", description: "One sentence for the card: what you kept from each thread (settle)." },
+        full: { type: "boolean", description: "Its agent's last message whole, not cut at 1,500 characters (check)." },
+      },
+      ["action"],
     ),
     annotations: { destructiveHint: false, openWorldHint: false },
   },
@@ -261,7 +313,7 @@ export const APP_TOOLS: MeshToolDef[] = [
 ];
 
 export const APP_INSTRUCTIONS =
-  " The whole app is yours to use for the person, from any session: list_sessions, read_session and search_sessions see every session on this computer (Code, the Crew room and its rooms) and what was said in them, so look there before working out again what another session already knows; message_session tells an agent in any of them something (a teammate in the Team room by its name, the agent in a Code session), ask_session asks one a question and waits for its answer, start_session starts a new Code session with a task and a coding tool, manage_automation lists, makes, changes, pauses and runs automations (scheduled Code sessions), manage_routine does the same for a crew mate's routines (what it does by itself on a schedule, in its own chat: what a crew mate asked for recurring work makes), and manage_teammate lists the team, adds a teammate the person asked for and changes one's role. Use these when the person asks, or when the work needs them; say what you did in your reply.";
+  " The whole app is yours to use for the person, from any session: list_sessions, read_session and search_sessions see every session on this computer (Code, the Crew room and its rooms) and what was said in them, so look there before working out again what another session already knows; message_session tells an agent in any of them something (a teammate in the Team room by its name, the agent in a Code session), ask_session asks one a question and waits for its answer, start_session asks the person to open threads (one card, nothing opens until they press Start), manage_threads lists, checks on, renames, hands work to, stops and closes the project's threads (theirs and the ones you opened; closes only what is already in) and puts Bring together in front of them, manage_automation lists, makes, changes, pauses and runs automations (scheduled Code sessions), manage_routine does the same for a crew mate's routines (what it does by itself on a schedule, in its own chat: what a crew mate asked for recurring work makes), and manage_teammate lists the team, adds a teammate the person asked for and changes one's role. Use these when the person asks, or when the work needs them; say what you did in your reply.";
 
 /** "every weekday at 9:00" as an automation's schedule (agents.ts AgentSchedule), from the tool's {days, time, every}. Null when none was given. */
 export function scheduleOf(raw: unknown, tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"): AgentSchedule | null {

@@ -695,8 +695,18 @@ export const PromptInput = ({
     [files, add, remove, clear, openFileDialog]
   );
 
+  // One send at a time: the words clear at once but files stay until it lands, so a second Enter or click while a big attachment
+  // turned into data sent the same files again as a message of their own (2026-12-16 polish pass). Let go when it settles, and
+  // after 10 s whatever happens, so the box can never stay stuck.
+  const sending = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const settled = () => {
+    if (sending.current) clearTimeout(sending.current);
+    sending.current = null;
+  };
   const handleSubmit: FormEventHandler<HTMLFormElement> = (event) => {
     event.preventDefault();
+    if (sending.current) return;
+    sending.current = setTimeout(settled, 10_000);
 
     const form = event.currentTarget;
     const text = usingProvider
@@ -745,20 +755,24 @@ export const PromptInput = ({
               })
               .catch(() => {
                 // Don't clear on error - user may want to retry
-              });
+              })
+              .finally(settled);
           } else {
             // Sync function completed without throwing, clear attachments
             clear();
             if (usingProvider) {
               controller.textInput.clear();
             }
+            settled();
           }
         } catch {
           // Don't clear on error - user may want to retry
+          settled();
         }
       })
       .catch(() => {
         // Don't clear on error - user may want to retry
+        settled();
       });
   };
 
@@ -811,6 +825,7 @@ export type PromptInputTextareaProps = ComponentProps<
 export const PromptInputTextarea = ({
   onChange,
   onKeyDown,
+  onPaste,
   className,
   placeholder = "What would you like to know?",
   ...props
@@ -826,7 +841,8 @@ export const PromptInputTextarea = ({
     onKeyDown?.(e);
     if (e.defaultPrevented) return;
     if (e.key === "Enter") {
-      if (isComposing || e.nativeEvent.isComposing) {
+      // 229: Safari ends the composition before its keydown, so only the key code says the Enter was the input method's.
+      if (isComposing || e.nativeEvent.isComposing || e.keyCode === 229) {
         return;
       }
       if (e.shiftKey) {
@@ -861,6 +877,9 @@ export const PromptInputTextarea = ({
   };
 
   const handlePaste: ClipboardEventHandler<HTMLTextAreaElement> = (event) => {
+    // The caller's handler first, and it can take the paste (a very large one becomes a file chip: paste-file.ts).
+    onPaste?.(event);
+    if (event.defaultPrevented) return;
     const items = event.clipboardData?.items;
 
     if (!items) {

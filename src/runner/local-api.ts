@@ -1,5 +1,5 @@
 import { packConversation, placeConversation } from "./carry-conversation.js";
-import { packWork, unpackWork } from "./move.js";
+import { packWork, receiveWork, unpackWork } from "./move.js";
 import { computerAllow, computerStatus, setComputerUse } from "./computer.js";
 import { cleanCrewRules, type CrewRules } from "../captain-prefs.js";
 import { accountEmail, readLimits } from "./limits.js";
@@ -34,7 +34,6 @@ import { findWork, shownFile, workKind, workType } from "../work-files.js";
 import { installSkill } from "./tool-commands.js";
 import { ideOp } from "./ide-ops.js";
 import { stackOp } from "./stack-pr.js";
-import { landOp } from "./land.js";
 import { releaseOp } from "./release.js";
 import { copyIn, duplicateSkill, readLibrary, readSkill, readSkillAt, readSkillFile, removeAt, removeSkill, saveSkill, writeFolders } from "./skill-library.js";
 import { listBackground, runningDirs, startBackground, stopBackground } from "./background.js";
@@ -46,13 +45,19 @@ import { fetchPreview, NOT_LISTENING, previewEnded, previewOptions, previewStatu
 import { iosInput, iosRun, iosScreen, iosStatus, iosStop, type IosInput } from "./ios.js";
 import { iosLiveUrl } from "./ios-live.js";
 import { readRules, writeRules, type RulesOp } from "./repo-rules.js";
+import { readActions, writeActions } from "./repo-actions.js";
 import { folderSetup, saveEnvironment } from "./environment.js";
+import { approvedSetups, listWorkspaces, makeWorkspace, patchWorkspace, proposeFor, revokeSetup, setupLog, workspaceAct, workspaceAt } from "./workspaces.js";
+import type { WorkspaceInfo } from "../workspace-model.js";
 import { cancelLogin, finishLogin, loginProgress, openInTerminal, pendingLogins, shellLine, startLogin } from "./terminal.js";
 import { accountDir, accountEnv, addAccount, afterRemoving, DEFAULT_ACCOUNT, getAccount, hasAccounts, isOut, listAccounts, preferredAccount, removeAccount, renameAccount, sameLoginAs, setPreferredAccount, type AccountTool } from "./accounts.js";
 import { browse, cloneRepo, defaultCloneRoot, describe, findByName, parseRepo, ghBin, githubRepos, issues, pullRequests, recentReposCached, teamPullRequests } from "./workspace.js";
 import { githubCancel, githubConnect, githubDisconnect, githubStatus } from "./github.js";
+import { gitlabConnect, gitlabDisconnect, gitlabHosts, gitlabStatus } from "./gitlab-auth.js";
 import { prOpen } from "./pr-ide.js";
 import { githubItem, localRepo, prAct, prDetail, prFiles, prReview, type DraftComment, type PrAction } from "./pr-actions.js";
+import { prCheckLog, prPanel } from "./pr-panel.js";
+import { changeLabel } from "../forge/remote.js";
 import { savedDirs, startDirs } from "./extra-dirs.js";
 import { readRepo } from "./repo-read.js";
 import { stopVscode, vscodeCancel, vscodeCommand, vscodeInstall, vscodeMarketplace, vscodeOpen, vscodeRemove, vscodeSetMarketplace, vscodeStart, vscodeStatus, vscodeTheme } from "./vscode.js";
@@ -133,6 +138,9 @@ export const HOST_METHODS = [
   // Work found for you, for Today (found-work.ts).
   "today.find",
   "pr.act",
+  // The Pull request panel's reads beyond the route (pr-panel.ts): the commit it is at, review threads, required checks, and a check's log.
+  "pr.panel",
+  "pr.log",
   "pr.ide",
   "pr.review",
   // A pull request's files with their diffs, for Code Review's guided tour and its Changes tab.
@@ -144,6 +152,10 @@ export const HOST_METHODS = [
   "github.cancel",
   "github.disconnect",
   "github.item",
+  // GitLab, per host (forge/gitlab.ts): which logins there are, a personal access token kept for one (never sent back), and taken out.
+  "gitlab.status",
+  "gitlab.connect",
+  "gitlab.disconnect",
   // A folder's GitHub repository's open issues and pull requests, for a new thread to start from (threads.tsx).
   "repo.items",
   "repo.local",
@@ -263,6 +275,14 @@ export const HOST_METHODS = [
   "dirs",
   "worktree.drop",
   "worktree.state",
+  // Spec 32 workspaces (runner/workspaces.ts): the records here, one's setup log, the person's say on its setup, the repos allowed.
+  "workspace.list",
+  "workspace.log",
+  "workspace.act",
+  "workspace.approved",
+  "workspace.revoke",
+  "workspace.propose",
+  "workspace.receive",
   // What Friday keeps on this computer, and keeping it from piling up (storage.ts).
   "storage.measure",
   "storage.tidy",
@@ -288,6 +308,9 @@ export const HOST_METHODS = [
   // A repo's rules, .friday/rules.md (repo-rules.ts): read for the chat's "Save as a rule" card, changed by it.
   "rules.read",
   "rules.write",
+  // A repo's shared actions, .friday/actions.json (repo-actions.ts): the project's buttons, made and edited from the session.
+  "actions.read",
+  "actions.write",
   // A repo's way of working (spec 26 item 3, repo-ways.ts): its commands, PR template, commit style and CODEOWNERS.
   "repo.ways",
   // Where a task's repo links and file paths are on this computer (project-hint.ts): the box's quiet project suggestion.
@@ -335,6 +358,8 @@ export type HostMethod = (typeof HOST_METHODS)[number];
 
 const str = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
 /** What git takes as a branch name (check-ref-format), and never something read as an option. */
+/** A thread's title that names nothing yet: its copy's branch is named for its tool instead (spec 32 section 3.2). */
+const GENERIC_TITLE = /^(untitled|new)( (session|thread|chat))?$/i;
 export const gitRefOk = (v: string): boolean => !!v && v.length <= 200 && !v.startsWith("-") && !/[\s~^:?*[\\\x00-\x1f\x7f]|\.\.|@\{|\/\/|\.lock(\/|$)|^\/|\/$|\.$|^@$|\/\./.test(v) && !v.startsWith(".");
 /** A list of absolute paths from the server, or null when it sent none. */
 const paths = (v: unknown): Set<string> | null => (Array.isArray(v) ? new Set(v.filter((x): x is string => typeof x === "string" && path.isAbsolute(x)).slice(0, 20_000).map((x) => path.resolve(x))) : null);
@@ -516,12 +541,11 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
     const d = at(p);
     if (!(await isDir(d)) && (await parkedLane(d))) await restoreLane(d);
   };
-  if (method.startsWith("ide.") || method === "tree" || method === "rules.read" || method === "rules.write" || method.startsWith("env.")) await wake(params.root ?? params.path ?? params.cwd);
+  if (method.startsWith("ide.") || method === "tree" || method === "rules.read" || method === "rules.write" || method.startsWith("actions.") || method.startsWith("env.")) await wake(params.root ?? params.path ?? params.cwd);
   if (method.startsWith("ide.")) return ideOp(method, params);
   // Stacked pull requests (src/stack-plan.ts): the card's preview and "Make the stack", and the IDE's Stack view (stack-pr.ts).
   if (method.startsWith("stack.")) return stackOp(method, params);
-  // Land it and Release (land-plan.ts, release-gates.ts): branches landed as one build, and a release checklist as gates.
-  if (method.startsWith("land.")) return landOp(method, params);
+  // Release (release-gates.ts): a release checklist as gates.
   if (method.startsWith("release.")) return releaseOp(method, params);
   // Security (spec 27, security/engine.ts): a copy to attack, the app started with test settings, the failing test run.
 
@@ -580,7 +604,7 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
     case "computerUse":
       return computerStatus();
     case "computerUse.set":
-      await setComputerUse(params.on === true);
+      await setComputerUse(params.on === true, typeof params.full === "boolean" ? params.full : undefined);
       return computerStatus();
     case "computerUse.allow":
       return computerAllow();
@@ -602,6 +626,9 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
       const p = at(params.path);
       // A parked lane, asked about by a session being opened (`parked`): there to come back, which its start does.
       if (params.parked !== undefined && !(await isDir(p)) && (await parkedLane(p))) return { path: p, parked: true };
+      // A workspace removed from its sheet (spec 32 section 9): made again from its branch, in the folder it had, for its thread to carry
+      // on in. Before, its next message waited on "Connecting" for a folder that never came back (the review walk).
+      if (params.parked !== undefined && str(params.copyOf, 600) && !(await isDir(p)) && (await restoreLane(p, at(params.copyOf)).catch(() => null))) return (patchWorkspace(p, { state: "ready" }), { path: p, parked: true });
       if (!(await isDir(p))) throw new Error(`There's no folder at ${p}.`);
       // Whether it has uncommitted work is four git processes, so only for whoever asks (`dirty`): every other look at a
       // folder (finding the session's code, the picker's recent folders) paid for it and never read it.
@@ -641,14 +668,21 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
         body: str(params.body, 8000),
         head: str(params.head, 64),
         id: str(params.id, 100),
+        thread: str(params.thread, 120),
+        link: str(params.link, 400),
+        reviewers: (Array.isArray(params.reviewers) ? params.reviewers : []).slice(0, 10).map((x) => str(x, 60)),
         comments: (Array.isArray(params.comments) ? params.comments : []).slice(0, 30).map((c: Record<string, unknown>) => ({ path: str(c?.path, 300), body: str(c?.body, 4000), ...(Number(c?.line) > 0 ? { line: Math.floor(Number(c.line)) } : {}) }) as DraftComment),
       });
       // What went out as the person, in the log of it (spec 26, item 12).
       const a = str(params.action, 30);
-      const kind = a === "merge" ? "merge" : a === "approve" ? "approve" : a === "draft_review" || a === "request_changes" ? "review" : null;
-      if (kind) await (await import("./eng-log.js")).logOut({ kind, what: `${done.note ?? a} ${str(params.url, 300).replace(/^https:\/\/github\.com\//, "").replace("/pull/", "#")}`.trim(), url: str(params.url, 300) });
+      const kind = a === "merge" ? "merge" : a === "approve" ? "approve" : a === "draft_review" || a === "request_changes" ? "review" : ["close", "reopen", "convert_draft", "delete_branch", "auto_merge", "queue", "revert"].includes(a) ? "pr" : a === "comment" ? "comment" : a === "reply_thread" ? "reply" : null;
+      if (kind) await (await import("./eng-log.js")).logOut({ kind, what: `${done.note ?? a} ${/\/-\/merge_requests\//.test(str(params.url, 300)) ? changeLabel(str(params.url, 300)) : str(params.url, 300).replace(/^https:\/\/github\.com\//, "").replace("/pull/", "#")}`.trim(), url: str(params.url, 300) });
       return done;
     }
+    case "pr.panel":
+      return prPanel({ url: str(params.url, 300), base: str(params.base, 200) });
+    case "pr.log":
+      return prCheckLog({ url: str(params.url, 300), link: str(params.link, 400), ...(Number(params.lines) > 0 ? { lines: Number(params.lines) } : {}) });
     case "pr.files":
       return prFiles({ url: str(params.url, 300) });
     case "pr.detail":
@@ -667,6 +701,12 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
       return githubStatus();
     case "github.disconnect":
       return githubDisconnect();
+    case "gitlab.status":
+      return params.host ? gitlabStatus(str(params.host, 260) || "gitlab.com") : { hosts: await gitlabHosts() };
+    case "gitlab.connect":
+      return gitlabConnect(str(params.host, 260), typeof params.token === "string" ? params.token : "");
+    case "gitlab.disconnect":
+      return gitlabDisconnect(str(params.host, 260));
     case "github.item":
       return githubItem({ url: str(params.url, 300) });
     case "repo.local":
@@ -1256,7 +1296,7 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
       // A lane's copy put away while idle (git.ts parkLane) made again on its branch before its tool starts, when someone opens its
       // session or asks it to go on (Arun, 2026-12-05: "we need to really optimize for storage and disk space"). Not for a quiet
       // start nobody asked for (the lanes brought back at launch): those stay parked until their session is opened (`restore`).
-      if (!noFolder && !params.worktree && (params.ifOffline !== true || params.restore === true) && !(await isDir(cwd))) await restoreLane(cwd, str(params.copyOf, 600) ? at(params.copyOf) : undefined);
+      if (!noFolder && !params.worktree && (params.ifOffline !== true || params.restore === true) && !(await isDir(cwd)) && (await restoreLane(cwd, str(params.copyOf, 600) ? at(params.copyOf) : undefined))) patchWorkspace(cwd, { state: "ready" });
       if (!(await isDir(cwd))) throw new Error(`There's no folder at ${cwd}.`);
       // Started in one of its own copies: not parked for a while, and a dependency folder made since it was cut linked in.
       if (!noFolder && !params.worktree) {
@@ -1271,6 +1311,8 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
       let followHere = "";
       // The copy's repository as it was made, and what its .worktreeinclude names, still to come (addWorktree).
       let made: Awaited<ReturnType<typeof addWorktree>> | null = null;
+      // The workspace record of the copy made for it (spec 32), sent to the session by its runner as it changes.
+      let workspace: WorkspaceInfo | null = null;
       // Where a separate copy came from, so its work can be brought back there (Apply).
       // Started again in a copy it already has (Reconnect, or a new mode or model from the page): said by the page, since the
       // copy can't say what it was cut from, and without it Apply went away for that agent.
@@ -1285,6 +1327,17 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
           if (d.startsWith(path.join(homedir(), "Friday", "teammates") + path.sep) && !(await isDir(d))) await mkdir(d, { recursive: true });
         }
       const dirs = await startDirs(params.dirs, copyOf || cwd, at);
+      // Sent here from another of your computers with its unpushed work as a bundle (spec 32 phase 5): unpacked into a workspace of
+      // its own in this computer's clone, on a branch named for the thread. Nothing had to be pushed.
+      const sent = params.bundle && typeof params.bundle === "object" ? (params.bundle as Record<string, unknown>) : null;
+      if (sent && params.worktree) {
+        const u = await unpackWork(cwd, { bundle: typeof sent.bundle === "string" ? sent.bundle : "", ref: str(sent.ref, 80), head: str(sent.head, 64), snapshot: str(sent.snapshot, 64), branch: str(sent.branch, 200), remote: str(sent.remote, 400) }, str(params.newLane, 40) || str(params.copyName, 40) || "agent", { ...(str(params.title, 120) && !GENERIC_TITLE.test(str(params.title, 120).trim()) ? { title: str(params.title, 120) } : {}) });
+        copyOf = cwd;
+        cwd = u.path;
+        raceBranch = u.branch;
+        workspace = workspaceAt(u.path);
+        delete params.worktree;
+      }
       if (params.worktree) {
         // A folder never put in git is made a repository first, on this computer only (startRepo): a copy is a git worktree.
         if (!(await repoInfo(cwd))) await startRepo(cwd, { name: ctx.user.name });
@@ -1314,9 +1367,12 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
           // The name is taken (a start that failed left it, or the same words were sent twice): this one's own id on the end, so
           // the retry starts. It failed for good on "a branch named X already exists" (the 2026-12-10 sweep).
           if (on?.base && (await branchHere(cwd, on.branch))) on.branch = `${on.branch}-${randomUUID().slice(0, 4)}`;
-          const w = await addWorktree(cwd, params.worktree === "lane" ? str(params.newLane, 40) || str(params.copyName, 40) || "agent" : undefined, params.carry === true, on).catch((e: Error) => {
-            throw new Error(on ? `Couldn't make a separate copy on ${on.branch}: ${e.message}` : `Couldn't make a separate copy to race in: ${e.message}`);
+          // Spec 32: every copy is a workspace, made by one function and named for the thread's title (runner/workspaces.ts).
+          const sb = params.sandbox && typeof params.sandbox === "object" ? { network: (params.sandbox as { network?: unknown }).network !== false } : undefined;
+          const { made: w, ws } = await makeWorkspace({ cwd, name: params.worktree === "lane" ? str(params.newLane, 40) || str(params.copyName, 40) || "agent" : str(params.newLane, 40) || undefined, ...(str(params.title, 120) && !GENERIC_TITLE.test(str(params.title, 120).trim()) ? { title: str(params.title, 120) } : params.worktree !== "lane" && str(params.newLane, 40) ? { title: str(params.newLane, 40) } : {}), carry: params.carry === true, ...(on ? { on } : {}), ...(sb ? { boxed: sb } : {}), ...(str(params.forMachine, 60) ? { kind: "machine" as const, machine: str(params.forMachine, 60) } : {}) }).catch((e: Error) => {
+            throw new Error(on ? `Couldn't make the worktree on ${on.branch}: ${e.message}` : `Couldn't make the worktree: ${e.message}`);
           });
+          workspace = ws;
           cwd = w.path;
           // Made by Friday on this computer, so its clean-up may put it away once no session here names it (storage.ts); a linked
           // Friday's runner shares the folder, and its copies are its own.
@@ -1344,6 +1400,11 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
         ...(params.share === true && !params.worktree ? { share: true } : {}),
         ...(dirs.length ? { dirs } : {}),
         ...(made ? { repo: made.repo, ...(made.include ? { include: made.include } : {}) } : {}),
+        // Its workspace: made now, or one it already has (a lane started again in its copy, a restart).
+        ...((): { workspace?: WorkspaceInfo } => {
+          const w = workspace ?? (params.worktree ? null : workspaceAt(cwd));
+          return w ? { workspace: w } : {};
+        })(),
         // Auto when none is said: what every agent starts in (Arun, 2026-10-18).
         mode: (["plan", "edits", "full"].includes(String(params.mode)) ? params.mode : "full") as EngineMode,
         // Chosen automatically for the host's own work: what was picked by hand, which everyone else's turns are held to.
@@ -1420,7 +1481,8 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
       // A spare copy of the folder, made in the background now the lane is there, for whoever brings a second tool to it.
       if (!params.worktree && !scratch) void primeSpares(cwd);
       // The folder's setup command, when it is set to run whenever an agent starts here (Environment): left running, in Tasks.
-      if (!scratch) {
+      // A new workspace runs it after the repo's shared setup instead (runner/workspaces.ts runSetup), as its personal layer.
+      if (!scratch && !workspace) {
         const { setup, autoSetup } = folderSetup(cwd);
         if (autoSetup) void startBackground(cwd, setup).catch((e: Error) => ctx.log?.(`[${sid}] setup didn't start: ${e.message}`));
       }
@@ -1587,6 +1649,10 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
     }
     case "rules.write":
       return writeRules(at(params.cwd), params.op as RulesOp);
+    case "actions.read":
+      return readActions(at(params.cwd));
+    case "actions.write":
+      return writeActions(at(params.cwd), params.text);
     case "ios.status":
       return { ios: await iosStatus(at(params.cwd)) };
     case "ios.run":
@@ -1612,6 +1678,31 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
       return iosInput(str(params.udid, 60), (params.input ?? {}) as IosInput);
     case "worktree.drop":
       return { dropped: await dropWorktree(str(params.path, 600), params.force !== false) };
+    case "workspace.list":
+      return { workspaces: listWorkspaces() };
+    case "workspace.log":
+      return { workspace: workspaceAt(at(params.path)), log: setupLog(at(params.path)) };
+    case "workspace.act": {
+      const act = String(params.act);
+      if (!["approve", "retry", "skip", "stop"].includes(act)) throw new Error("Unknown workspace action.");
+      // Runs in the background: the record says each step to the lane's runner, which tells the session.
+      const p = workspaceAct(at(params.path), act as "approve" | "retry" | "skip" | "stop", str(params.sid, 60) || undefined);
+      if (act === "skip" || act === "stop") return { workspace: await p };
+      void p.catch((e: Error) => ctx.log?.(`[workspace] ${act}: ${e.message}`));
+      await new Promise((r) => setTimeout(r, 50));
+      return { workspace: workspaceAt(at(params.path)) };
+    }
+    case "workspace.approved":
+      return { approved: approvedSetups() };
+    case "workspace.revoke":
+      return { revoked: revokeSetup(at(params.repo)) };
+    case "workspace.propose":
+      return { block: await proposeFor(at(params.path)) };
+    case "workspace.receive": {
+      // A thread's work brought back from the computer it ran on (spec 32 section 7): into this folder's repo as its branch.
+      const pk = (params.packed ?? {}) as Record<string, unknown>;
+      return await receiveWork(at(params.cwd), { bundle: typeof pk.bundle === "string" ? pk.bundle : "", ref: str(pk.ref, 80), head: str(pk.head, 64), snapshot: str(pk.snapshot, 64) }, str(params.branch, 200), str(params.from, 60));
+    }
     case "storage.measure":
       return await measure(paths(params.referenced), working(ctx));
     case "storage.tidy":

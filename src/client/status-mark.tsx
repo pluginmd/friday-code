@@ -8,6 +8,7 @@ import "./status-mark.css";
  * a filled disc means it is.
  *
  * - working: a --live comet turning once a second round a faint --live track; every working mark turns on one clock.
+ * - checking: a --live ring with a slowly breathing tick inside: its work is being checked (its tests run), not yet done.
  * - needs: a plain ring in --amber-mark, empty inside. Amber only ever means "you".
  * - done: a --green disc with a white tick; quiet (seen already) mutes the disc.
  * - failed: a --red disc with a white ×.
@@ -18,9 +19,9 @@ import "./status-mark.css";
  * more is md; smaller is sm. Spinners are the same comet (the kit's Spinner, components/affect/spinner.tsx); a count is the kit's
  * Badge count; a chip with words is the kit's Badge.
  */
-export type Mark = "working" | "needs" | "done" | "failed" | "queued" | "skipped";
+export type Mark = "working" | "checking" | "needs" | "done" | "failed" | "queued" | "skipped";
 
-const WORD: Record<Mark, string> = { working: "Working", needs: "Needs you", done: "Done", failed: "Failed", queued: "Waiting", skipped: "Skipped" };
+const WORD: Record<Mark, string> = { working: "Working", checking: "Checking", needs: "Needs you", done: "Done", failed: "Failed", queued: "Waiting", skipped: "Skipped" };
 
 /** Where the shared one-second turn is now, as an animation delay: a mark that comes back starts where the others are. */
 export const spinPhase = (): string => `${-Math.round((typeof performance !== "undefined" ? performance.now() : 0) % 1000)}ms`;
@@ -47,7 +48,7 @@ export function StatusMark({ state, size = "md", label, title, quiet = false, cl
       {...(state === "working" ? { style: { "--sr-phase": phase.current } as CSSProperties } : {})}
       {...(name ? { role: "img", "aria-label": name } : { "aria-hidden": true })}
     >
-      {state === "done" && (
+      {(state === "done" || state === "checking") && (
         <svg viewBox="0 0 14 14" aria-hidden="true">
           <path d="M4.3 7.3l1.8 1.8 3.7-4" />
         </svg>

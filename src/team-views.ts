@@ -5,6 +5,7 @@ import { roomNews, runsIn, usageOf, type LaneRun } from "./team-away.js";
 import { NEW_THREAD, quietCheckIns, threadTitle, type MateRun, type Teammate, type TeammateView } from "./teammates.js";
 import { briefProof, runProof } from "./team-proof.js";
 import { ENGINE_NAMES, MAIN_LANE, type SessionEvent } from "./types.js";
+import { saysNoUpdate } from "./teammate-checkins.js";
 
 /**
  * How a crew stands, as the app shows it: each teammate's status, line, queue, hold and usage across everywhere it works, each
@@ -105,7 +106,7 @@ export class TeamLooks {
         const run = lane === MAIN_LANE ? p.state.run : p.state.laneRuns[lane];
         lastAt = Math.max(lastAt, p.state.heardAt?.[lane] ?? 0, run?.sinceAt ?? 0);
         // Offline keeps why (its tool not running, the computer it is on), which the first place said (2026-10-28 QA: a bare "Offline").
-        const line = status === "offline" ? (a?.status === "offline" ? a.line : "Offline · their coding tool isn't running") : (a?.line ?? "");
+        const line = status === "offline" ? (a?.status === "offline" ? a.line : "Offline · their coding tool isn't running") : (saysNoUpdate(a?.line ?? "") ? "" : (a?.line ?? "")); // A routine's quiet "NO_UPDATE" is no line (Arun's screenshot, 2026-12-12).
         if (RANK[status] > RANK[best.status] || (status === "offline" && !best.line)) best = { status, line };
       }
       const problem = problems.get(t.id);
@@ -118,7 +119,19 @@ export class TeamLooks {
       const from = home?.state?.cleared?.[home.lanes[t.id]!] ?? 0;
       const first = home?.events.find((e) => e.seq > from && (e.lane ?? MAIN_LANE) === home.lanes[t.id] && e.body.type === "instruction" && e.actor.kind === "human" && !e.body.approval && !e.body.text.startsWith("[") && e.body.text.trim());
       const homeTitle = first && first.body.type === "instruction" ? threadTitle(first.body.text) : "";
-      const more = { ...(lastAt ? { lastAt } : {}), ...(homeTitle ? { homeTitle } : {}), ...(halted ? { halted: true as const } : {}), mode: t.mode ?? ("full" as const), held: read.some((p) => !!p.lanes[t.id] && p.held.has(p.lanes[t.id]!)), usage: { today: usageFor(t.id, midnight), week: usageFor(t.id, week) } };
+      // Its last words in its own chat: a reply, or a note it wrote first (mate-initiative.ts), for its row in the sidebar.
+      let saidWords: { text: string; at: number } | null = null;
+      if (home) {
+        const lane = home.lanes[t.id]!;
+        for (let i = home.events.length - 1; i >= 0 && !saidWords; i--) {
+          const e = home.events[i]!;
+          if (e.seq <= from || (e.lane ?? MAIN_LANE) !== lane) continue;
+          const b = e.body;
+          if (b.type === "mate.note" && !b.held && !b.why && b.text.trim()) saidWords = { text: b.text, at: e.ts };
+          else if (b.type === "agent.message" && b.text.trim() && !saysNoUpdate(b.text)) saidWords = { text: b.text, at: e.ts };
+        }
+      }
+      const more = { ...(saidWords ? { said: saidWords.text.replace(/\s+/g, " ").trim().slice(0, 200), saidAt: saidWords.at } : {}), ...(lastAt ? { lastAt } : {}), ...(homeTitle ? { homeTitle } : {}), ...(halted ? { halted: true as const } : {}), mode: t.mode ?? ("full" as const), held: read.some((p) => !!p.lanes[t.id] && p.held.has(p.lanes[t.id]!)), usage: { today: usageFor(t.id, midnight), week: usageFor(t.id, week) } };
       // Mid-turn it is working whatever a ping says; otherwise a model that can't run leaves it offline, and says why.
       if (problem) return { ...t, ...(best.status === "working" ? best : { status: "offline" as const, line: problem }), queued, problem, ...more };
       return { ...t, ...best, queued, ...more };

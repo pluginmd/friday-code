@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
-import { CircleAlertIcon, ClockIcon, PlusIcon } from "lucide-react";
+import { CircleAlertIcon, CirclePauseIcon, ClockIcon, MoonIcon, PlusIcon } from "lucide-react";
 import { ENGINE_NAMES } from "../types.js";
 import type { Attention } from "../attention.js";
 import type { TeamBrief } from "../types.js";
@@ -19,6 +19,7 @@ import { plainRisk } from "../plain-risk.js";
 import { mateItems } from "./mate-menu.js";
 import { MenuButton, Segmented, SkeletonRows, useConfirm } from "./ui.js";
 import { useNow } from "./presence.js";
+import { AwaySwitch } from "./TeamControls.js";
 import { CrewAway, CrewHomeChip, LoginAsk, useCrewHome } from "./always-on.js";
 import "./agents-page.css";
 
@@ -32,6 +33,9 @@ const VIEW_KEY = "friday.agents.view";
  * Oh My Hermes). What needs you first, answered right there and stepped through with ⌘J; then the crew, one row each with its
  * role and what it is doing now; the rooms; and what finished today. It replaces opening straight into the Crew room.
  */
+/** A line said as a toast: this page has no notify of its own. */
+const say = (m: string) => void import("@/components/affect-pro/toaster").then((k) => k.toast(m));
+
 export default function AgentsPage({ identity, onOpen, needs = [] }: { identity: Identity; onOpen: (r: RecentSession) => void; /** What waits on you (Attention.tsx), the crew's own shown here. */ needs?: Attention[] }) {
   const t = useTeam(identity);
   // Where the crew lives (spec 24): on this computer, or moved to an always-on one, where it runs instead.
@@ -121,7 +125,16 @@ export default function AgentsPage({ identity, onOpen, needs = [] }: { identity:
           />
         )}
         <span className="ap-head-acts">
-          {/* No Away here (Arun, 2026-11-15: "get rid of the away until morning stuff on this page"): it is a room's, in its profile. */}
+          {/* Away is turned on here as a button, not the card that was taken off this page (Arun, 2026-11-15: "get rid of the away until morning stuff on this page"): it had no way in from the app (crew audit J-001). */}
+          <AwaySwitch
+            identity={identity}
+            notify={say}
+            button={({ away, paused }) => (
+              <Button variant="secondary" aria-label={away ? `Away until ${away}: open to come back` : paused ? "The crew is paused: open to resume" : "Step away: the crew carries on without you"} icon={paused && !away ? <CirclePauseIcon /> : <MoonIcon />}>
+                {away ? `Away until ${away}` : paused ? "Paused" : "Step away"}
+              </Button>
+            )}
+          />
           <Button variant="secondary" icon={<PlusIcon />} onClick={newTeammate}>
             New agent
           </Button>

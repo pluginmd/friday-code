@@ -569,7 +569,7 @@ export function treeHeadline(where: { cwd: string; branch?: string } | null, pat
  */
 /** The file viewer, the Files panel's own: a file tab in a tab group shows it too, read only (TabGroups.tsx, 2026-12-05). */
 export function FileView({
-  path,
+  path: asked,
   change,
   state,
   sid,
@@ -598,6 +598,10 @@ export function FileView({
   draft?: string;
   onDraft: (text: string | undefined) => void;
 }) {
+  // A file named by the end of its path ("merge-settle.ts" in an agent's message) opens where it is, src/merge-settle.ts, and saves
+  // there too: the machine says where when there's no file at the path asked (repo-read.ts locate; Arun, 2026-12-16).
+  const [found, setFound] = useState<{ of: string; at: string } | null>(null);
+  const path = found?.of === asked ? found.at : asked;
   const [text, setText] = useState<string | null>(null);
   const [err, setErr] = useState("");
   /** Bumped by Try again on a file that couldn't be read. */
@@ -615,9 +619,9 @@ export function FileView({
   const changed = fetched.files[0] ?? change?.file;
 
   // Another file starts fresh. Said while drawing: an effect would also run each time a kept Tree is shown again.
-  const [viewOf, setViewOf] = useState(path);
-  if (viewOf !== path) {
-    setViewOf(path);
+  const [viewOf, setViewOf] = useState(asked);
+  if (viewOf !== asked) {
+    setViewOf(asked);
     setEditing(true);
     setText(null);
     setErr("");
@@ -628,21 +632,30 @@ export function FileView({
     if ((change && !editing) || picture) return;
     let live = true;
     type Read = { output?: string; error?: string };
-    const readIn = (l: string | undefined) =>
-      fetch(`/api/sessions/${encodeURIComponent(sid)}/repo?op=read${viewer ? "" : "&raw=1"}&path=${encodeURIComponent(path)}&invite=${encodeURIComponent(invite)}${l ? `&lane=${encodeURIComponent(l)}` : ""}`).then((r) => r.json() as Promise<Read>);
+    const readIn = (p: string, l: string | undefined) =>
+      fetch(`/api/sessions/${encodeURIComponent(sid)}/repo?op=read${viewer ? "" : "&raw=1"}&path=${encodeURIComponent(p)}&invite=${encodeURIComponent(invite)}${l ? `&lane=${encodeURIComponent(l)}` : ""}`).then((r) => r.json() as Promise<Read>);
     // Where the file is: the agent that changed it first, then the one this panel shows, then every other agent here. In a crew
     // room each crew mate works in a copy of its own, so a file Kit made isn't in Nova's (Arun, 2026-11-13: "i cannot see the
     // files too... make sure everything is viewable in the side panel for the crew rooms").
     const lanes = [...new Set([change?.lane, lane, ...Object.keys(state.engines)])];
     const missing = (r: Read) => /^There's no file at /.test(r.error ?? r.output ?? "");
-    const find = async (): Promise<Read> => {
+    const findAt = async (p: string): Promise<Read> => {
       let first: Read | null = null;
       for (const l of lanes) {
-        const r = await readIn(l).catch((e: Error) => ({ error: e.message }) as Read);
+        const r = await readIn(p, l).catch((e: Error) => ({ error: e.message }) as Read);
         if (!missing(r)) return r;
         first ??= r;
       }
-      return first ?? { error: `There's no file at ${path}.` };
+      return first ?? { error: `There's no file at ${p}.` };
+    };
+    const find = async (): Promise<Read> => {
+      const r = await findAt(asked);
+      const at = missing(r) ? whereItIs(r.error ?? r.output ?? "") : null;
+      if (!at) return r;
+      const there = await findAt(at);
+      if (missing(there)) return r;
+      if (live) setFound({ of: asked, at });
+      return there;
     };
     find()
       .then((r) => live && (r.error ? setErr(r.error) : setText(viewer ? unnumbered(r.output ?? "") : (r.output ?? ""))))
@@ -650,7 +663,7 @@ export function FileView({
     return () => {
       live = false;
     };
-  }, [path, editing, !!change, sid, invite, tries]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [asked, editing, !!change, sid, invite, tries]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const dirty = draft !== undefined && draft !== text;
   const save = async () => {
@@ -822,6 +835,11 @@ function TreeEmpty({ icon, title, line }: { icon: IconName; title: string; line:
       <p className="tree-empty-line">{line}</p>
     </div>
   );
+}
+
+/** Where the machine says a file is when there's none at the path asked (repo-read.ts read: "…; it is at src/x.ts."). */
+export function whereItIs(said: string): string | null {
+  return /^There's no file at .*?; it is at (.+?)\.(?: \(Also: .*)?$/s.exec(said.trim())?.[1] ?? null;
 }
 
 /** "(no files)" and the trailing note are prose, not paths. */

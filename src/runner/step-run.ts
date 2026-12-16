@@ -107,6 +107,19 @@ export function runStep(cwd: string, line: string, env: Record<string, string> =
         clearTimeout(timer);
         resolve({ code: code ?? (signal ? 1 : 0), out: tail.slice(-TAIL), ms: Date.now() - t0, stopped });
       });
+      // Its command over, the step is: a server it started in the background (`npm start &`) still held its output, so "close"
+      // waited for the 45-minute limit, or for good when that server had left the group stopTree ends. A moment for the last of
+      // the output, then the result, and the pipes let go.
+      child.on("exit", (code, signal) => {
+        const grace = setTimeout(() => {
+          clearTimeout(timer);
+          child?.stdout?.destroy();
+          child?.stderr?.destroy();
+          resolve({ code: code ?? (signal ? 1 : 0), out: tail.slice(-TAIL), ms: Date.now() - t0, stopped });
+        }, 2000);
+        grace.unref();
+        child?.once("close", () => clearTimeout(grace));
+      });
     });
   })();
   return {

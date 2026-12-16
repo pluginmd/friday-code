@@ -1,3 +1,4 @@
+import type { CheckingNow } from "../checking-words.js";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { teamAttention, teamDoneTitle, useTeam } from "./Teammates.js";
 import { onPushed, pushLive } from "./app-push.js";
@@ -45,6 +46,47 @@ const toCorner = VIEW === "beside" ? besideBridge() : undefined;
  *  on) leaves the badge and the list within a few seconds rather than a quarter of a minute (Arun, 2026-10-20). */
 const WAITING_MS = 4_000;
 
+/** As read: whether two answers for one row say the same. */
+const sameJson = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b);
+
+/**
+ * The new map, with each entry that reads as before kept as the very same object, and the map itself kept when nothing changed: the
+ * sidebar's rows compare by identity, and a fresh Map of fresh objects every poll redrew every row (and the app) every 2 seconds
+ * while an agent worked. `like` says when two entries are the same enough.
+ */
+function settle<V>(was: Map<string, V>, next: Map<string, V>, like: (a: V, b: V) => boolean = sameJson): Map<string, V> {
+  let same = was.size === next.size;
+  const out = new Map<string, V>();
+  for (const [k, v] of next) {
+    const old = was.get(k);
+    if (old !== undefined && like(old, v)) out.set(k, old);
+    else {
+      out.set(k, v);
+      same = false;
+    }
+  }
+  return same ? was : out;
+}
+
+/** A working session heard from again a few seconds later is the same row: its "no update in 14m" counts minutes. */
+const sameWork = (a: Working, b: Working) => sameJson({ ...a, heardAt: 0 }, { ...b, heardAt: 0 }) && Math.abs((a.heardAt ?? 0) - (b.heardAt ?? 0)) < 30_000;
+
+/** The list again, each item that reads as before the same object, and the list itself when none changed. */
+function settleList<T>(was: T[], next: T[], key: (t: T) => string): T[] {
+  const old = new Map(was.map((t) => [key(t), t]));
+  let same = was.length === next.length;
+  const out = next.map((t, i) => {
+    const o = old.get(key(t));
+    if (o !== undefined && sameJson(o, t)) {
+      if (was[i] !== o) same = false;
+      return o;
+    }
+    same = false;
+    return t;
+  });
+  return same ? was : out;
+}
+
 const WHY: Record<Attention["kind"], string> = { approval: "Wants your OK", question: "Waiting on your answer", ask: "Waiting on your answer", decision: "Waiting on your decision", control: "Waiting for the wheel", handover: "Handed to you", stopped: "Stopped", mention: "Mentioned you" };
 
 export interface AttentionState {
@@ -52,6 +94,8 @@ export interface AttentionState {
   items: Attention[];
   /** Sessions with a run going right now, by sid. */
   working: Map<string, Working>;
+  /** Sessions whose work is being checked now, their turn over (checking-now.ts): Checking, with when it began. */
+  checking: Map<string, CheckingNow>;
   /** The last thing asked in each session, for the line under its title. */
   previews: Map<string, Preview>;
   /** Each session's agents and where each stands, for its row (attention.ts crewOf). */
@@ -108,6 +152,7 @@ export function useAttention(identity: Identity, recents: RecentSession[], withS
   const [summaries, setSummaries] = useState<Map<string, SessionSummary>>(new Map());
   const [items, setItems] = useState<Attention[]>([]);
   const [working, setWorking] = useState<Map<string, Working>>(new Map());
+  const [checking, setChecking] = useState<Map<string, CheckingNow>>(new Map());
   const [previews, setPreviews] = useState<Map<string, Preview>>(new Map());
   const [crews, setCrews] = useState<Map<string, Crew>>(new Map());
   const [prs, setPrs] = useState<Map<string, SessionPr>>(new Map());
@@ -166,7 +211,7 @@ export function useAttention(identity: Identity, recents: RecentSession[], withS
     let live = true;
 
     const ask = async () => {
-      const got = await api<{ items: Attention[]; needs?: NeedMark[]; off?: string[]; working?: Working[]; previews?: Preview[]; crews?: Crew[]; prs?: SessionPr[]; facts?: RowFacts[]; overlaps?: Record<string, Overlap[]>; summaries?: SessionSummary[]; gone?: string[]; unread?: string[]; since?: Record<string, number> }>(identity, "/api/attention", {
+      const got = await api<{ items: Attention[]; needs?: NeedMark[]; off?: string[]; working?: Working[]; checking?: ({ sid: string } & CheckingNow)[]; previews?: Preview[]; crews?: Crew[]; prs?: SessionPr[]; facts?: RowFacts[]; overlaps?: Record<string, Overlap[]>; summaries?: SessionSummary[]; gone?: string[]; unread?: string[]; since?: Record<string, number> }>(identity, "/api/attention", {
         method: "POST",
         body: JSON.stringify({ sids: sids.split(","), ...(withSummaries ? { summaries: true } : {}) }),
       }).catch(() => null);
@@ -175,18 +220,24 @@ export function useAttention(identity: Identity, recents: RecentSession[], withS
       const text = JSON.stringify(got);
       if (text === lastText.current) return;
       lastText.current = text;
-      setItems(got.items);
+      setItems((was) => settleList(was, got.items, (it) => `${it.sid}:${it.seq}`));
       heldLive.current = { waits: new Set(got.items.map((it) => `${it.sid}:${it.seq}`)), working: new Set((got.working ?? []).map((w) => w.sid)) };
-      setWorking(new Map((got.working ?? []).map((w) => [w.sid, w])));
-      setPreviews(new Map((got.previews ?? []).map((p) => [p.sid, p])));
-      setCrews(new Map((got.crews ?? []).map((c) => [c.sid, c])));
-      setPrs(new Map((got.prs ?? []).map((x) => [x.sid, x])));
-      setFacts(new Map((got.facts ?? []).map((x) => [x.sid, x])));
-      setOverlaps(new Map(Object.entries(got.overlaps ?? {})));
-      setSummaries(new Map((got.summaries ?? []).map((s) => [s.sid, s])));
-      setSince(new Map(Object.entries(got.since ?? {})));
+      setWorking((was) => settle(was, new Map((got.working ?? []).map((w) => [w.sid, w])), sameWork));
+      setChecking((was) => {
+        const next = new Map((got.checking ?? []).map(({ sid, ...c }) => [sid, c] as const));
+        // Kept as it was when nothing changed, so rows don't redraw every poll.
+        return next.size === was.size && [...next].every(([k, c]) => was.get(k)?.since === c.since && was.get(k)?.by === c.by) ? was : next;
+      });
+      setPreviews((was) => settle(was, new Map((got.previews ?? []).map((p) => [p.sid, p]))));
+      setCrews((was) => settle(was, new Map((got.crews ?? []).map((c) => [c.sid, c]))));
+      setPrs((was) => settle(was, new Map((got.prs ?? []).map((x) => [x.sid, x]))));
+      setFacts((was) => settle(was, new Map((got.facts ?? []).map((x) => [x.sid, x]))));
+      setOverlaps((was) => settle(was, new Map(Object.entries(got.overlaps ?? {}))));
+      setSummaries((was) => settle(was, new Map((got.summaries ?? []).map((s) => [s.sid, s]))));
+      setSince((was) => settle(was, new Map(Object.entries(got.since ?? {})), (a, b) => a === b));
       if (got.needs) {
-        setMarks({ needs: got.needs, off: got.off ?? [] });
+        const m = { needs: got.needs, off: got.off ?? [] };
+        setMarks((was) => (was && sameJson(was, m) ? was : m));
         // Changed since the last read: the Needs you page, if open, reads its list again now.
         const key = waitingKey(got.needs);
         if (lastNeeds.current !== null && key !== lastNeeds.current) dispatchEvent(new Event(NEEDS_CHANGED));
@@ -195,7 +246,7 @@ export function useAttention(identity: Identity, recents: RecentSession[], withS
       // What finished since you last looked, on any device: the unread marks (unread.ts).
       // (Code chats have no row in Agents to show or clear a mark, so none is kept for them.)
       if (got.unread) setServerUnread(got.unread.filter((sid) => !codeChatOf(sid)));
-      if (got.gone?.length) setGone(got.gone);
+      if (got.gone?.length) setGone((was) => (sameJson(was, got.gone) ? was : got.gone!));
       setLoaded(true);
 
       // Nothing on the first answer: everything waiting when the app opens has
@@ -306,8 +357,8 @@ export function useAttention(identity: Identity, recents: RecentSession[], withS
   // threads' context and every pane under it each time the sidebar folded or opened (Arun, 2026-12-06: "the whole app is laggy
   // when i close and open the side bar").
   return useMemo(
-    () => ({ items: shown, working, previews, crews, prs, facts, overlaps, summaries, since, loaded, gone, needs, needSids, off }),
-    [shown, working, previews, crews, prs, facts, overlaps, summaries, since, loaded, gone, needs, needSids, off],
+    () => ({ items: shown, working, checking, previews, crews, prs, facts, overlaps, summaries, since, loaded, gone, needs, needSids, off }),
+    [shown, working, checking, previews, crews, prs, facts, overlaps, summaries, since, loaded, gone, needs, needSids, off],
   );
 }
 

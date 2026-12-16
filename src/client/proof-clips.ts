@@ -20,7 +20,7 @@ export interface ProofClips {
   before: boolean;
   phone: boolean;
   pr: boolean;
-  /** Friday checks every finished run that changed files by itself (verdict.ts): on until turned off (Arun, 2026-12-02). */
+  /** Friday checks every finished run that changed files by itself (verdict.ts): off until turned on (Arun, 2026-12-15: one big check when bringing everything in). */
   verify: boolean;
   /** Who reviews a checked run (verdict.ts): "auto" (a different tool than the one that did it), a tool by name, or "off". */
   review: string;
@@ -33,7 +33,7 @@ export interface ProofClips {
 }
 
 /** Off until turned on (Arun, 2026-11-25: "make the proofs off by default"), and only ever in the IDE's chats. */
-export const PROOF_CLIPS_DEFAULT: ProofClips = { on: false, auto: false, before: false, phone: false, pr: true, verify: true, review: "off", walks: true, walkPhone: true, record: "offer" };
+export const PROOF_CLIPS_DEFAULT: ProofClips = { on: false, auto: false, before: false, phone: false, pr: true, verify: false, review: "off", walks: true, walkPhone: true, record: "offer" };
 
 let current: ProofClips | null = null;
 const listeners = new Set<(p: ProofClips) => void>();
