@@ -217,6 +217,16 @@ test("an issue in a team with no folder yet asks which project, keeps the answer
   const read = await new LinearApi(async () => "tok-1").prompts("ls-3", "1970-01-01T00:00:00.000Z");
   assert.deepEqual(read.map((a) => a.content.type), read.map(() => "prompt"), "only what people said, though the session holds Friday's own lines too");
   assert.ok(said(s3).some((a) => a.content.type !== "prompt"), "(it does)");
+
+  // Friday restarted with the thread idle and all the way back first, and only then a reply: its tool is started again for it.
+  // Bringing lanes back as the computer links only takes those with work waiting, so the reply once waited for good (Mac CI, 2026-12-17).
+  await again.close();
+  const third = await startLocal({ home, port: 0 });
+  t.after(() => third.close());
+  await third.restored;
+  await new Promise((r) => setTimeout(r, 3000));
+  prompt(s3, "after it was back: MARKER-after");
+  await until(() => said(s3).some((a) => a.content.type === "response" && /Got MARKER-after/.test(a.content.body ?? "")), "the reply made once Friday was back");
   assert.equal(said(s3).filter((a) => a.content.type === "response" && /Got MARKER-three/.test(a.content.body ?? "")).length, 1, "and the first ask isn't run again");
 });
 

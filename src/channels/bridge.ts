@@ -112,6 +112,11 @@ export interface BridgeDeps {
   readyTools?(ownerId: string): Promise<EngineTool[]>;
   /** A racer let go (a race's Keep): its run stopped, its lane gone and its copy deleted. */
   dropLane?(sid: string, lane: string): Promise<void>;
+  /**
+   * The thread looked over before a word from the side goes to it, as opening it in a page does (EngineHub.reap): a lane a closed
+   * Friday's tool left is said gone, so the word starts its tool again rather than waiting for one that isn't coming back.
+   */
+  reap?(sid: string): Promise<void>;
 }
 
 const KEY = (prefix: string) => ({
@@ -313,6 +318,9 @@ export class ChannelBridge {
   async say(sid: string, text: string, by: { id: string; name: string; me: boolean }): Promise<CommandResult> {
     const link = await this.link(sid);
     if (!link) return { ok: false, error: "That thread isn't linked." };
+    // An idle thread a restart didn't bring back can still read its old tool as there (its leaving was written after the last save,
+    // 2026-12-17: a Linear reply made while Friday was closed waited for it for good). Looked over first, as a page opening it does.
+    await this.d.reap?.(sid).catch(() => {});
     const me = await this.d.me();
     const via = SIDE_NAME[link.side];
     if (!by.me) {
@@ -327,7 +335,23 @@ export class ChannelBridge {
       const no = /^\s*(n|no|nope|deny|denied|don'?t|stop)\b/i.test(text);
       if (yes || no) return this.d.handle(sid, { id: me.id, name: me.name, via }, { type: "approval.answer", id: ask.id, approve: yes, lane: link.lane });
     }
-    return this.d.handle(sid, { id: me.id, name: me.name, via }, { type: "instruct", text, lane: link.lane });
+    const r = await this.d.handle(sid, { id: me.id, name: me.name, via }, { type: "instruct", text, lane: link.lane });
+    if (r.ok) await this.wake(sid, link.lane, me);
+    return r;
+  }
+
+  /**
+   * A lane whose tool is gone (Friday restarted with it idle) started again, so a word from the side is answered: what brings lanes
+   * back as this computer links (reattach.ts) only takes those with work already waiting, and a page opening the thread was the only
+   * other way, which a reply in Linear or Slack never is (2026-12-17).
+   */
+  private async wake(sid: string, lane: string, me: { id: string; name: string }): Promise<void> {
+    const s = await this.d.store.state(sid).catch(() => null);
+    const e = s?.engines[lane];
+    if (!s || !e?.tool || !e.cwd || e.online) return;
+    await this.d
+      .startTool(sid, me, { tool: e.tool, cwd: e.cwd, mode: e.mode, copy: false, project: s.title, lane, ...(e.model ? { model: e.model } : {}), ...(e.copyOf ? { copyOf: e.copyOf } : {}), ...(e.shared ? { share: true } : {}) })
+      .catch((err) => console.error("[bridge] wake:", (err as Error).message));
   }
 
   /** A yes or no to a permission an agent asked for: in a linked thread, or (a "needs you" DM) any thread of the person's. */

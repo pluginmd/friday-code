@@ -8166,6 +8166,7 @@ export async function createApp(o: AppOptions) {
         }
         const bridge = new ChannelBridge({
           store,
+          reap: (sid) => hub.reap(sid),
           handle: (sid, actor, cmd) => core.handle(sid, actor, cmd),
           me: async () => {
             const me = await localNamed();
