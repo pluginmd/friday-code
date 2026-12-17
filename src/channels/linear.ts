@@ -194,7 +194,9 @@ export class LinearApi {
       `query($id: String!, $after: DateTimeOrDuration!) { agentSession(id: $id) { activities(first: 50, filter: { type: { eq: "prompt" }, createdAt: { gt: $after } }) { nodes { id createdAt signal user { id name email } content { ... on AgentActivityPromptContent { type body } } } } } }`,
       { id: sessionId, after },
     );
-    return d.agentSession.activities.nodes.filter((a) => a.createdAt > after).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    // Only what people said: Friday's own thoughts and replies in the same session are never passed back to the agent as if a person
+    // had said them, whatever the server's filter returned (a restart read them all back from the last saved place, 2026-12-17).
+    return d.agentSession.activities.nodes.filter((a) => a.content?.type === "prompt" && a.createdAt > after).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   }
 
   async activity(sessionId: string, content: Record<string, unknown>, extra: { ephemeral?: boolean; signal?: string; signalMetadata?: Record<string, unknown> } = {}): Promise<void> {

@@ -212,6 +212,11 @@ test("an issue in a team with no folder yet asks which project, keeps the answer
   const again = await startLocal({ home, port: 0 });
   t.after(() => again.close());
   await until(() => said(s3).some((a) => a.content.type === "response" && /Got MARKER-closed/.test(a.content.body ?? "")), "the reply made while closed");
+  // Only the person's words went to the agent after the restart, not Friday's own lines read back from the session (2026-12-17).
+  const { LinearApi } = await import("../src/channels/linear.js");
+  const read = await new LinearApi(async () => "tok-1").prompts("ls-3", "1970-01-01T00:00:00.000Z");
+  assert.deepEqual(read.map((a) => a.content.type), read.map(() => "prompt"), "only what people said, though the session holds Friday's own lines too");
+  assert.ok(said(s3).some((a) => a.content.type !== "prompt"), "(it does)");
   assert.equal(said(s3).filter((a) => a.content.type === "response" && /Got MARKER-three/.test(a.content.body ?? "")).length, 1, "and the first ask isn't run again");
 });
 
