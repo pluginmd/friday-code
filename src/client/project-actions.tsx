@@ -76,9 +76,14 @@ export function useActionsFile(state: SessionState, lane: string | null, running
   }, [load]);
   // A run ending is when an agent may have changed it.
   useEffect(() => void (!running && load()), [running, load]);
+  // With no file yet there is nothing to watch, only one being made: that comes from the file maker (friday:actions-changed), a run
+  // ending, or the window coming back, so the timer looks once a minute then, not every fifteen seconds (4 requests a minute on an
+  // idle page, local-idle-cost.spec.ts, 2026-12-16).
+  const lastLook = useRef(0);
   useEffect(() => {
-    const again = () => document.visibilityState === "visible" && void load();
-    const timer = window.setInterval(again, 15_000);
+    lastLook.current = Date.now();
+    const again = () => document.visibilityState === "visible" && ((lastLook.current = Date.now()), void load());
+    const timer = window.setInterval(() => (last.current?.startsWith("\0none") && Date.now() - lastLook.current < 60_000 ? undefined : again()), 15_000);
     addEventListener("focus", again);
     document.addEventListener("visibilitychange", again);
     addEventListener("friday:actions-changed", again);

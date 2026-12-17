@@ -1216,6 +1216,11 @@ export type EventBody =
   | { type: "group.update"; sid: string; title: string; state: import("./orchestration.js").TaskState; text: string; files: number; tool?: string; invite?: string; /** It works in the parent's worktree: its files are committed there, not brought in. */ shared?: true }
   /** A thread taken out of this one's group (its link undone): it stays as it is, a thread of its own. */
   | { type: "thread.unlinked"; sid: string; title: string }
+  /**
+   * A fork was made of this thread (the fork names this one in its session.imported): the two may write to each other, as linked
+   * threads do, but it is no part of this thread's group and is never brought together with it.
+   */
+  | { type: "session.forked"; sid: string; title: string }
   /** A linked thread was renamed (its first message named it, or the person did): the group calls it that from here on. */
   | { type: "thread.renamed"; sid: string; title: string }
   /** Threads brought together as one commit (thread-combine.ts): the card as it stands now, each time it changes. */

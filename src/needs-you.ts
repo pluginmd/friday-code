@@ -297,19 +297,6 @@ export function needsIn(state: SessionState, events: SessionEvent[], me: string,
       const [id, g] = Object.entries(state.groupAsks!).find(([, x]) => x.seq === a.seq)!;
       const choices = g.kind === "budget" ? [{ label: "Double the budget", value: "raise" }, { label: "Keep it paused", value: "stop" }] : [{ label: "Try another tool", value: "tool" }, { label: "Take it over", value: "takeover" }];
       out.push({ need: { ...base(a, "decision", g.title, g.what), choices, free: false }, act: { do: "group", sid: state.id, id } });
-    } else if (a.kind === "decision" && state.decisions?.[lane]) {
-      // A decision in prose at the end of a turn (decisions.ts): its options one tap each, sent as the dock over the box sends them.
-      const d = state.decisions[lane]!;
-      const choices = d.options.map((o) => ({ label: o.label, value: o.send }));
-      const picked = d.recommended ? choices.find((c) => c.label === d.recommended) : undefined;
-      const secret = touchesSecret(d.title, d.recommend);
-      out.push({
-        need: { ...base(a, "decision", who, [d.title, ...(d.more ?? [])].join(" ")), ...(d.recommend ? { detail: d.recommend } : {}), choices, free: true, ...(picked && !secret ? { suggestion: { answer: picked.value, reason: `${who}'s own recommendation.`, by: "asker" as const } } : {}), ...(secret ? { noSuggestion: "Friday doesn't suggest answers about keys or passwords." } : {}) },
-        act: { do: "say", sid: state.id, lane },
-        context,
-        ...tool,
-        ask: false,
-      });
     } else if (a.kind === "ask") {
       // A message from another session, held for someone who steers this agent.
       const h = (state.peersHeld ?? []).find((x) => x.seq === a.seq && x.lane === lane);

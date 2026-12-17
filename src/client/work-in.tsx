@@ -17,7 +17,8 @@ export function keptWorkIn(): WorkIn {
       const old = JSON.parse(localStorage.getItem("friday.newSession.where") ?? "null") as { sandbox?: boolean; network?: boolean } | null;
       return old?.sandbox ? { kind: "container", network: old.network !== false } : { kind: "folder" };
     }
-    if (w.kind === "folder" || w.kind === "worktree") return { kind: w.kind };
+    // New worktree had no pill of its own once the Sandbox pill came back (Arun, 2026-12-16): the folder, as Sandbox off says.
+    if (w.kind === "folder" || w.kind === "worktree") return { kind: "folder" };
     if (w.kind === "container") return { kind: "container", network: w.network !== false };
     if (w.kind === "machine" && typeof w.id === "string" && /^[0-9a-f]{16}$/.test(w.id)) return { kind: "machine", id: w.id, name: String(w.name ?? "Another computer").slice(0, 60) };
   } catch {

@@ -288,3 +288,13 @@ test("Auto: a usual tool past 80% gives way to one nobody has read; below that i
   const fine = autoPick({ ready: [opt("claude", 60), opt("codex", null)], usual: "claude", now: NOW })!;
   assert.equal(fine.tool, "claude");
 });
+
+test("handed on in place (a one-agent thread restarts its lane as the other tool): the column says who ran out and who carried on", async () => {
+  const attached = (t: "claude" | "codex") => [tool, { type: "engine.attached", engine: { tool: t, hostId: maya.id, hostName: "Maya Chen", cwd: "/w/api" } } as EventBody] as [ActorRef, EventBody];
+  const [state, events] = session([attached("claude"), limitEnd, attached("codex"), [maya, { type: "instruction", text: "Claude Code ran out of usage.\n\nRefactor the billing module", interrupt: false } as EventBody], [tool, { type: "run.started", causedBy: 9 } as EventBody]], { engines: { [MAIN_LANE]: engine({ tool: "codex" }) } });
+  const r = await taskRouting(state, events, deps(null));
+  assert.equal(r.handed?.text, "Claude Code ran out of usage. Codex carried on.");
+  // Not before the task is given: the switch alone hasn't carried anything on.
+  const [early, ee] = session([attached("claude"), limitEnd, attached("codex")], { engines: { [MAIN_LANE]: engine({ tool: "codex" }) } });
+  assert.equal((await taskRouting(early, ee, deps(null))).handed, undefined);
+});

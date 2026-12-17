@@ -88,10 +88,6 @@ export function heldOn(state: SessionState, lane: string): Held | null {
   if (ask) return ask;
   const run = runOf(state, lane);
   if (state.asks?.[lane]?.questions.length && run.status !== "running") return { kind: "ask", ...stewards(state, lane) };
-  // A decision it ended its turn on in its reply (decisions.ts), as the decision dock shows it: the agent waits on it, so it is
-  // never "Done" beside the dock's "Needs you" (the 2026-12-06 audit: the Thread tab said Done while a decision waited).
-  const d = state.decisions?.[lane];
-  if (d && !(run.status === "running" && run.sinceSeq < d.seq)) return { kind: "ask", ...stewards(state, lane) };
   if ((state.peersHeld ?? []).some((h) => h.lane === lane)) return { kind: "message", ...stewards(state, lane) };
   if (run.status === "waiting_for_human") return { kind: "turn", ...stewards(state, lane) };
   return null;

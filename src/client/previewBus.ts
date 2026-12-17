@@ -89,6 +89,50 @@ export function lookFailed(e: unknown): PageLook {
 }
 
 /**
+ * Whether a server is up, from what the machine's runner got asking it (preview.fetch with `probe`, which tries 127.0.0.1 and ::1
+ * both): any answer at all, a 401 or a 403 included. Status 0 is the runner's "nothing is listening".
+ */
+export function serverAnswers(answer: { status: number }): boolean {
+  return answer.status > 0;
+}
+
+/**
+ * Chromium's errors for a page that didn't load because nothing is there to answer (net_error_list.h): refused, reset, closed,
+ * unreachable, timed out, an empty answer. Anything else (a blocked request, a bad certificate, a redirect loop) is a server that
+ * is up and answered, so the Preview doesn't say "Nothing is running" over it.
+ */
+const NOTHING_THERE = new Set([-7, -100, -101, -102, -104, -105, -106, -109, -118, -324]);
+export function loadFailedForNothingThere(errorCode: number | undefined): boolean {
+  return typeof errorCode === "number" && NOTHING_THERE.has(errorCode);
+}
+
+/**
+ * Whether the agent only looked at a page itself in this turn: a preview_screenshot of that port, and no show_preview. That is
+ * the agent checking its own work, not showing the person something, so its "the server at http://127.0.0.1:4797" doesn't open the
+ * Preview panel by itself (2026-12-16: a screenshot opened the side panel nobody asked for).
+ */
+export function lookedAtOnly(url: string, calls: readonly { name: string; arguments: string }[]): boolean {
+  let port = "";
+  try {
+    const u = new URL(url);
+    port = u.port || "80";
+  } catch {
+    return false;
+  }
+  if (calls.some((c) => /(^|__)show_preview$/.test(c.name))) return false;
+  return calls.some((c) => {
+    if (!/(^|__)preview_screenshot$/.test(c.name)) return false;
+    try {
+      const shot = (JSON.parse(c.arguments || "{}") as { url?: unknown }).url;
+      if (typeof shot === "number" || (typeof shot === "string" && /^:?\d{2,5}$/.test(shot.trim()))) return String(shot).trim().replace(/^:/, "") === port;
+      return typeof shot === "string" && (new URL(/^[a-z][\w+.-]*:\/\//i.test(shot) ? shot : `http://${shot}`).port || "80") === port;
+    } catch {
+      return false;
+    }
+  });
+}
+
+/**
  * Whether `url` has a page to show, looked at a few times while a server that has only just said it is up gets there. True on
  * a page, and when there is no way to tell (the Preview then opens as it always did); false once every look found nothing.
  */

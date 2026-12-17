@@ -28,5 +28,8 @@ jobs:
       - run: npm run typecheck
       - run: npm test
         # A slow runner (the Mac's three cores) needs longer than a laptop's 25 minutes for the whole run.
+        # On the Mac, temporary folders under the runner's own work folder: Fridays started from /var/folders took over a minute to
+        # answer there. Elsewhere TMPDIR stays as the runner has it (empty is unset to Node).
         env:
           FRIDAY_TEST_RUN_MIN: "50"
+          TMPDIR: ${{ runner.os == 'macOS' && runner.temp || '' }}

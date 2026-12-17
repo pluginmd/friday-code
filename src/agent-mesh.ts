@@ -3754,9 +3754,15 @@ ${task}`,
  * constraints and agreed interfaces reached every agent only if it thought to call read_notes (Arun, 2026-10-25: a shared
  * decisions log every agent sees). Its first turn here gets them all. Its own notes, and Friday's own notes from what it read,
  * aren't repeated.
+ *
+ * Read with this turn's own delivery already in the log (hub.ts drain writes it first), so "since its last turn" counts from the
+ * delivery before it: a turn's own carries its id, a message slipped into a running turn doesn't. Counted from the run's start, a
+ * run of many turns was told every note since it began again on each one, filling the conversation, and notes saved between two
+ * runs were never told at all (Arun, 2026-12-16).
  */
 export function newNotes(events: readonly SessionEvent[], lane: string): string {
-  const lastStart = events.findLast((e) => e.body.type === "run.started" && (e.lane ?? MAIN_LANE) === lane)?.seq ?? 0;
+  const turns = events.filter((e) => e.body.type === "instructions.delivered" && !!e.body.turn && (e.lane ?? MAIN_LANE) === lane);
+  const lastStart = turns.at(-2)?.seq ?? 0;
   const latest = new Map<string, { text: string; by: string }>();
   for (const e of events) {
     if (e.body.type !== "memory.saved" || e.seq <= lastStart || e.actor.kind === "system" || (e.actor.kind === "agent" && (e.lane ?? MAIN_LANE) === lane) || !e.body.text.trim()) continue;

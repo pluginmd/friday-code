@@ -79,6 +79,8 @@ import { folderName } from "./Workspace.js";
 import { newThreadHome } from "./threads-data.js";
 import { threadDrag } from "./tab-open.js";
 import { askFolderMove, carriedThread, lightTarget, litTarget as lit, movePatch, pinnedAtFor, startThreadDrag } from "./thread-drag.js";
+/** A pinned thread carried over a row in Pinned: that drop reorders Pinned (pinZone), so the row's own drop (linking) steps aside. */
+const pinReorder = (row: Element) => !!carriedThread()?.pinned && !!row.closest(".sb-pin-zone");
 import { isCodeChat } from "./ide/code-chats.js";
 
 /** A count of lines as a row says it: exact under ten thousand, then "16k", "1.2M". */
@@ -1742,23 +1744,7 @@ function ProjectFacts({ chats, linked = 0, facts, prs }: { chats: readonly Recen
 function CardRows({ rows: all, row: one, active, stand }: { rows: readonly RecentSession[]; row: (r: RecentSession) => ReactNode; active: string | null; /** Where each stands: a parent's linked threads stay open while one works or waits on you, and their control counts them. */ stand?: (sid: string) => Stand }) {
   const [more, setMore] = useState<boolean | null>(null);
   const { top: rows, row } = nested(all, one, active, stand);
-  // Orca's machine heading (spec 32 section 5): only when this card's threads are on more than one computer.
-  const machines = [...new Set(rows.map((r) => r.machine ?? ""))];
-  if (machines.length > 1)
-    return (
-      <>
-        {machines
-          .sort((a, b) => (a === "" ? -1 : b === "" ? 1 : a.localeCompare(b)))
-          .map((m) => (
-            <Fragment key={`m:${m}`}>
-              <div className="sb-machine" role="heading" aria-level={4}>
-                {m || "This computer"}
-              </div>
-              {rows.filter((r) => (r.machine ?? "") === m).map(row)}
-            </Fragment>
-          ))}
-      </>
-    );
+  // The computer a thread runs on is said on its own row (sb-on-machine), so a card's threads stay in one list.
   const cut = rows.length > 6 ? 5 : rows.length;
   const rest = rows.slice(cut);
   const open = more ?? rest.some((r) => r.sid === active || all.some((k) => k.parent === r.sid && k.sid === active));
@@ -3387,7 +3373,8 @@ function ChatRowView({
         markDragging(e.currentTarget);
       }}
       onDragOver={(e) => {
-        if (!onLink || !e.dataTransfer.types.includes(DRAG_TYPE)) return;
+        // A pinned thread over another pinned row is put in another order there (the pin zone's line above or below), not linked.
+        if (!onLink || !e.dataTransfer.types.includes(DRAG_TYPE) || pinReorder(e.currentTarget)) return;
         e.preventDefault();
         e.stopPropagation();
         e.dataTransfer.dropEffect = "link";
@@ -3396,7 +3383,7 @@ function ChatRowView({
       onDragLeave={(e) => e.currentTarget.removeAttribute("data-link-drop")}
       onDrop={(e) => {
         e.currentTarget.removeAttribute("data-link-drop");
-        const child = onLink ? e.dataTransfer.getData(DRAG_TYPE) : "";
+        const child = onLink && !pinReorder(e.currentTarget) ? e.dataTransfer.getData(DRAG_TYPE) : "";
         if (!child || child === r.sid) return;
         e.preventDefault();
         e.stopPropagation();
@@ -3450,6 +3437,16 @@ function ChatRowView({
           </span>
         )}
         {!compact && !ownBranch && <SessionPrBadge urls={prs} number mergedUrl={pr?.merged ? pr.url : undefined} landed={pr?.merged ? pr.landed : undefined} />}
+        {/* Its agent works on another of your computers: that computer's name on the row itself (Arun, 2026-12-16: "better
+            identification of the machine it is running on the side bar"), in place of a heading over a card's threads. */}
+        {/* A row with a second line says it there, in words (below); a linked thread's row has only this line. */}
+        {!renaming && r.machine && (linkedFrom || r.parent) && (
+          <span className="sb-on-machine" title={`Running on ${r.machine}`}>
+            <Icon name="monitor" size={11} />
+            <span className="sb-on-machine-name">{r.machine}</span>
+            <span className="sr-only">, runs on {r.machine}</span>
+          </span>
+        )}
         {/* Its agent works in a Docker sandbox (Arun, 2026-12-01: "what coding sessions are running on a docker sandbox"). */}
         {!renaming && r.sandbox && (
           <span className="sb-sandbox" title="Runs in a Docker sandbox">
@@ -3505,9 +3502,16 @@ function ChatRowView({
       {/* Its own branch, quiet and in mono, on a second line, with its pull request at the right (Paradev's and Orca's rows; spec 31
           phase 3). Only for a thread on a branch of its own: no second line for one on main, and no status words. */}
       {/* A linked thread has one line, its title, its tool's mark and its age (Arun, 2026-12-14): no second line of model, change and "shared". */}
-      {ownBranch && !renaming && !linkedFrom && !r.parent && (
+      {/* On another of your computers: "Running on MacM4" first on this line, its branch after it (Arun, 2026-12-16). */}
+      {(ownBranch || r.machine) && !renaming && !linkedFrom && !r.parent && (
         <div className="sb-row-branch">
-          <span className="sb-branch" title={ownBranch}>{ownBranch}</span>
+          {r.machine && (
+            <span className="sb-running-on" title={`Running on ${r.machine}`}>
+              <Icon name="monitor" size={11} />
+              <span className="sb-running-on-name">Running on {r.machine}</span>
+            </span>
+          )}
+          {ownBranch && <span className="sb-branch" title={ownBranch}>{ownBranch}</span>}
           {!compact && <SessionPrBadge urls={prs} number mergedUrl={pr?.merged ? pr.url : undefined} landed={pr?.merged ? pr.landed : undefined} />}
         </div>
       )}

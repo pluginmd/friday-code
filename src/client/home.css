@@ -7,13 +7,13 @@
   --hm-ring: var(--aui-shadow-card, 0 0 0 1px var(--border));
   --hm-shell: color-mix(in srgb, var(--ink) 4%, var(--card));
   --hm-fill: var(--aui-subtle, color-mix(in srgb, var(--ink) 5%, transparent));
-  --hm-t3: color-mix(in srgb, var(--ink) 52%, transparent);
+  --hm-t3: color-mix(in srgb, var(--ink) 62%, transparent);
   --hm-t4: color-mix(in srgb, var(--ink) 30%, transparent);
 }
 html.dark .home { --hm-shell: color-mix(in srgb, #000 28%, var(--bg)); }
 
-/* The line over the title: 12/400 meta, the dot a T4 separator. */
-html .home .hero-kicker { margin: 0 0 8px; font-size: 12px; font-weight: 400; line-height: 16px; color: var(--hm-t3); }
+/* The line over the title: 13/400 meta, the dot a T4 separator. */
+html .home .hero-kicker { margin: 0 0 8px; font-size: 13px; font-weight: 400; line-height: 18px; color: var(--hm-t3); }
 html .home .hero-kicker .day { color: var(--hm-t3); }
 html .home .hero-kicker .dot { background: var(--hm-t4); }
 
@@ -37,7 +37,7 @@ html .home .composer-card .composer-inner {
 html .home .composer-card .composer-inner:hover { box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 20%, transparent) !important; }
 html .home .composer-card .composer-inner:focus-within { box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 30%, transparent) !important; }
 html.glass .home .composer-card .composer-inner { background: var(--glass-float) !important; -webkit-backdrop-filter: blur(24px) saturate(1.5); backdrop-filter: blur(24px) saturate(1.5); }
-html .home .composer-card .composer-inner textarea { min-height: 40px; padding: 0 4px !important; font-size: 14px; line-height: 20px; color: var(--ink); }
+html .home .composer-card .composer-inner textarea { min-height: 48px; padding: 0 4px !important; font-size: 15px; line-height: 20px; color: var(--ink); }
 html .home .composer-card .composer-inner textarea::placeholder { color: var(--hm-t3); }
 
 /* Its toolbar: 28px controls at radius 8, gap 4 inside a group; the + and the mic plain icons, send a filled square. */
@@ -72,7 +72,7 @@ html .home .composer-below :is(.cw-drop, .where-pill):is(:hover, [aria-expanded=
 html .home .composer-below .cw-drop > svg:first-child, html .home .composer-below .where-pill .menu-pill-mark svg { width: 16px; height: 16px; color: var(--hm-t3); }
 html .home .composer-below .composer-below-note { font-size: 12px; line-height: 16px; color: var(--hm-t3); }
 /* A narrow window: Work in keeps its icon (its label says which), so the folder and branch keep their names rather than "paym…". */
-@media (max-width: 480px) { html .home .composer-below .work-in-pill > span { display: none; } }
+@media (max-width: 480px) { html .home .composer-below .sandbox-pill > span { display: none; } }
 
 /* The coding tools in the corner, as Running now's trigger reads: 28 tall at radius 6, the count 12/500 T1, the words 12/400 T2,
    a 12px chevron that turns. Text, not a card (DIRECTION.md §9.5, Arun 2026-10-29: "text where there were pills"). */
@@ -119,3 +119,11 @@ html .home .composer-below .cw-branch > svg:first-of-type { width: 14px; height:
 html .home .composer-below .cw-branch.new > svg:first-of-type { color: var(--acc-text); }
 html .home .composer-below .cw-branch-name { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 12.5px/20px var(--mono); }
 html .home .composer-below .cw-branch-name.word { font: 500 13px/20px var(--font); }
+
+@media (max-width: 480px) {
+  html .home { padding: 32px 12px 48px; }
+  html .home .hero-title { font-size: 24px; line-height: 30px; text-wrap: balance; }
+  html .home .composer-card .composer-inner textarea { font-size: 16px; }
+  html .home .composer-bar { gap: 2px; }
+  html .home .composer-bar :is(.menu-pill, .agent-pill) { padding-inline: 3px; gap: 4px; }
+}

@@ -37,8 +37,9 @@ export function findIn(root: HTMLElement, needle: string): Range[] {
       const hid = p.closest("[hidden]");
       const findable = hid?.getAttribute("hidden") === "until-found";
       if (hid && !findable) return NodeFilter.FILTER_REJECT;
-      // Not drawn (inside a fold, display: none): nothing a match could be scrolled to.
-      if (!findable && !p.getClientRects().length) return NodeFilter.FILTER_REJECT;
+      // Not drawn (inside a fold, display: none): nothing a match could be scrolled to. A shut tool card's body isn't laid out
+      // either (content-visibility: hidden, c58d0cc55), but reveal opens it, so its text is searched.
+      if (!findable && !p.closest(".ui-tclc__body[inert]") && !p.getClientRects().length) return NodeFilter.FILTER_REJECT;
       return NodeFilter.FILTER_ACCEPT;
     },
   });
@@ -58,9 +59,27 @@ export function findIn(root: HTMLElement, needle: string): Range[] {
 const hold = (el: Element | null | undefined) => el?.closest("[data-scroll-root]")?.dispatchEvent(new Event("friday:feed-hold"));
 
 /** Scrolls a match into view; one in a closed turn's steps opens them first (the browser's own beforematch, as its find does). */
-export function reveal(r: Range, behavior: ScrollBehavior = "auto"): void {
+export function reveal(r: Range, behavior: ScrollBehavior = "auto", moved?: (to: Range) => void): void {
   const p = r.startContainer.parentElement;
   hold(p);
+  // In the words of a tool group whose cards aren't drawn until it is first opened (tool-call-card.tsx FoundText): opened, the same
+  // words are found again in its cards (the nth here, the nth there), and that match is the one shown, each card around it opened.
+  const words = p?.closest<HTMLElement>(".ui-tclc__found");
+  const group = words?.closest<HTMLElement>(".ui-tclc-group");
+  if (words && group) {
+    const needle = r.toString();
+    const nth = findIn(words, needle).findIndex((x) => x.startContainer === r.startContainer && x.startOffset === r.startOffset);
+    group.querySelector<HTMLElement>(":scope > button[aria-expanded='false']")?.click();
+    return void requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        const again = findIn(group, needle).filter((x) => !x.startContainer.parentElement?.closest(".ui-tclc-sr, .ui-tclc__found"));
+        const to = again[Math.min(Math.max(0, nth), again.length - 1)];
+        if (!to) return void group.scrollIntoView({ block: "center", behavior });
+        moved?.(to);
+        reveal(to, behavior);
+      }),
+    );
+  }
   // In a closed tool card (the kit's, inert while closed): each card around it opens, the outermost first, as a press on its head would.
   const shut: HTMLElement[] = [];
   for (let b = p?.closest<HTMLElement>(".ui-tclc__body[inert]"); b; b = b.parentElement?.closest<HTMLElement>(".ui-tclc__body[inert]") ?? null) shut.unshift(b);
@@ -197,13 +216,27 @@ function FindBar({ column, onClose }: { column: () => HTMLElement | null; onClos
   }, [found, at]);
 
   const go = (step: number) => {
+    // A match in a turn's sketch is gone once the turn is drawn in full (scrolled near by the search itself): found again first.
+    if (ranges.current.some((r) => !r.startContainer.isConnected)) search();
     const all = ranges.current;
     if (!all.length) return;
     const next = (at + step + all.length) % all.length;
     atRef.current = next;
     holdUntil.current = Date.now() + 1500;
     setAt(next);
-    reveal(all[next]!, "smooth");
+    // Found in a tool group's words and shown in its cards, drawn now: the count and the lit match follow, from that match on.
+    reveal(all[next]!, "smooth", (to) => {
+      // Searched again without scrolling to the old place in the list: the match it was is shown next.
+      const held = holdUntil.current;
+      holdUntil.current = 0;
+      search();
+      holdUntil.current = held;
+      const i = ranges.current.findIndex((x) => x.startContainer === to.startContainer && x.startOffset === to.startOffset);
+      if (i < 0) return;
+      atRef.current = i;
+      setAt(i);
+      setFound((n) => n + 1);
+    });
   };
   const close = () => {
     onClose();

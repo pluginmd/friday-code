@@ -190,6 +190,7 @@ import { browserDriver } from "./browser-driver.js";
 import { commitPaths, conflictsText, FRIDAY, fixMessage, fromPerson, MAX_CHECK_ROUNDS, MAX_CONFLICT_ROUNDS, notRunEnd, prBranch, shepherdNext } from "./shepherd.js";
 import { checksText, type CheckFailure } from "./pr-checks.js";
 import { landedWatch, type LandedWatch } from "./landed-watch.js";
+import { pushCiWatch, type PushCiWatch } from "./push-ci.js";
 import { feedbackText, fromWriter, unseen, type PrComment } from "./pr-feedback.js";
 import type { EventBody, ReviewFinding } from "./types.js";
 import { attentionIn, crewOf, finishedSeq, prOf, previewOf, rowFactsOf, sinceOf as stateSince, sortAttention, workingIn, type Attention, type Crew, type Preview, type RowFacts, type SessionPr, type Working } from "./attention.js";
@@ -1089,6 +1090,8 @@ export async function createApp(o: AppOptions) {
   let shipHear: ((sid: string, ev: SessionEvent) => void) | null = null;
   /** /friday jobs hearing their sessions' ends (set below, with pr-commands.ts's store). */
   let prCommandsHear: ((sid: string, ev: Pick<SessionEvent, "lane" | "body">) => void) | null = null;
+  /** What a thread pushed, its CI watched (push-ci.ts). */
+  let pushCiHear: ((sid: string, ev: SessionEvent) => void) | null = null;
   /** Security (spec 27): a pull request Friday opens is attacked, and a fixing session's turn is checked again. */
   /** Automations hearing a session's events (set below, once the automations are). */
   let automationsHear: ((sid: string, ev: Pick<SessionEvent, "lane" | "body">) => void) | null = null;
@@ -1164,6 +1167,7 @@ export async function createApp(o: AppOptions) {
     // and "An agent finishes" never fired (2026-10-27 QA).
     if (ev.body.type === "run.ended") automationsHear?.(sid, ev);
     if (ev.body.type === "run.ended") prCommandsHear?.(sid, ev);
+    if (ev.body.type === "run.ended" || ev.body.type === "folder.committed") pushCiHear?.(sid, ev as SessionEvent);
     if (ev.body.type === "run.ended" || ev.body.type === "run.started" || ev.body.type === "proof.verdict") shipHear?.(sid, ev as SessionEvent);
     if (ev.body.type === "run.ended") laterHear?.(sid, ev);
     if (ev.body.type === "proof.clip") clipToPr?.(sid, ev as SessionEvent);
@@ -3073,7 +3077,7 @@ export async function createApp(o: AppOptions) {
     const said = events.findLast((e) => e.seq > startEv.seq && onLane(e) && e.body.type === "agent.message" && !!e.body.text.trim());
     const text = said?.body.type === "agent.message" ? said.body.text.trim() : "";
     const q = state.openQuestions[lane];
-    const askedAt = q?.seq ?? state.asks[lane]?.seq ?? state.decisions?.[lane]?.seq ?? (/\?\s*$/.test(text) ? (said?.seq ?? 0) : 0);
+    const askedAt = q?.seq ?? state.asks[lane]?.seq ?? (/\?\s*$/.test(text) ? (said?.seq ?? 0) : 0);
     if (askedAt) {
       // Fewer needless questions: answered for the person only while they are away, once a question, never one on the go-ahead list.
       if (!(await teammates?.away().catch(() => false))) return null;
@@ -3433,6 +3437,44 @@ export async function createApp(o: AppOptions) {
   clock.every("landed", 60_000, () => landed.tick());
 
   /**
+   * CI after a push (push-ci.ts): what a thread's agent pushed itself (git push, gh pr create), or Friday's Commit and push did, its
+   * Actions runs read with the gh of the thread's computer; a failed job wakes that thread with the job, its OS, the step and its
+   * log; a job that never got a runner is re-run once; green says nothing. Left to the shepherd and the CI fixer where they watch.
+   */
+  const pushCi: PushCiWatch = pushCiWatch({
+    kv: redis,
+    prefix: o.prefix,
+    gh: ghOn,
+    remote: async (sid, lane) => (asJson((await openFolder(sid, { op: "remote" }, lane)).output) as { github?: string | null; branch?: string } | null) ?? null,
+    may: async (sid, lane) => {
+      const state = await store.state(sid).catch(() => null);
+      if (!state || (lane !== MAIN_LANE && !state.lanes.some((l) => l.id === lane))) return "skip";
+      // The shepherd hands its pull request's failing checks over itself, and the CI fixer works its own: one voice each.
+      if (state.shepherd) return "skip";
+      if (ship && (await ship.ci.ofSession(sid).catch(() => null))) return "skip";
+      // Plan can't change a file, and a tool open in its host's terminal takes no turns: said there, not started.
+      return state.engines[lane]?.mode === "plan" || state.terminals?.[lane] ? "note" : "wake";
+    },
+    wake: async (sid, lane, text) => {
+      const said = await store.append(sid, FRIDAY, { type: "instruction", text, interrupt: false }, { lane });
+      if (said.ok) void bus.wake(sid, lane);
+    },
+    say: (sid, lane, text) => store.append(sid, FRIDAY, { type: "chat", text }, { lane }),
+  });
+  clock.every("push-ci", 30_000, () => pushCi.tick());
+  pushCiHear = (sid, ev) => {
+    const b = ev.body;
+    if (b.type === "folder.committed") {
+      if (b.pushed && !b.error) void pushCi.hearCommit(sid, ev).catch((e) => console.error("[push-ci]", sid, e));
+      return;
+    }
+    if (b.type !== "run.ended" || b.cut || b.outcome === "waiting") return;
+    void (async () => {
+      await pushCi.hearTurn(sid, ev.lane ?? MAIN_LANE, await store.events(sid), ev.seq);
+    })().catch((e) => console.error("[push-ci]", sid, e));
+  };
+
+  /**
    * Agents set to carry on when their usage limit resets (resume.at), once their time comes.
    *
    * Kept in a sorted set by time; taking an entry out of it is the claim, so two nodes don't both send it. One that was
@@ -3564,6 +3606,24 @@ export async function createApp(o: AppOptions) {
   // hosted service does it as each session is opened.
   // Only those that had something going (store.liveIndex), when that list is kept.
   const reapAtStart = o.local ? hub.reapAfterLeases(async () => (await store.liveSessions()) ?? (await store.mine(o.local!.user.id)).map((r) => r.sid)) : null;
+  // Forks made before their source logged them (session.forked, 2026-12-16): told to their source once, so the source's agent has
+  // message_session and ask_session for its fork too. The pen-test thread was told to work with its fork on MacM4 and had neither.
+  if (o.local) {
+    const user = o.local.user.id;
+    setTimeout(() => void (async () => {
+      const done = `${o.prefix}fork-links:1`;
+      if (await redis.get(done)) return;
+      for (const { sid } of await store.mine(user, 2000)) {
+        const events = await store.events(sid).catch(() => [] as SessionEvent[]);
+        const imp = events.find((e) => e.body.type === "session.imported" && e.body.fork);
+        if (imp?.body.type !== "session.imported" || !imp.body.sourceId || !(await store.exists(imp.body.sourceId))) continue;
+        const theirs = await store.events(imp.body.sourceId).catch(() => [] as SessionEvent[]);
+        if (theirs.some((e) => e.body.type === "session.forked" && e.body.sid === sid)) continue;
+        await store.append(imp.body.sourceId, imp.actor, { type: "session.forked", sid, title: project(sid, events).title });
+      }
+      await redis.set(done, "1");
+    })().catch(() => {}), 15_000).unref?.();
+  }
   if (o.decisionLog) hub.brief = briefFor;
   // The checks people added after a mistake kept coming back (brain.ts), run after a board task's own (AgentMesh.runChecks).
   if (o.decisionLog) mesh.repoChecks = repoChecksFor;
@@ -9769,7 +9829,10 @@ export async function createApp(o: AppOptions) {
       // of auto matically"): Auto counts only once chosen here; a saved "auto" from before counts as Off.
       if (typeof b.review === "string" || next.review === "auto") (next as ProofClipsSetting & { reviewChosen?: boolean }).reviewChosen = true;
       // Likewise the check after each turn: on only once chosen here, under the rule that made it off.
-      if (typeof b.verify === "boolean" || next.verify) (next as ProofClipsSetting & { verifyChosen?: boolean }).verifyChosen = true;
+      // Kept once chosen: a later change of another setting (proof clips on) dropped it, and a check the person turned off came back on
+      // under FRIDAY_CHECK_EACH_TURN (e2e/local-live-session.spec.ts).
+      const chosenBefore = ((raw) => { try { return raw ? (JSON.parse(raw) as { verifyChosen?: boolean }).verifyChosen === true : false; } catch { return false; } })(await redis.get(`${o.prefix}proofclips:${me.id}`).catch(() => null));
+      if (typeof b.verify === "boolean" || next.verify || chosenBefore) (next as ProofClipsSetting & { verifyChosen?: boolean }).verifyChosen = true;
       await redis.set(`${o.prefix}proofclips:${me.id}`, JSON.stringify({ ...next, v: 3 }));
       return json(res, 200, next);
     }
@@ -10300,6 +10363,8 @@ export async function createApp(o: AppOptions) {
       // Its agents work as they did: the one that led hands the others their parts again.
       if (kind.lead && plan.length > 1) await core.handle(fork, owner, { type: "lead.set", lane: MAIN_LANE, auto: true });
       await store.append(fork, human, { type: "session.imported", tool: plan[0]?.tool ?? "claude", sourceId: sid, title, turns: turns.slice(-40), total: turns.length, fork: true });
+      // The thread it came from knows of it, so its agent can write to the fork (message_session, ask_session) as the fork's can to it.
+      await store.append(sid, human, { type: "session.forked", sid: fork, title: forkTitle });
       const left: string[] = [];
       for (const t of plan) {
         if (!t.lane) await store.append(fork, human, { type: "engine.expected", tool: t.tool, hostId: me.id, hostName: me.name });
@@ -14428,7 +14493,11 @@ export async function createApp(o: AppOptions) {
           // The lane's own conversation goes with it when its tool keeps one that can be carried (runner/carry-conversation.ts).
           const packed = await callOn<Packed & { conversation?: unknown; conversationWhy?: string }>(from, "move.pack", { cwd: e.cwd, session: sid, lane, tool: e.tool }, 120_000);
           // Back to this computer: its clone by its facts, else the folder the session's agents here work in (one of them a copy of it).
-          const ownHere = Object.values(st.engines).find((x) => x && !x.computer && x.cwd);
+          // A one-agent thread moves its one lane (inPlace below), so once it is on another computer no engine here says where it
+          // was: the last time a tool on this computer attached in this session does, rather than a fresh clone in ~/Friday.
+          const ownHere =
+            Object.values(st.engines).find((x) => x && !x.computer && x.cwd) ??
+            (to ? undefined : (await store.events(sid)).findLast((x): x is SessionEvent & { body: { type: "engine.attached" } } => x.body.type === "engine.attached" && !x.body.engine.computer && !!x.body.engine.cwd)?.body.engine);
           let clone = to ? cloneOn(dst?.facts, packed.remote, folder) : (cloneOn(dst?.facts, packed.remote, folder) ?? ownHere?.copyOf ?? ownHere?.cwd ?? null);
           // Not cloned there: cloned now, from the same remote, where that computer keeps its clones (~/Friday), with its own git login.
           let cloned = false;

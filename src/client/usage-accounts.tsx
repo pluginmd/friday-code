@@ -4,7 +4,7 @@ import { AccountRow } from "./account-glance.js";
 import { EngineMark } from "./BrandMarks.js";
 import { accountViews, type AccountView } from "./gauge.js";
 import { Icon } from "./icons.js";
-import { hostApi, type LocalTool } from "./local.js";
+import { hereApi, type LocalTool } from "./local.js";
 import type { Identity } from "./storage.js";
 import type { Read } from "./toolLimits.js";
 import { MenuButton } from "./ui.js";
@@ -128,7 +128,7 @@ function ToolAccounts({ identity, tool, read, onChanged }: { identity: Identity;
 /** The Usage page's accounts: Claude Code's and Codex's, installed here, each with its accounts. */
 export function UsageAccounts({ identity, read }: { identity: Identity; read: Read }) {
   const [tools, setTools] = useState<LocalTool[] | null>(null);
-  const look = useCallback(() => void hostApi<{ tools: LocalTool[] }>(identity, "/api/runner/tools").then((r) => setTools(r.tools ?? []), () => setTools([])), [identity]);
+  const look = useCallback(() => void hereApi<{ tools: LocalTool[] }>(identity, "/api/runner/tools").then((r) => setTools(r.tools ?? []), () => setTools([])), [identity]);
   useEffect(look, [look]);
   const shown = (tools ?? []).filter((t) => ACCOUNT_TOOLS.includes(t.tool) && t.path);
   if (!shown.length) return null;

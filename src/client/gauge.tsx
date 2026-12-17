@@ -4,6 +4,7 @@ import { PatchSource } from "./patchSource.js";
 import { useLogFold } from "./log-memo.js";
 import { ENGINE_MODEL_INFO, ENGINE_NAMES, ENGINE_TOOLS, MAIN_LANE, TOOL_INFO, type EngineTool, type SessionEvent } from "../types.js";
 import { clockUntil } from "../limit-reset.js";
+import { toolWindow } from "../tool-window.js";
 import type { AccountUsage, Limits } from "../runner/limits.js";
 import { EngineMark } from "./BrandMarks.js";
 import { Icon } from "./icons.js";
@@ -20,21 +21,8 @@ import type { WorkspaceUsage } from "./workspace-types.js";
  * The last step's token count is how much the model was handed on that step, so it stands in for the size of the
  * context, measured against the window of the model the session runs on.
  */
-// ponytail: windows by vendor, not per model; an exact table if the bar needs to be exact
-function windowOf(model: string): number {
-  if (/gemini/.test(model)) return 1_000_000;
-  if (/gpt-[5-9]/.test(model)) return 400_000;
-  if (/claude/.test(model)) return 200_000;
-  return 128_000;
-}
-
-/** A coding tool's window: Claude Code's models by their family, Codex's GPT-5 and Gemini CLI's by theirs, the rest by model name. */
-function windowFor(tool: EngineTool | undefined, model: string): number {
-  if (tool === "claude") return 200_000;
-  if (tool === "codex") return 400_000;
-  if (tool === "gemini") return 1_000_000;
-  return windowOf(model);
-}
+// The window until the tool says its own (tool-window.ts): Claude Code's 5-family models are 1M, not 200k.
+const windowFor = (tool: EngineTool | undefined, model: string): number => toolWindow(tool, model);
 
 /** One of Friday's own models by name: the hosted Friday's catalogue; the local edition has none. */
 let fridayModelName = (_model: string): string | undefined => undefined;

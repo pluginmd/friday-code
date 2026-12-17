@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { Limits } from "../runner/limits.js";
-import { hostApi } from "./local.js";
+import { hereApi } from "./local.js";
 import type { Identity } from "./storage.js";
 import { crossedEighty, limitAlertsOn, readHistory, recordReading, windowsOf } from "./limitHistory.js";
 import { notificationsOn } from "./prefs.js";
@@ -59,7 +59,7 @@ export function refreshToolLimits(identity: Identity, force = false): void {
   if (asking || (!force && current && current.limits !== null && Date.now() - current.at < FRESH_MS)) return;
   // No computer: say so, but keep a reading that came from one before for anything already showing it.
   const none = () => void (current = current?.limits && current.limits !== "none" ? { ...current, at: Date.now() } : { at: Date.now(), limits: "none" });
-  asking = hostApi<Limits | { linked: false }>(identity, "/api/runner/usage")
+  asking = hereApi<Limits | { linked: false }>(identity, "/api/runner/usage")
     .then(
       (l) => {
         // The server's quiet "no machine is linked" (app.ts, /api/runner/), not a reading.

@@ -438,9 +438,13 @@ export function cutTurnOf(events: SessionEvent[], lane: string): { seqs: number[
  * A teammate's at half that (FRIDAY_TEAM_COMPACT_AT): its conversations run for days and most of its turns start on their own
  * (messages, tasks, check-ins), each re-reading the lot, and what it must keep is in the board, its notes and its memory, which
  * every turn after a compaction is told again (Arun, 2026-10-31: "i am burning through my claude code usage pretty fast").
+ *
+ * Off unless one of those is set (Arun, 2026-12-16: "compacting is basically happening almost every turn"). At 200k, and 100k for
+ * a teammate, on models with a 1M window, Friday sent 230 /compacts in two weeks at a median of 114k, about a tenth of the window:
+ * a long task lost its detail every few turns. The tools compact themselves near their real window's end.
  */
 export const compactAt = (window?: number, team = false): number => {
-  const set = Number((team ? process.env.FRIDAY_TEAM_COMPACT_AT : undefined) ?? process.env.FRIDAY_COMPACT_AT ?? (team ? 100_000 : 200_000));
+  const set = Number((team ? process.env.FRIDAY_TEAM_COMPACT_AT : undefined) ?? process.env.FRIDAY_COMPACT_AT ?? 0);
   if (!set) return Infinity;
   // A small window: at half of it, so there is always room left for the turn itself.
   return window ? Math.min(set, Math.round(window / 2)) : set;

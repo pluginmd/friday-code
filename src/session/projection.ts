@@ -3,7 +3,6 @@ import { callDoing } from "../step-words.js";
 import type { GoalState } from "../goal.js";
 import { engineName, liveMachine, MAIN_LANE, EFFORT_LEVELS, MODEL_DEFAULT_PICK, type BoardTaskDef, type EngineEffort, type EngineTool, type HubState } from "../types.js";
 import { parseAsks, type Ask } from "../ask-parse.js";
-import { openDecisionIn, type OpenDecision } from "../decisions.js";
 import type {
   ActorRef,
   Attachment,
@@ -242,12 +241,6 @@ export interface SessionState {
    * end of it (ask-parse.ts). It has no ask_human, so this is its open question; the lane's next instruction or run ends it.
    */
   asks: Record<string, { seq: number; questions: Ask[] }>;
-  /**
-   * An agent that ended a turn on a decision for the person in prose (decisions.ts: "Decision for you", "Should I …?"), by lane,
-   * pinned over the box until it is answered (Arun, 2026-12-02). Not cleared by the agent's later work, only by a person writing
-   * to that agent, a "Not a decision" (decision.dismissed), or a newer decision from it.
-   */
-  decisions?: Record<string, OpenDecision & { seq: number }>;
   /**
    * What a group of linked threads put to the person (spec 31 phase 3, group-run.ts): a thread that failed its checks past its retries,
    * one quiet or stuck, the budget's pause. By escalation id, until answered (group.answered).
@@ -1047,9 +1040,6 @@ export function apply(s: SessionState, ev: SessionEvent): SessionState {
       if (!notTheirs && (!s.approvals[lane]?.live || b.approval || b.interrupt || (!!s.approvals[lane]?.questions && ev.actor.kind === "human"))) delete s.approvals[lane];
       delete s.resumes[lane];
       delete s.asks[lane];
-      // An open decision is answered by anything its person writes to that agent (decisions.ts); another agent's message isn't.
-      // A yes or no to a command it asked to run later answers that, not the decision.
-      if (s.decisions?.[lane] && ev.actor.kind === "human" && !b.approval && ev.seq > s.decisions[lane]!.seq) delete s.decisions[lane];
       // A person writing to the agent has taken it from there: a wake Friday set by itself is no longer its next step.
       // And one waiting on the person (wake_me_when `person`): their message is the wake, and starts its turn.
       if (ev.actor.kind === "human") for (const w of Object.values(s.wakes ?? {})) if (w.lane === lane && (w.auto || w.on.person)) delete s.wakes![w.id];
@@ -1251,7 +1241,6 @@ export function apply(s: SessionState, ev: SessionEvent): SessionState {
       break;
     case "lane.cleared":
       (s.cleared ??= {})[b.laneId] = ev.seq;
-      if (s.decisions) delete s.decisions[b.laneId];
       break;
     case "proof.clip":
       (s.clips ??= {})[lane] = { file: b.file, page: b.page, durationMs: b.durationMs, seq: ev.seq, ...(b.gif ? { gif: b.gif } : {}), ...(b.before ? { before: b.before } : {}), ...(b.phone ? { phone: b.phone } : {}) };
@@ -1443,7 +1432,6 @@ export function apply(s: SessionState, ev: SessionEvent): SessionState {
       s.pendingRequests = s.pendingRequests.filter((r) => r.lane !== b.laneId);
       delete s.openQuestions[b.laneId];
       delete s.asks[b.laneId];
-      if (s.decisions) delete s.decisions[b.laneId];
       // The shepherd hands its fixes to its agent: with that agent gone it went on handing them to nobody.
       if (s.shepherd?.lane === b.laneId) s.shepherd = null;
       break;
@@ -1597,8 +1585,8 @@ export function apply(s: SessionState, ev: SessionEvent): SessionState {
       else if (b.outcome === "waiting") setRun("waiting_for_human");
       else setRun("error", b.error);
       break;
+    // From before decision cards were taken out (2026-12-16): kept so old logs still read.
     case "decision.dismissed":
-      if (s.decisions?.[b.lane]?.seq === b.seq) delete s.decisions[b.lane];
       break;
     case "suggestion.dismissed": {
       const sug = s.suggestions.find((x) => x.seq === b.seq);
@@ -1777,9 +1765,8 @@ export function apply(s: SessionState, ev: SessionEvent): SessionState {
         const questions = s.engines[lane] && !b.toolCalls.length && !b.interrupted ? parseAsks(b.text) : [];
         if (questions.length) s.asks[lane] = { seq: ev.seq, questions };
         else delete s.asks[lane];
-        // A decision in prose at the end of a turn (decisions.ts), where it isn't already a question card: pinned until answered.
-        const open = !questions.length && !b.toolCalls.length && !b.interrupted && !s.openQuestions[lane] ? openDecisionIn(b.text) : null;
-        if (open) (s.decisions ??= {})[lane] = { seq: ev.seq, ...open };
+        // A question in prose at the end of a turn is no card of its own (Arun, 2026-12-16: "get rid of the decision cards, not the
+        // question cards from the agent"): it is answered in the box like any other reply.
       }
       break;
     case "run.interrupt":

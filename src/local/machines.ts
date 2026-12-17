@@ -427,6 +427,7 @@ type StepState = "waiting" | "doing" | "done" | "failed" | "note";
 interface Step {
   key: string;
   state: StepState;
+  duration?: string;
   title: string;
   detail?: string;
 }
@@ -444,10 +445,11 @@ class Card {
     private readonly draw: (card: UiCard) => Promise<void>,
   ) {}
 
-  set(key: string, state: StepState, title?: string, detail?: string): void {
+  set(key: string, state: StepState, title?: string, detail?: string, duration?: string): void {
     const s = this.steps.find((x) => x.key === key);
     if (s) {
       s.state = state;
+      s.duration = duration;
       if (title) s.title = title;
       if (detail !== undefined) s.detail = detail || undefined;
     } else this.steps.push({ key, state, title: title ?? key, ...(detail ? { detail } : {}) });
@@ -482,7 +484,7 @@ class Card {
       const i = shown.findIndex((s) => s.state === "done" || s.state === "note");
       shown = shown.filter((_, k) => k !== (i < 0 ? 0 : i));
     }
-    const events: TimelineEvent[] = shown.map((s) => ({ when: WHEN[s.state], title: s.title.slice(0, 120), ...(s.detail ? { detail: s.detail.slice(0, 240) } : {}), tone: TONE[s.state], ...(s.state === "doing" ? { tag: "live" } : {}) }));
+    const events: TimelineEvent[] = shown.map((s) => ({ when: WHEN[s.state], title: s.title.slice(0, 120), ...(s.detail ? { detail: s.detail.slice(0, 240) } : {}), tone: TONE[s.state], ...(s.state === "doing" ? { tag: "live" } : s.duration ? { tag: s.duration } : {}) }));
     return { kind: "timeline", title: this.title.slice(0, 120), ...(this.note ? { note: this.note.slice(0, 300) } : {}), events: events.length ? events : [{ when: "Now", title: "Starting", tone: "neutral" }] };
   }
 
@@ -802,13 +804,17 @@ export function machinesTool(d: MachinesDeps) {
         card.head(`On ${c.name}`, "Working");
         const key = `run:${randomBytes(3).toString("hex")}`;
         card.set(key, "doing", `Running on ${c.name}`, a.command!.slice(0, 200));
+        const start = performance.now();
         const r = await termRun(d.links, c.id, a.command!, a.timeoutMs);
+        const elapsed = Math.round(performance.now() - start);
+        const duration = elapsed < 1000 ? `${elapsed} ms` : `${(elapsed / 1000).toFixed(1)} s`;
         const tail = r.out.split("\n").filter((l) => l.trim()).slice(-2).join(" · ").slice(0, 200);
         if (r.error) {
-          card.set(key, "failed", `Couldn't run on ${c.name}`, r.error);
+          card.set(key, "failed", `Couldn't run on ${c.name}`, r.error, duration);
+          card.head(`On ${c.name}`, "It failed");
           return { output: `Couldn't run it on ${c.name}: ${r.error}`, isError: true };
         }
-        card.set(key, r.code === 0 ? "done" : "failed", r.timedOut ? `Stopped after ${Math.round(a.timeoutMs / 1000)} s on ${c.name}` : `Ran on ${c.name}${r.code ? `: exit ${r.code}` : ""}`, tail || a.command!.slice(0, 200));
+        card.set(key, r.code === 0 ? "done" : "failed", r.timedOut ? `Stopped after ${Math.round(a.timeoutMs / 1000)} s on ${c.name}` : `Ran on ${c.name}${r.code ? `: exit ${r.code}` : ""}`, tail || a.command!.slice(0, 200), duration);
         card.head(`On ${c.name}`, r.code === 0 ? "Done" : "It failed");
         return { output: `${r.timedOut ? `Still running after ${Math.round(a.timeoutMs / 1000)} seconds, so it was stopped.` : `Exit ${r.code ?? "unknown"}.`}\n${r.out || "(no output)"}`, ...(r.code === 0 ? {} : { isError: true }) };
       }

@@ -237,10 +237,12 @@ test("Claude Code's usage names the cache: 1 hour, 5 minutes, or nothing when a 
   assert.deepEqual(cacheTtlOf({ cache_creation: { ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 500 }, iterations: [{ type: "message", cache_creation: { ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 0 } }] }), { cacheTtl: 3_600_000 });
 });
 
-test("the switch is on unless turned off, and a change is read at once", async () => {
+test("the switch is off unless the person turns it on, and a change is read at once", async () => {
   const kv = new Map<string, string>();
   const redis = { get: async (k: string) => kv.get(k) ?? null, set: async (k: string, v: string) => void kv.set(k, v) } as never;
-  assert.equal(await idleCompactOn(redis, "t:", "u1", 1), true);
+  assert.equal(await idleCompactOn(redis, "t:", "u1", 1), false, "never set: nothing compacts in the background");
+  await setIdleCompact(redis, "t:", "u1", true);
+  assert.equal(await idleCompactOn(redis, "t:", "u1"), true);
   await setIdleCompact(redis, "t:", "u1", false);
   assert.equal(await idleCompactOn(redis, "t:", "u1"), false);
   await setIdleCompact(redis, "t:", "u1", true);

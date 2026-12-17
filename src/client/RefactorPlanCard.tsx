@@ -66,8 +66,12 @@ export function RefactorPlanCard({ plan }: { plan: RefactorPlan }) {
     const feed = el.closest("[data-slot='session.feed']");
     if (!feed) return;
     const read = () => {
-      const some = (sel: string) => [...feed.querySelectorAll(sel)].some((x) => x !== el && after(el, x));
-      setPhase(some(".rfp-done") ? "done" : some(".rfp-card") ? "replaced" : some("[data-go-ahead]") ? "going" : "");
+      const next = (sel: string) => [...feed.querySelectorAll(sel)].find((x) => x !== el && after(el, x));
+      // Carried out only by a closing line before any newer plan: one after the newer plan is that plan's (a replaced plan said
+      // "Carried out" once its successor was done).
+      const done = next(".rfp-done");
+      const newer = next(".rfp-card");
+      setPhase(done && (!newer || after(done, newer)) ? "done" : newer ? "replaced" : next("[data-go-ahead]") ? "going" : "");
     };
     read();
     const watch = new MutationObserver(read);

@@ -5,15 +5,18 @@
    are their own and untouched here. */
 html .sb-panel-inner {
   --sp-fill: var(--aui-subtle, color-mix(in srgb, var(--ink) 5%, transparent));
-  --sp-t2: color-mix(in srgb, var(--ink) 62%, transparent);
-  --sp-t3: color-mix(in srgb, var(--ink) 48%, transparent);
+  --sp-t2: color-mix(in srgb, var(--ink) 76%, transparent);
+  --sp-t3: color-mix(in srgb, var(--ink) 60%, transparent);
   --sp-t4: color-mix(in srgb, var(--ink) 30%, transparent);
 }
 
-/* ── New thread and its filter: one 32px row, the kbd as the command menu draws it ── */
-html .sb-panel-inner .sb-new-row .sb-new { height: 32px; gap: 8px; padding: 0 6px 0 8px; border-radius: var(--r-sm); font: 500 13px/20px var(--font); transition: background-color .14s ease; }
-html .sb-panel-inner .sb-new-row .sb-new:hover { background: var(--sp-fill) !important; }
-html .sb-panel-inner .sb-new-row .sb-new > svg:first-child { width: 16px; height: 16px; color: var(--sp-t3); }
+/* ── New thread and its filter: one 34px row, the kbd as the command menu draws it ── */
+html .sb-panel-inner .sb-new-row .sb-new {
+  background: var(--card) !important;
+  box-shadow: var(--aui-shadow-card, 0 0 0 var(--hair) var(--border)) !important;
+  height: 34px; gap: 8px; padding: 0 6px 0 8px; border-radius: var(--r-sm); font: 500 13px/20px var(--font); transition: background-color .14s ease; }
+html .sb-panel-inner .sb-new-row .sb-new:hover { background: color-mix(in srgb, var(--ink) 5%, var(--card)) !important; }
+html .sb-panel-inner .sb-new-row .sb-new > svg:first-child { width: 16px; height: 16px; color: var(--acc-text); }
 html .sb-panel-inner .sb-new .dass-kbd { display: inline-grid; place-items: center; min-width: 20px; height: 20px; box-sizing: border-box; margin-left: auto; padding: 0 5px; border: 0; border-radius: var(--r-sm); background: none; box-shadow: inset 0 0 0 var(--hair) color-mix(in srgb, var(--ink) 16%, transparent); color: var(--sp-t3); font: 500 11px/16px var(--font); letter-spacing: .02em; transition: color .14s ease; }
 html .sb-panel-inner .sb-new:hover .dass-kbd { color: var(--sp-t2); }
 html .sb-panel-inner .sb-new-row .sb-filter-btn { border-radius: var(--r-sm); color: var(--sp-t3); transition: background-color .14s ease, color .14s ease; }

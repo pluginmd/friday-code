@@ -81,7 +81,7 @@ const GoalsCard = lazy(() => import("./Goals.js").then((m) => ({ default: m.Goal
 // The sandbox's panel (Arun, 2026-11-30): only once Sandbox is on.
 const SandboxPanel = lazy(() => import("./SandboxPanel.js"));
 // The Work in picker (spec 32, work-in-picker.tsx): its menu loads after the first screen.
-const WorkInPicker = lazy(() => import("./work-in-picker.js"));
+const RunsOnLine = lazy(() => import("./work-in-picker.js").then((m) => ({ default: m.RunsOnLine })));
 const GettingStarted = lazy(() => import("./GettingStarted.js").then((m) => ({ default: m.GettingStarted })));
 const RunLater = lazy(() => import("./ide/RaceButton.js").then((m) => ({ default: m.RunLater })));
 const RaceButton = lazy(() => import("./ide/RaceButton.js").then((m) => ({ default: m.RaceButton })));
@@ -1168,7 +1168,8 @@ export function Code({
             design A: nothing over the box). */}
         {/* Which computer it runs on, on its own line above the box (Computers.tsx RunsOn; Arun, 2026-11-07: "Move the machine
             selector to above the input chat"): its folders and tools are the ones the box offers. */}
-        {/* Folded into Work in (spec 32 section 5.1): Another computer is one of its choices, started from this folder as a bundle. */}
+        {/* Back above the box (Arun, 2026-12-16): This Mac or another computer, which starts from this folder as a bundle there. */}
+        {isLocal() && hasMachine && !pr && <Suspense fallback={null}><RunsOnLine value={workIn} onChange={setWorkIn} onAdd={() => setAdding(true)} disabled={busy} repo={!!folder?.isRepo} /></Suspense>}
         {adding && <AddComputerDialog onClose={() => setAdding(false)} />}
       </div>
       <form
@@ -1561,7 +1562,23 @@ export function Code({
             {/* The sandbox (runner/sandbox.ts), at the right of where it works (Arun, 2026-11-30: "put the docker thing where the like folder
                 picker thing is under the input chat and place it to the right side"): for the tools its image has. */}
             {/* Work in (spec 32 section 5.1, work-in.tsx): this folder, a new worktree, a container, or another of your computers. */}
-            {hasMachine && !pr && <Suspense fallback={null}><WorkInPicker value={workIn} onChange={setWorkIn} sandboxable={sandboxable} onAdd={() => setAdding(true)} disabled={busy} repo={!!folder?.isRepo} /></Suspense>}
+            {/* The Sandbox pill back at the right (Arun, 2026-12-16: "this is confusing bring back sandbox thing we had before and place
+                it to the right side"): Off works in the folder on this computer; Docker sandbox boxes it (a worktree of a repository). On
+                another computer (Runs on, above the box) it works in its own worktree there, so there is nothing to pick. */}
+            {hasMachine && !pr && sandboxable && workIn.kind !== "machine" && (
+              <MenuButton
+                className={`where-pill sandbox-pill${sandboxed ? " on" : " off"}`}
+                label="Sandbox"
+                text={sandboxed ? (where.network ? "Sandbox" : "Sandbox · offline") : "Sandbox off"}
+                mark={<Icon name="box" size={16} />}
+                items={() => [
+                  { heading: "Sandbox" },
+                  { label: "Off", icon: "server", checked: !where.sandbox, title: "Runs in the folder on this computer, as your own tools do.", onSelect: () => (keepWorkIn({ kind: "folder" }), setWorkIn({ kind: "folder" })) },
+                  { label: "Docker sandbox", icon: "box", checked: where.sandbox, title: "Only this folder is mounted. Your keys and sign-ins stay outside; the tool signs in with its own token.", onSelect: () => setWhere((w) => ({ ...w, sandbox: true })) },
+                  ...(where.sandbox ? [{ heading: "" } as const, { label: "Internet access", icon: "globe" as const, multi: true, checked: where.network, sub: where.network ? "It can install packages and call APIs" : "Cut off: only its folder, no web", onSelect: () => setWhere((w) => ({ ...w, network: !w.network })) }] : []),
+                ]}
+              />
+            )}
           </div>
         )}
       {/* Its own panel while Sandbox is on, gone when it's off (SandboxPanel.tsx): Docker, sign-in, the sandboxes there are. */}

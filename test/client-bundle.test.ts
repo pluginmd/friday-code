@@ -171,7 +171,9 @@ for (const edition of ["hosted", "local"] as const) {
     // To 479 on Dec 16 2026 (478.3 local, +0.6): a sidebar row's step said truly, from real logs (step-words.ts: Codex's shell
     // wrapper taken off, chains split outside quotes, long paths said by their last parts, Claude Code's own tools named), and the
     // row says it in its first frame, so it can't wait.
-    const FIRST = 479;
+    // To 480 on Dec 16 2026 (479.6 local, +1.3): the sidebar row says the computer a thread runs on ("Running on MacM4"), the box
+    // its Sandbox pill again and the rail asks this computer's usage, all in the first frame (Arun's asks the same evening).
+    const FIRST = 480;
     assert.ok(kb < FIRST, `The first screen downloads ${kb.toFixed(1)} KB brotli of app.js and its static imports, ${(kb - FIRST).toFixed(1)} KB over its ${FIRST} KB budget: something now loads with the app that could wait. Load it lazily (lazy-answer.tsx, React.lazy) or say why above and raise the budget. Its biggest modules as built: ${first.biggest}.`);
     // A session link waits on the session screen too: CodeMirror (~150 KB packed) loads with the first file opened, not here
     // (mirror-editor.tsx). Nov 4 2026, merged with build/e2e-hardening: 890 KB hosted (1,048 KB before; Oct 22: 710 KB).
@@ -315,7 +317,9 @@ for (const edition of ["hosted", "local"] as const) {
     // requests a reply opened (run-block.tsx prsOpened); the card itself and what it reads of the call load when one shows.
     // To 1050 on Dec 16 2026 (1049.5 local, 1048.6 hosted): a step said truly from real logs (step-words.ts, the first screen's +0.6
     // above), drawn by the sidebar row and the working line in a live session's first frame. Hosted already stood at 1048.5 before it.
-    const SESSION = 1050;
+    // To 1051 the same evening (1050.1 hosted, +0.6): the sidebar's computer line above, and the chat's picture frame drawing a
+    // screenshot that was already loaded (ChatPictures.tsx) instead of an empty tile.
+    const SESSION = 1051;
     assert.ok(session.kb < SESSION, `A session link downloads ${session.kb.toFixed(1)} KB brotli before it can draw, ${(session.kb - SESSION).toFixed(1)} KB over its ${SESSION} KB budget: something now loads with the session screen that could wait for the card or panel that shows it. Its biggest modules as built: ${session.biggest}.`);
   });
 }

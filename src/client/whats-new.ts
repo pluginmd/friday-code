@@ -25,20 +25,20 @@ export interface WhatsNewNotes {
 /** The drawings a bento tile can show (whats-new-bento.tsx); a release with something new to show adds one. */
 export type BentoArt = "tabs" | "checks" | "threadtab" | "git" | "captain" | "ticket" | "layout" | "review" | "browser" | "move" | "box" | "keep" | "race" | "cards" | "limits" | "night" | "done" | "phone" | "chat" | "ways" | "steps" | "note" | "commit" | "search" | "sealed" | "linked" | "fastchecks" | "prpanel" | "workin" | "composer";
 
-// 0.4.18 (2026-12-16), as its cover ("Split it up. Land it as one.", HQ release-covers/0.4.18): five parts of the release, not one
+// 0.4.18 (2026-12-16), as its cover ("Many agents. Every computer.", HQ release-covers/0.4.18): five parts of the release, not one
 // feature five ways (Arun, 2026-12-16: "go over everything we have done, not just the same things repeating").
 export const WHATS_NEW: WhatsNewNotes = {
   version: "0.4.18",
-  title: "Split it up. Land it as one.",
-  summary: "Big tasks run as linked threads and land as one commit the parent thread checks. The chat is quieter, and a thread can switch coding tools.",
+  title: "Many agents. Every computer.",
+  summary: "Big tasks split into linked threads that run across your computers and land as one commit the parent thread checks. A thread can switch coding tools.",
   bento: {
-    headline: "Split it up. Land it as one.",
+    headline: "Many agents. Every computer.",
     also: ["Switch coding tools in any thread", "A quieter chat", "Teach a crew mate by showing it", "Keyboard shortcuts you can change"],
     tiles: [
       { art: "linked", title: "Linked threads", line: "Split a big task. The parts run side by side, then land as one commit." },
       { art: "fastchecks", title: "Faster checks", line: "Only the tests a change touches." },
       { art: "prpanel", title: "Pull requests, start to merge", line: "One button per step. GitLab too." },
-      { art: "workin", title: "Choose where it works", line: "A worktree, container or computer." },
+      { art: "workin", title: "Choose where it runs", line: "Another computer, or a sandbox." },
       { art: "composer", title: "A message box that keeps up", line: "Send now, take back, set aside." },
     ],
   },

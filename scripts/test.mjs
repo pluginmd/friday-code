@@ -1,14 +1,14 @@
 // `npm test`: every test file, or the ones named (`npm test -- test/a.test.ts`).
 //
 // The files are listed here rather than by a glob in package.json, because npm on Windows hands `test/*.test.ts` over as
-// it is and nothing runs. At most six files run at once: every file starts its own server, Redis connections and runner
+// it is and nothing runs. At most six files run at once (fewer on a computer with fewer cores): every file starts its own server, Redis connections and runner
 // processes, and with one per core (eleven here) about ten tests a run failed only from the load, each passing alone.
 //
 // Nothing can hang it: each test has three minutes (the slowest real one took 35 s on a loaded laptop; a test that needs
 // longer says so with its own `timeout`), and the whole run has FRIDAY_TEST_RUN_MIN minutes (25 by default), after which it
 // and every process it started are stopped (scripts/test-group.mjs).
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { availableParallelism, tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawn } from "node:child_process";
@@ -88,8 +88,11 @@ if (!standIn.length && !env.REDIS_URL && !(await answers(6379))) {
 // 22, three cores) nine files that start Friday ran past three minutes and were cut off with every test in them (2026-12-16), so
 // there a file has the ten minutes it had before.
 const perTest = Number(process.versions.node.split(".")[0]) >= 24 ? 180_000 : 600_000;
+// No more files at once than cores, between two and six: on the three-core public Mac CI six at a time left Fridays started in a
+// process of their own more than 90 s from answering, and their tests failed only from the load (2026-12-16).
+const atOnce = Math.min(6, Math.max(2, availableParallelism()));
 const code = await runGroup(
-  [tsx, "--import", "./test/css.mjs", ...standIn, "--test", "--test-force-exit", `--test-timeout=${perTest}`, "--test-concurrency=6", "--test-reporter=spec", "--test-reporter-destination=stdout", "--test-reporter=./test/file-times.mjs", `--test-reporter-destination=${timesOut}`, ...files],
+  [tsx, "--import", "./test/css.mjs", ...standIn, "--test", "--test-force-exit", `--test-timeout=${perTest}`, `--test-concurrency=${atOnce}`, "--test-reporter=spec", "--test-reporter-destination=stdout", "--test-reporter=./test/file-times.mjs", `--test-reporter-destination=${timesOut}`, ...files],
   { env, minutes: Number(process.env.FRIDAY_TEST_RUN_MIN) || 25, label: "npm test (FRIDAY_TEST_RUN_MIN)" },
 );
 ownRedis?.kill();

@@ -42,7 +42,7 @@ export function IdleCompactRow({ identity }: { identity: Identity }) {
 
 export function IdleCompactControl({ identity }: { identity: Identity }) {
   const on = useIdleCompact(identity);
-  return <Switch aria-label="Tidy context while idle" checked={on !== false} disabled={on === null} onCheckedChange={(v) => void setIdleCompact(identity, v).catch(() => {})} />;
+  return <Switch aria-label="Tidy context while idle" checked={on === true} disabled={on === null} onCheckedChange={(v) => void setIdleCompact(identity, v).catch(() => {})} />;
 }
 
 /** Storage & data › Privacy: the open-source edition's anonymous counts (../usage.ts says what is sent and what never is). */

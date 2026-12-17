@@ -5,19 +5,19 @@
    on every row, no day labels. Folded, a card is its head with the most pressing state as a chip. */
 
 .sb-tray.sb-card, .sb-card.sb-proj-card {
-  margin: 0 0 8px;
+  margin: 0 0 4px;
   padding: 0 !important;
   border: 0;
   border-radius: var(--r-lg);
   background: var(--card);
-  box-shadow: 0 0 0 var(--hair) var(--border-strong);
+  box-shadow: var(--aui-shadow-card, 0 0 0 var(--hair) var(--border));
   overflow: clip;
 }
 html.dark :is(.sb-tray.sb-card, .sb-card.sb-proj-card) { box-shadow: 0 0 0 var(--hair) var(--border-strong); }
 
-/* The head: a 20px tile, the name 13/500 with its chevron just after it, the count faint at the right; 38px, the whole of a folded
+/* The head: a 20px tile, the name 13/600 with its chevron just after it, the count faint at the right; 38px, the whole of a folded
    card. */
-.sb-tray.sb-card [data-sidebar="group-label"] { height: 38px; padding: 0 6px 0 10px !important; color: var(--ink); font-size: 13px; font-weight: 500; }
+.sb-tray.sb-card [data-sidebar="group-label"] { height: 38px; padding: 0 6px 0 10px !important; color: var(--ink); font-size: 13px; font-weight: 600; }
 /* The count stays under the filter button above the list (Arun, 2026-11-19: "line up the filter button with the numbers"), so the head
    is 6px in on its right where the mock had 10. */
 .sb-tray.sb-card [data-sidebar="group-label"]:hover, .sb-card.sb-proj-card > .dass-row:hover { background: var(--hover) !important; color: var(--ink); }
@@ -202,9 +202,15 @@ html .sb-panel-inner .sb-scroll .sb-kids .dass-row.sb-row[data-active="true"] .d
 .sb-shared { padding: 0 4px; border: 1px solid var(--border-strong, var(--border)); border-radius: 4px; color: var(--text-muted); font-size: 10.5px; line-height: 14px; }
 .sb-queued { opacity: .7; cursor: default; }
 .sb-queued .dass-row-title { color: var(--text-muted); }
-/* Orca's machine heading (spec 32 section 5): only when a card's threads are on more than one computer. */
-.sb-machine { padding: 8px 10px 2px; color: var(--text-muted); font-size: 11px; font-weight: 500; letter-spacing: 0.01em; }
-.sb-machine:first-child { padding-top: 2px; }
+/* The other computer a thread runs on, on its row (Arun, 2026-12-16): the diff chip's shape, quiet, its name cut short if long. */
+.sb-on-machine { display: inline-flex; flex: none; align-items: center; gap: 4px; height: 18px; max-width: 92px; margin-left: 4px; padding: 0 5px; border-radius: 5px; background: var(--hover); color: var(--text-muted); font: 500 11.5px/1 var(--font-sans); }
+.sb-on-machine svg { flex: none; }
+.sb-on-machine-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* On a row's second line: where it runs, in words, before its branch; the branch gives way first. */
+.sb-running-on { display: inline-flex; flex: none; align-items: center; gap: 4px; max-width: 70%; color: var(--text-muted); font: 500 12px/18px var(--font-sans); }
+.sb-running-on svg { flex: none; }
+.sb-running-on-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sb-running-on + .sb-branch::before { content: "·"; margin-right: 6px; color: var(--faint); }
 /* The row end's tool mark centred on the title's line (Arun, 2026-12-14: "make sure the model icon for the parent threads are
    properly centered with the session title text"): the end is a box the title line's height, its mark in the middle; the hover
    actions, taller, spill over it rather than grow the row ("broken on hover"). */

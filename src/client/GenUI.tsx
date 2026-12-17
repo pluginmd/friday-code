@@ -9,16 +9,20 @@ import { FileIcon } from "./fileIcons.js";
 import { ideHint } from "./ide/mode.js";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
-import { DecisionCard } from "./decision-card.js";
+import { Card, CardFooter, CardHeader } from "./components/affect/card.js";
+import { Badge } from "./components/affect/badge.js";
+import { Button } from "./components/affect/button.js";
+import { numeric, sortRows, nextSort, type ColumnSort } from "./gen-ui-sort.js";
 import { localPicture } from "./LiveBlock.js";
 import { SiteIcon } from "./WorkRail.js";
 import type { Send } from "./useSession.js";
 import { Picker } from "./ui.js";
+import { MachineTimeline, isMachineRun } from "./MachineTimeline.js";
 import "./gen-ui.css";
 // What an agent showed (show), only once such a card is drawn: none of it loads with the session screen.
 const VisualCard = lazy(() => import("./gen-ui-visual.js").then((m) => ({ default: m.VisualCard })));
 const ItemView = lazy(() => import("./gen-ui-visual.js").then((m) => ({ default: m.ItemView })));
-const openItem = (...a: Parameters<typeof import("./gen-ui-visual.js").openItem>) => void import("./gen-ui-visual.js").then((m) => m.openItem(...a));
+import { openItem } from "./gen-ui-open.js";
 import { Guard, GuardLine } from "./guard.js";
 import { mateOn } from "./Teammates.js";
 import { teamColour } from "./teammate-block.js";
@@ -64,8 +68,8 @@ type Sender = { sending: string | null; go: (action: string, label: string, valu
 type CardProps = { card: UiCard; id: string; lane: string; seq: number; events: SessionEvent[]; answer: Answer | null; sender: Sender; sid: string; invite: string; updatedAt: number; roots: string[] };
 
 const DRAW: Record<UiCard["kind"], (p: CardProps) => ReactNode> = {
-  choices: (p) => <Choices {...p} />,
-  pictures: (p) => <Pictures {...p} />,
+  choices: (p) => <OptionPicker {...p} />,
+  pictures: (p) => <OptionPicker {...p} />,
   changes: (p) => <Changes {...p} />,
   run: (p) => <Run {...p} />,
   select: (p) => <Select {...p} />,
@@ -80,7 +84,7 @@ const DRAW: Record<UiCard["kind"], (p: CardProps) => ReactNode> = {
   // What it made, as it is (gen-ui-visual.tsx): takes on a design to pick from are the pictures card, each take drawn as itself.
   visual: (p) =>
     p.card.pick ? (
-      <Pictures {...p} />
+      <OptionPicker {...p} />
     ) : (
       <Suspense fallback={null}>
       <VisualCard
@@ -115,7 +119,7 @@ const DRAW: Record<UiCard["kind"], (p: CardProps) => ReactNode> = {
   ),
   form: (p) => <Form {...p} />,
   sources: (p) => (
-    <Shell card={p.card}>
+    <Shell card={p.card} aside={<Badge>{p.card.links?.length === 1 ? "1 source" : `${p.card.links?.length ?? 0} sources`}</Badge>}>
       <Sources card={p.card} sid={p.sid} invite={p.invite} />
     </Shell>
   ),
@@ -147,43 +151,43 @@ function useAnswer(card: UiCard | null, id: string, lane: string, send: Send): S
 
 /** Each kind's small mark at its head: what kind of thing it is, at a glance. */
 type Mark = LucideIcon | ((p: React.SVGProps<SVGSVGElement>) => React.ReactElement);
-const MARK: Partial<Record<UiCard["kind"], Mark>> = { visual: MonitorPlayIcon, pictures: ImagesIcon, changes: FileDiffIcon, run: FlaskConicalIcon, select: ListChecksIcon, goahead: ShieldCheckIcon, stats: BarChart3Icon, slots: CalendarClockIcon, matrix: ScaleIcon, links: LinkIcon, file: FileCodeIcon, timeline: HistoryIcon, table: TableIcon, chart: BarChart3Icon, compare: Columns2Icon, form: TextCursorInputIcon, sources: GlobeIcon };
+const MARK: Partial<Record<UiCard["kind"], Mark>> = { choices: ListChecksIcon, visual: MonitorPlayIcon, pictures: ImagesIcon, changes: FileDiffIcon, run: FlaskConicalIcon, select: ListChecksIcon, goahead: ShieldCheckIcon, stats: BarChart3Icon, slots: CalendarClockIcon, matrix: ScaleIcon, links: LinkIcon, file: FileCodeIcon, timeline: HistoryIcon, table: TableIcon, chart: BarChart3Icon, compare: Columns2Icon, form: TextCursorInputIcon, sources: GlobeIcon };
 const DRAFT_ON: Record<NonNullable<UiCard["channel"]>, { icon: Mark; word: string }> = { email: { icon: MailIcon, word: "Email" }, x: { icon: AtSignIcon, word: "Post on X" }, linkedin: { icon: LayoutGridIcon, word: "LinkedIn post" }, chat: { icon: MessageSquareIcon, word: "Chat message" }, post: { icon: PencilLineIcon, word: "Post" }, doc: { icon: FileTextIcon, word: "Doc" }, sms: { icon: MessageSquareIcon, word: "Text message" } };
 
 /** The card every kind shares: its mark, title, a line under it, what sits at its right, then the thing, then its foot. */
 function Shell({ card, aside, children, foot, className, tag }: { card: UiCard; aside?: ReactNode; children?: ReactNode; foot?: ReactNode; className?: string; tag?: ReactNode }) {
+  const [compact, setCompact] = useState(false);
   const Mark = card.kind === "draft" ? DRAFT_ON[card.channel ?? "post"].icon : MARK[card.kind];
   return (
-    <section className={cn("gc", className)} aria-label={card.title}>
-      <header className="gc-head">
-        {Mark && (
-          <span className="gc-mark" aria-hidden="true">
-            <Mark />
-          </span>
-        )}
-        <div>
-          <p className="gc-title">{card.title}</p>
-          {card.note && <p className="gc-sub">{card.note}</p>}
-        </div>
-        {(aside || tag) && (
+    <Card as="section" className={cn("gc", className, compact && "gc-compact")} aria-label={card.title}>
+      <CardHeader
+        className="gc-head"
+        title={card.title}
+        titleAs="p"
+        description={compact && !["goahead", "choices", "form"].includes(card.kind) ? undefined : card.note}
+        icon={Mark && <span className="gc-mark" aria-hidden="true"><Mark /></span>}
+        action={
           <div className="gc-aside">
-            {aside}
-            {tag}
+            {aside}{tag}
+            <button className="gc-density" type="button" aria-pressed={compact} aria-label={compact ? "Show detailed card" : "Show compact card"}
+              title={compact ? "Detailed" : "Compact"} onClick={() => setCompact(!compact)}>
+              <ChevronRightIcon aria-hidden="true" />
+            </button>
           </div>
-        )}
-      </header>
+        }
+      />
       {children}
       {foot}
-    </section>
+    </Card>
   );
 }
 
 function Foot({ meta, children }: { meta?: ReactNode; children?: ReactNode }) {
   return (
-    <div className="gc-foot">
+    <CardFooter className="gc-foot">
       <span className="gc-meta">{meta}</span>
       {children}
-    </div>
+    </CardFooter>
   );
 }
 
@@ -223,9 +227,9 @@ function Actions({ actions, onPress, disabled, meta, primaryLabel }: { actions: 
       )}
       <Foot meta={meta}>
         {actions.map((a) => (
-          <button key={a.name} type="button" className={cn("gb", a.primary && "pri", asking?.name === a.name && "on")} disabled={disabled?.(a)} onClick={() => (a.input ? setAsking((x) => (x?.name === a.name ? null : a)) : onPress(a))}>
+          <Button key={a.name} size="sm" variant={a.primary ? "primary" : "secondary"} aria-expanded={a.input ? asking?.name === a.name : undefined} disabled={disabled?.(a)} onClick={() => (a.input ? setAsking((x) => (x?.name === a.name ? null : a)) : onPress(a))}>
             {primaryLabel?.(a) ?? a.label}
-          </button>
+          </Button>
         ))}
       </Foot>
     </>
@@ -234,48 +238,36 @@ function Actions({ actions, onPress, disabled, meta, primaryLabel }: { actions: 
 
 const letter = (i: number) => String.fromCharCode(65 + i);
 
-/** Choices: the decision card agents' questions get, its press going back as the card's answer. */
-function Choices({ card, seq, answer, sender }: CardProps) {
-  const options = (card.options ?? []).map((o) => o.label);
-  const done = answer ? String(answer.values.option ?? answer.values.note ?? answer.text) : undefined;
-  return (
-    <DecisionCard
-      id={seq}
-      question={card.title}
-      {...(card.note ? { detail: card.note } : {})}
-      options={options}
-      {...(card.recommended ? { recommended: card.recommended } : {})}
-      {...(done ? { done } : {})}
-      onAnswer={async (text) => {
-        const picked = options.includes(text);
-        sender.go(picked ? "pick" : "other", picked ? text : "Something else", picked ? { option: text } : { note: text });
-        return true;
-      }}
-    />
-  );
-}
-
-/** Pictures: two to four options as the pictures themselves, picked by a press or its letter; one is sent. */
-function Pictures({ card, id, lane, answer, sender, sid, invite, roots }: CardProps) {
+/** Choices and pictures share selection, custom answers and submission. */
+function OptionPicker({ card, id, lane, answer, sender, sid, invite, roots }: CardProps) {
+  const textOnly = card.kind === "choices";
   // Takes an agent showed (show with pick): each drawn as what it is (a page working, a picture), opening big from its corner.
   const takes = card.kind === "visual" ? (card.shown ?? []) : null;
   const options: { label: string; detail?: string; image?: string }[] = takes ? takes.map((t) => ({ label: t.label, ...(t.note ? { detail: t.note } : {}) })) : (card.options ?? []);
-  const done = answer ? String(answer.values.option ?? "") : null;
-  const [sel, setSel] = useState<string | null>(null);
+  const done = answer ? String(answer.values.option || answer.values.note || answer.text) : null;
+  const [selected, setSel] = useState<string | null>(null);
+  const sel = options.some((o) => o.label === selected) ? selected : null;
   const [writing, setWriting] = useState(false);
   const [note, setNote] = useState("");
   const pick = (label: string) => sender.go("pick", label, { option: label });
   const keys = (e: ReactKeyboardEvent) => {
-    if (done || sender.sending || writing) return;
+    if (done || sender.sending || writing || e.altKey || e.ctrlKey || e.metaKey) return;
     const i = e.key.length === 1 ? e.key.toUpperCase().charCodeAt(0) - 65 : -1;
-    if (i >= 0 && i < options.length) (e.preventDefault(), setSel(options[i]!.label));
-    else if (e.key === "Enter" && sel) (e.preventDefault(), pick(sel));
+    if (["ArrowRight", "ArrowDown", "ArrowLeft", "ArrowUp"].includes(e.key) && options.length) {
+      e.preventDefault();
+      const forward = e.key === "ArrowRight" || e.key === "ArrowDown";
+      const at = options.findIndex((o) => o.label === sel);
+      const next = ((at < 0 && !forward ? 0 : at) + (forward ? 1 : -1) + options.length) % options.length;
+      setSel(options[next]!.label);
+      e.currentTarget.querySelectorAll<HTMLButtonElement>(".pc-opt")[next]?.focus();
+    } else if (i >= 0 && i < options.length) (e.preventDefault(), setSel(options[i]!.label));
+    else if (e.key === "Enter" && sel && e.target === e.currentTarget) (e.preventDefault(), pick(sel));
   };
   const chosen = done ?? sender.sending ?? sel;
   return (
     <Shell
       card={card}
-      className="gc-pictures"
+      className={textOnly ? "gc-choices" : "gc-pictures"}
       foot={
         done || sender.sending ? (
           <Sent text={done || sender.sending!} sending={!done} />
@@ -298,48 +290,44 @@ function Pictures({ card, id, lane, answer, sender, sid, invite, roots }: CardPr
             <button type="button" className="gb ghost" onClick={() => setWriting(true)}>
               Something else
             </button>
-            <button type="button" className="gb pri" disabled={!sel} onClick={() => sel && pick(sel)}>
-              {sel ? `Use ${letter(options.findIndex((o) => o.label === sel))}` : "Pick one"}
-            </button>
+            <Button size="sm" disabled={!sel} onClick={() => sel && pick(sel)}>
+              {textOnly ? "Continue" : sel ? `Use ${letter(options.findIndex((o) => o.label === sel))}` : "Pick one"}
+            </Button>
           </Foot>
         )
       }
     >
-      <div className={cn("pc", (done || sender.sending) && "done")} role="radiogroup" aria-label={card.title} tabIndex={0} onKeyDown={keys} data-n={options.length}>
+      <div className={cn("pc", textOnly && "pc-text", (done || sender.sending) && "done")} role="radiogroup" aria-label={card.title} tabIndex={0} onKeyDown={keys} data-n={options.length}>
         {options.map((o, i) => {
           const image = o.image;
           const src = image ? localPicture(image) : null;
           const take = takes?.[i];
           return (
-            <button key={o.label} type="button" role="radio" aria-checked={chosen === o.label} className="pc-opt" disabled={!!done || !!sender.sending} onClick={() => setSel(o.label)} onDoubleClick={() => (take ? openItem(sid, card, id, lane, i) : pick(o.label))}>
-              <span className={cn("pc-shot", take && "pc-take")}>
-                {take ? (
-                  <Suspense fallback={null}>
-                    <ItemView item={take} sid={sid} invite={invite} roots={roots} size="tile" />
-                  </Suspense>
-                ) : src ? <img src={src} alt="" loading="lazy" onLoad={(e) => (e.currentTarget.dataset.on = "")} /> : <span className="pc-missing">{image}</span>}
-                {take && (
-                  <span
-                    role="button"
-                    tabIndex={-1}
-                    className="pc-open"
-                    title="Open it big"
-                    aria-label={`Open ${o.label} big`}
-                    onClick={(e) => (e.stopPropagation(), openItem(sid, card, id, lane, i))}
-                  >
-                    <ExpandIcon aria-hidden="true" />
+            <div className="pc-item" key={o.label}>
+              <button type="button" role="radio" aria-checked={chosen === o.label} className="pc-opt" disabled={!!done || !!sender.sending} onClick={() => setSel(o.label)} onDoubleClick={textOnly ? undefined : () => (take ? openItem(sid, card, id, lane, i) : pick(o.label))}>
+                {!textOnly && <span className={cn("pc-shot", take && "pc-take")}>
+                  {take ? (
+                    <Suspense fallback={null}>
+                      <ItemView item={take} sid={sid} invite={invite} roots={roots} size="tile" />
+                    </Suspense>
+                  ) : src ? <img src={src} alt="" loading="lazy" onLoad={(e) => (e.currentTarget.dataset.on = "")} /> : <span className="pc-missing">{image}</span>}
+                  {o.label === card.recommended && <span className="gc-rec">Recommended</span>}
+                </span>}
+                <span className="pc-cap">
+                  <kbd aria-hidden="true">{letter(i)}</kbd>
+                  <span>
+                    <b className="pc-label">{o.label} {textOnly && o.label === card.recommended && <Badge tone="info">Recommended</Badge>}</b>
+                    {o.detail && <small>{o.detail}</small>}
                   </span>
-                )}
-                {o.label === card.recommended && <span className="gc-rec">Recommended</span>}
-              </span>
-              <span className="pc-cap">
-                <kbd aria-hidden="true">{letter(i)}</kbd>
-                <span>
-                  <b>{o.label}</b>
-                  {o.detail && <small>{o.detail}</small>}
                 </span>
-              </span>
-            </button>
+              </button>
+              {take && (
+                <button type="button" className="pc-open" title="Open in side panel" aria-label={`Open ${o.label} in side panel`}
+                  onKeyDown={(e) => e.stopPropagation()} onClick={() => openItem(sid, card, id, lane, i)}>
+                  <ExpandIcon aria-hidden="true" />
+                </button>
+              )}
+            </div>
           );
         })}
       </div>
@@ -534,10 +522,9 @@ function Run({ card, lane, seq, events, answer, sender, updatedAt }: CardProps) 
       card={card}
       className={cn("gc-run", done && "is-done", failed > 0 && "has-fail")}
       aside={
-        <span className={cn("lr-live", done && "off")}>
-          <i aria-hidden="true" />
-          {done ? `${failed ? "Finished" : "Passed"} in ${clockOf(took)}` : clockOf(took)}
-        </span>
+        <Badge tone={!done ? "info" : failed ? "danger" : passed ? "success" : "neutral"} live={!done} dot>
+          {done ? `${failed ? `${failed} failed` : passed ? "Passed" : "Finished"} · ${clockOf(took)}` : `Running · ${clockOf(took)}`}
+        </Badge>
       }
       foot={
         answer || sender.sending ? (
@@ -548,9 +535,10 @@ function Run({ card, lane, seq, events, answer, sender, updatedAt }: CardProps) 
       }
     >
       {card.command && <p className="lr-cmd">{card.command}</p>}
-      <div className="lr-bar" role="progressbar" aria-valuemin={0} aria-valuemax={total ?? 100} aria-valuenow={total ? ran : Math.round(pct)} aria-label="How far it has got">
-        <span className="fill" style={{ width: `${pct}%` }} />
-        {total ? failures.slice(0, failed).map((_, i) => <span key={i} className="tickmark" style={{ left: `${Math.min(99, ((passed * (i + 1)) / Math.max(1, failed + 1) / total) * 100)}%` }} />) : null}
+      <div className="lr-bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={total || done ? Math.round(pct) : undefined} aria-label="Test progress">
+        {([["passed", passed], ["failed", failed], ["skipped", skipped]] as const).map(([kind, count]) =>
+          count > 0 && <span key={kind} className={kind} style={{ width: `${pct * count / ran}%` }} />
+        )}
         {!done && !total && <span className="lr-sweep" />}
       </div>
       <div className="lr-nums">
@@ -587,20 +575,17 @@ function Run({ card, lane, seq, events, answer, sender, updatedAt }: CardProps) 
   );
 }
 
-/** A cell that is a number lines up on the right, as in a spreadsheet. */
-const numeric = (v: string) => /^[-+]?[\d.,]+\s?(%|ms|s|KB|MB|GB|x|×)?$/.test(v.trim());
-const sortKey = (v: string) => (numeric(v) ? Number(v.replace(/[^\d.-]/g, "")) : v.toLowerCase());
 
 /** Select: rows to tick, sorted by a column; the button counts what's ticked. */
 function Select({ card, answer, sender }: CardProps) {
   const cols = card.columns ?? [];
   const items = card.items ?? [];
   const [ticked, setTicked] = useState<Set<string>>(() => new Set(items.filter((x) => x.checked).map((x) => x.id)));
-  const [sort, setSort] = useState<{ col: number; up: boolean } | null>(null);
+  const [sort, setSort] = useState<ColumnSort>(null);
   const done = answer || sender.sending;
   const final = answer ? new Set(((v) => (Array.isArray(v) ? v : v ? [v] : []))(answer.values.items).map(String)) : ticked;
   const right = cols.map((_, i) => items.length > 0 && items.every((r) => !r.cells[i] || numeric(r.cells[i]!)));
-  const rows = useMemo(() => (sort ? [...items].sort((a, b) => ((x, y) => (x < y ? -1 : x > y ? 1 : 0))(sortKey(a.cells[sort.col] ?? ""), sortKey(b.cells[sort.col] ?? "")) * (sort.up ? 1 : -1)) : items), [items, sort]);
+  const rows = useMemo(() => sortRows(items, sort, (row, col) => row.cells[col]), [items, sort]);
   const trend = items.some((x) => x.trend?.length);
   const toggle = (id: string) => !done && setTicked((t) => ((n) => (n.has(id) ? n.delete(id) : n.add(id), n))(new Set(t)));
   const all = ticked.size === items.length;
@@ -637,7 +622,7 @@ function Select({ card, answer, sender }: CardProps) {
               </th>
               {cols.map((c, i) => (
                 <th key={i} scope="col" className={cn(right[i] && "num")} aria-sort={sort?.col === i ? (sort.up ? "ascending" : "descending") : undefined}>
-                  <button type="button" data-on={sort?.col === i ? (sort.up ? "up" : "down") : undefined} onClick={() => setSort((s) => (s?.col === i ? (s.up ? { col: i, up: false } : null) : { col: i, up: !right[i] }))}>
+                  <button type="button" data-on={sort?.col === i ? (sort.up ? "up" : "down") : undefined} onClick={() => setSort((s) => nextSort(s, i, !!right[i]))}>
                     {c}
                     <ArrowDownIcon aria-hidden="true" />
                   </button>
@@ -742,10 +727,7 @@ function GoAhead({ card, answer, sender }: CardProps) {
       card={card}
       className="gc-goahead"
       tag={
-        <span className="ga-tag">
-          <ShieldCheckIcon aria-hidden="true" />
-          Go-ahead
-        </span>
+        <Badge tone="warning">Approval</Badge>
       }
       foot={
         done ? (
@@ -836,7 +818,8 @@ function Form({ card, answer, sender }: CardProps) {
 
 function Table({ card }: { card: UiCard }) {
   const cols = card.columns ?? [];
-  const rows = card.rows ?? [];
+  const [sort, setSort] = useState<ColumnSort>(null);
+  const rows = useMemo(() => sortRows(card.rows ?? [], sort, (row, col) => row[col]), [card.rows, sort]);
   const right = cols.map((_, i) => rows.length > 0 && rows.every((r) => !r[i] || numeric(r[i]!)));
   return (
     <div className="gu-table-wrap">
@@ -844,8 +827,10 @@ function Table({ card }: { card: UiCard }) {
         <thead>
           <tr>
             {cols.map((c, i) => (
-              <th key={i} className={cn(right[i] && "num")} scope="col">
-                {c}
+              <th key={i} className={cn(right[i] && "num")} scope="col" aria-sort={sort?.col === i ? (sort.up ? "ascending" : "descending") : undefined}>
+                <button type="button" onClick={() => setSort((s) => nextSort(s, i, !!right[i]))}>
+                  {c}<ArrowDownIcon aria-hidden="true" />
+                </button>
               </th>
             ))}
           </tr>
@@ -988,9 +973,14 @@ function Sources({ card, sid, invite }: { card: UiCard; sid: string; invite: str
                 <ArrowUpRightIcon className="size-3" />
               </span>
               <span className="gu-source-host">{hostOf(l.url)}</span>
-              {l.note && <span className="gu-source-note">{l.note}</span>}
             </span>
           </a>
+          {l.note && (
+            <details className="gu-source-note" open={i === 0}>
+              <summary>Source note</summary>
+              {l.note}
+            </details>
+          )}
         </li>
       ))}
     </ul>
@@ -1078,10 +1068,9 @@ function Stats({ card }: CardProps) {
               </span>
               <span className="st-meta">
                 {t.delta && (
-                  <span className="st-delta" data-tone={tone}>
-                    <Trend aria-hidden="true" />
+                  <Badge tone={tone === "good" ? "success" : tone === "bad" ? "danger" : "neutral"} icon={<Trend aria-hidden="true" />}>
                     {t.delta}
-                  </span>
+                  </Badge>
                 )}
                 {t.note && <span className="st-note">{t.note}</span>}
               </span>
@@ -1119,7 +1108,7 @@ function Draft({ card, answer, sender }: CardProps) {
       className={cn("gc-draft", `on-${card.channel ?? "post"}`)}
       aside={
         <span className="df-on">
-          {on.word}
+          <Badge>{on.word}</Badge>
           {card.limit ? <span className={cn("df-count", over && "over")}>{`${shown.length}/${card.limit}`}</span> : null}
         </span>
       }
@@ -1187,9 +1176,9 @@ function Slots({ card, answer, sender }: CardProps) {
           <Sent text={done} sending={!answer} />
         ) : (
           <Foot meta={sel ? sel : "Pick a time"}>
-            <button type="button" className="gb pri" disabled={!sel} onClick={() => sel && sender.go("pick", sel, { slot: sel })}>
+            <Button size="sm" disabled={!sel} onClick={() => sel && sender.go("pick", sel, { slot: sel })}>
               {sel ? "Use this time" : "Pick one"}
-            </button>
+            </Button>
           </Foot>
         )
       }
@@ -1230,9 +1219,9 @@ function Matrix({ card, answer, sender }: CardProps) {
           <Sent text={done} sending={!answer} />
         ) : (
           <Foot meta={sel ? `${goods[choices.indexOf(sel)]} of ${rows.length} in its favour` : "Press a column to pick it"}>
-            <button type="button" className="gb pri" disabled={!sel} onClick={() => sel && sender.go("pick", sel, { option: sel })}>
+            <Button size="sm" disabled={!sel} onClick={() => sel && sender.go("pick", sel, { option: sel })}>
               {sel ? `Go with ${sel}` : "Pick one"}
-            </button>
+            </Button>
           </Foot>
         )
       }
@@ -1363,7 +1352,8 @@ function FileCard({ card, lane }: CardProps) {
 }
 
 /** Timeline: what happened, or what will, in order, on a thin rail. */
-function Timeline({ card }: CardProps) {
+function Timeline({ card, id }: CardProps) {
+  if (isMachineRun(id, card)) return <MachineTimeline card={card} />;
   const events = card.events ?? [];
   return (
     <Shell card={card} className="gc-timeline">
@@ -1375,7 +1365,7 @@ function Timeline({ card }: CardProps) {
             <div className="tl-body">
               <span className="tl-title">
                 {e.title}
-                {e.tag && <span className="tl-tag">{e.tag}</span>}
+                {e.tag && <Badge live={e.tag === "live"} tone={e.tag === "live" ? "info" : "neutral"}>{e.tag}</Badge>}
               </span>
               {e.detail && <span className="tl-detail">{e.detail}</span>}
             </div>

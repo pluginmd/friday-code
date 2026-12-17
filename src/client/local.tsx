@@ -176,9 +176,8 @@ export function useSessionMachine(on: string | null | undefined): void {
 export const currentMachine = (): string => sessionOn ?? pickedMachine();
 
 /** The headers that say which machine a request is for: an always-on machine picked by id, this one, or the linked one. */
-export const hostHeaders = (): Record<string, string> => {
+export const hostHeaders = (on = currentMachine()): Record<string, string> => {
   const token = linkToken();
-  const on = currentMachine();
   return { "x-friday-local": "1", "x-friday-prefer": machinePref(), ...(token ? { "x-friday-link": token } : {}), ...(on ? { "x-friday-machine": on } : {}) };
 };
 
@@ -189,15 +188,22 @@ export const hostHeaders = (): Record<string, string> => {
  */
 let noMachine: { id: string } | null = null;
 
-export const hostApi = <T,>(identity: Identity, path: string, init: RequestInit = {}) => {
+export const hostApi = <T,>(identity: Identity, path: string, init: RequestInit = {}, on = currentMachine()) => {
   if (noMachine?.id === identity.id && path.startsWith("/api/runner/")) {
     return Promise.reject(Object.assign(new Error("No machine is connected."), { name: "NoMachine" })) as Promise<T>;
   }
   return api<T>(identity, path, {
     ...init,
-    headers: { ...hostHeaders(), ...init.headers },
+    headers: { ...hostHeaders(on), ...init.headers },
   });
 };
+
+/**
+ * The same, asked of your own computer (or the one picked for new work), never the open session's: what the rail and the Usage
+ * page show is yours, and asked as hostApi does it showed the accounts of whatever computer the thread in view ran on (Arun,
+ * 2026-12-16: "the usage limit is only showing for the Mac m4 claude account").
+ */
+export const hereApi = <T,>(identity: Identity, path: string, init: RequestInit = {}) => hostApi<T>(identity, path, init, pickedMachine());
 
 export const linkApi = <T,>(identity: Identity, path: string, init: RequestInit = {}) => {
   const token = linkToken();

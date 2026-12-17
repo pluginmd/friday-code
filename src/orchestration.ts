@@ -180,6 +180,9 @@ export function linkedSids(events: readonly SessionEvent[]): Set<string> {
   for (const e of events) {
     if (e.body.type === "thread.started") out.add(e.body.sid);
     else if (e.body.type === "thread.unlinked") out.delete(e.body.sid);
+    // A fork and the thread it came from: the same work carried on (often on another computer), so each can write to the other.
+    else if (e.body.type === "session.forked") out.add(e.body.sid);
+    else if (e.body.type === "session.imported" && e.body.fork && e.body.sourceId) out.add(e.body.sourceId);
     // A linked thread names its parent from the start (spec 31 phase 3, options.parent).
     else if (e.body.type === "session.created" && e.body.options?.parent) out.add(e.body.options.parent);
     // Started or handed work by another thread: its parent. Only a task given to it (no ask id), not any message that reached it.

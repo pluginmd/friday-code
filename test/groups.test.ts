@@ -258,7 +258,7 @@ test("a thread going to change a file another thread in its worktree changed and
   w.stopAll();
 });
 
-test("a split proposed while the person is Away starts by itself only where the project allows it and a budget is set", async () => {
+test("a split proposed while the person is Away starts by itself only where the project allows it, with no budget to wait on", async () => {
   const started: string[] = [];
   const mk = (away: boolean, auto: boolean, events: SessionEvent[]) =>
     new GroupWatch({
@@ -274,14 +274,16 @@ test("a split proposed while the person is Away starts by itself only where the 
       startSplit: async (_p, id) => void started.push(id),
       otherTool: async () => null,
     });
-  const withBudget = evs([{ type: "split.answered", id: "s0", answer: "start", budget: 5 }]);
+  // Linked threads have no budget since 504f5e8f5: a split started with none, as every one is now, doesn't hold the next one back.
+  const before = evs([{ type: "split.answered", id: "s0", answer: "start" }]);
   const auto = (w: GroupWatch) => (w as unknown as { auto: (p: string, id: string) => Promise<void> }).auto("p", "s1");
-  await auto(mk(false, true, withBudget));
-  await auto(mk(true, false, withBudget));
-  await auto(mk(true, true, evs([])));
-  assert.deepEqual(started, [], "here, switched off, or no budget chosen yet: it waits for the person");
-  await auto(mk(true, true, withBudget));
+  await auto(mk(false, true, before));
+  await auto(mk(true, false, before));
+  assert.deepEqual(started, [], "here, or switched off: it waits for the person");
+  await auto(mk(true, true, before));
   assert.deepEqual(started, ["s1"]);
+  await auto(mk(true, true, evs([{ type: "split.answered", id: "s0", answer: "start" }, { type: "group.paused", spent: 1, budget: 1 }])));
+  assert.deepEqual(started, ["s1"], "a paused group starts nothing new");
 });
 
 test("the parent's agent is woken only with something to do: one stopped short or waiting on a question", () => {

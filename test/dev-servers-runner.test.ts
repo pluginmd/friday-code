@@ -32,7 +32,8 @@ test("a server is started by the runner, answers, is reused, restarted and stopp
     assert.equal(before.phase, "stopped");
     assert.equal(before.managed, false);
     await startManaged(dir, "script:dev");
-    assert.ok(await until(async () => (await find(dir, "script:dev")).phase === "running"), "it comes up");
+    // On its port: a slow computer can call it running without one first (the portless wait), then find the port.
+    assert.ok(await until(async () => { const s = await find(dir, "script:dev"); return s.phase === "running" && !!s.port; }, 30_000), "it comes up on its port");
     const up = await find(dir, "script:dev");
     assert.ok(up.port && up.pid);
     const res = await fetch(`http://localhost:${up.port}/`);

@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Streamdown } from "streamdown";
 import type { UiCard, VisualAs, VisualItem } from "../gen-ui-model.js";
-import { showCanvas } from "./canvas-open.js";
+import { openItem } from "./gen-ui-open.js";
 import { Icon, type IconName } from "./icons.js";
 import { PICK_JS } from "./page-pick.js";
-import { openInPreview } from "./previewBus.js";
 import { csvRows, DocCtx, DOC_PARTS, PageFrame, Sheet, type DocLinks } from "./WorkPanels.js";
+import { Button } from "./components/affect/button.js";
 import "./gen-ui-visual.css";
 
 /**
@@ -52,17 +52,6 @@ function useText(url: string, on: boolean): { text: string | null; failed: strin
     };
   }, [url, on]);
   return got.url === url ? got : { text: null, failed: "" };
-}
-
-/** Opens a shown item full size: a live page in the Browser, anything else in the Canvas. */
-export function openItem(sid: string, card: UiCard, id: string, lane: string, at: number): void {
-  const item = card.shown?.[at];
-  if (item?.url) {
-    openInPreview(item.url, sid, "new");
-    dispatchEvent(new CustomEvent("friday:open-preview", { detail: { sid } }));
-    return;
-  }
-  showCanvas(sid, { kind: "visual", card, id, lane, at });
 }
 
 export type ItemSize = "inline" | "tile" | "big";
@@ -189,22 +178,24 @@ export function VisualCard({ card, id, lane, sid, invite, roots, shell }: Visual
     const big = item.as === "page" || item.as === "pdf" || item.as === "image" || item.as === "doc" || item.as === "sheet" || item.as === "video";
     return shell(
       <>
-        <span className="vz-facts">{factsOf(item)}</span>
+        {!item.url && <span className="vz-facts">{factsOf(item)}</span>}
         {item.path && (
           <a className="gb ghost vz-icon" href={fileSrc(sid, invite, item.path)} download={nameOf(item.path)} title={`Download ${nameOf(item.path)}`} aria-label={`Download ${nameOf(item.path)}`}>
             <Icon name="download" size={14} />
           </a>
         )}
-        <button type="button" className="gb ghost vz-icon" onClick={() => open(0)} title={item.url ? "Open in the Browser" : "Open it big"} aria-label={item.url ? "Open in the Browser" : "Open it big"}>
-          <Icon name={item.url ? "external" : "expand"} size={14} />
-        </button>
+        {!item.url && (
+          <Button size="sm" variant="secondary" icon={<Icon name="expand" size={14} />} onClick={() => open(0)}>
+            Open in Canvas
+          </Button>
+        )}
       </>,
       <div className={`vz-stage vz-as-${item.as}`} {...(big ? { onDoubleClick: () => open(0) } : {})}>
         {item.url ? (
           <button type="button" className="vz-url-open" onClick={() => open(0)}>
             <Icon name="globe" size={16} />
             <span>{host(item.url)}</span>
-            <span className="vz-url-go">Open in the Browser</span>
+            <span className="vz-url-go">Open in Preview</span>
           </button>
         ) : (
           <ItemView item={item} sid={sid} invite={invite} roots={roots} size="inline" />
@@ -217,7 +208,7 @@ export function VisualCard({ card, id, lane, sid, invite, roots, shell }: Visual
     <div className="vz-row" data-n={Math.min(items.length, 3)} role="list">
       {items.map((item, i) => (
         <div key={item.label} className="vz-card" role="listitem">
-          <button type="button" className={`vz-tile vz-as-${item.as}`} onClick={() => open(i)} aria-label={`Open ${item.label}`} title={item.url ? `Open ${host(item.url)} in the Browser` : `Open ${item.label} big`}>
+          <button type="button" className={`vz-tile vz-as-${item.as}`} onClick={() => open(i)} aria-label={`Open ${item.label}`} title={item.url ? `Open ${host(item.url)} in Preview` : `Open ${item.label} big`}>
             <ItemView item={item} sid={sid} invite={invite} roots={roots} size="tile" />
           </button>
           <div className="vz-card-text">
@@ -225,9 +216,9 @@ export function VisualCard({ card, id, lane, sid, invite, roots, shell }: Visual
             <span>{item.note || factsOf(item)}</span>
           </div>
           <div className="vz-card-acts">
-            <button type="button" className="gb" onClick={() => open(i)}>
-              {item.url ? "Open" : item.as === "video" || item.as === "audio" ? "Play" : "Open"}
-            </button>
+            <Button size="sm" variant="secondary" onClick={() => open(i)}>
+              {item.url ? "Open in Preview" : item.as === "video" || item.as === "audio" ? "Play" : "Open in Canvas"}
+            </Button>
             {item.path && (
               <a className="gb ghost vz-icon" href={fileSrc(sid, invite, item.path)} download={nameOf(item.path)} title={`Download ${nameOf(item.path)}`} aria-label={`Download ${nameOf(item.path)}`}>
                 <Icon name="download" size={13} />

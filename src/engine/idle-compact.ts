@@ -201,8 +201,10 @@ export class IdleCompactor {
 }
 
 /**
- * The switch (Settings › Coding tools › Tidy context while idle, GET/PUT /api/idle-compact in routes/idle-compact.ts): a person's, on
- * unless turned off, kept by Friday since every lane's timer reads it. Read again at most every few seconds per person.
+ * The switch (Settings › Coding tools › Tidy context while idle, GET/PUT /api/idle-compact in routes/idle-compact.ts): a person's, off
+ * unless they turn it on, kept by Friday since every lane's timer reads it. Read again at most every few seconds per person. It was
+ * on unless turned off, and a person who stepped away for three minutes came back to a conversation compacted under them (Arun,
+ * 2026-12-16: "look into background idle compaction as well"): nothing compacts in the background unless they asked for it.
  */
 export const idleCompactKey = (prefix: string, who: string) => `${prefix}idle-compact:${who}`;
 const seen = new Map<string, { on: boolean; at: number }>();
@@ -211,7 +213,7 @@ export async function idleCompactOn(redis: Pick<Redis, "get">, prefix: string, w
   const key = idleCompactKey(prefix, who);
   const had = seen.get(key);
   if (had && now - had.at < 5_000) return had.on;
-  const on = (await redis.get(key).catch(() => null)) !== "0";
+  const on = (await redis.get(key).catch(() => null)) === "1";
   seen.set(key, { on, at: now });
   return on;
 }

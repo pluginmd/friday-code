@@ -3,7 +3,7 @@ import type { AccountUsage } from "../runner/limits.js";
 import type { AccountChoice } from "./AgentModelPicker.js";
 import { ENGINE_NAMES, type EngineTool } from "../types.js";
 import { Icon } from "./icons.js";
-import { hostApi, type LocalTool } from "./local.js";
+import { hereApi, type LocalTool } from "./local.js";
 import { openOutside } from "./openOutside.js";
 import type { Identity } from "./storage.js";
 import { pickedNow } from "./gauge.js";
@@ -82,7 +82,7 @@ async function setPreferred(identity: Identity, tool: EngineTool, id: string): P
   pickedNow.set(tool, id);
   dispatchEvent(new Event("friday-account-default"));
   told?.postMessage({ tool, id });
-  await hostApi(identity, "/api/runner/accounts.prefer", { method: "POST", body: JSON.stringify({ tool, id }) });
+  await hereApi(identity, "/api/runner/accounts.prefer", { method: "POST", body: JSON.stringify({ tool, id }) });
   try {
     localStorage.removeItem(PREFER(tool));
   } catch {
@@ -175,7 +175,7 @@ function pollSignIns(): void {
         setSignIn(s.tool, s.id, { ...s, phase: "expired" });
         continue;
       }
-      void hostApi<{ state: string; reason?: string }>(s.identity, "/api/runner/login.progress", { method: "POST", body: JSON.stringify({ tool: s.tool, ...(s.id === "default" ? {} : { account: s.id }) }) }).then(
+      void hereApi<{ state: string; reason?: string }>(s.identity, "/api/runner/login.progress", { method: "POST", body: JSON.stringify({ tool: s.tool, ...(s.id === "default" ? {} : { account: s.id }) }) }).then(
         (p) => {
           if (signIns.get(signInKey(s.tool, s.id)) !== s) return;
           if (p.state === "done") (setSignIn(s.tool, s.id, null), dispatchEvent(new Event(ACCOUNTS_CHANGED)));
@@ -241,7 +241,7 @@ export function AddAccount({ identity, tool, taken, onAdded, onCancel, row = fal
     setBusy(true);
     setErr("");
     try {
-      const r = await hostApi<{ account: { id: string }; login: Login | null; loginError?: string }>(identity, "/api/runner/accounts.add", { method: "POST", body: JSON.stringify({ tool, label: label.trim() }) });
+      const r = await hereApi<{ account: { id: string }; login: Login | null; loginError?: string }>(identity, "/api/runner/accounts.add", { method: "POST", body: JSON.stringify({ tool, label: label.trim() }) });
       onAdded(r.account.id, r.login, r.loginError);
     } catch (e) {
       setErr((e as Error).message);
@@ -374,7 +374,7 @@ export function useAccountActions(identity: Identity, tool: LocalTool, onChanged
     setBusy(id);
     setErr("");
     try {
-      const r = await hostApi<T>(identity, path, { method: "POST", body: JSON.stringify({ tool: tool.tool, ...body }) });
+      const r = await hereApi<T>(identity, path, { method: "POST", body: JSON.stringify({ tool: tool.tool, ...body }) });
       setConfirm("");
       after?.(r);
       onChanged();
@@ -394,7 +394,7 @@ export function useAccountActions(identity: Identity, tool: LocalTool, onChanged
     setBusy(id);
     setErr("");
     try {
-      started(id, await hostApi<Login>(identity, "/api/runner/login", { method: "POST", body: JSON.stringify({ tool: tool.tool, ...(id === "default" ? {} : { account: id }) }) }));
+      started(id, await hereApi<Login>(identity, "/api/runner/login", { method: "POST", body: JSON.stringify({ tool: tool.tool, ...(id === "default" ? {} : { account: id }) }) }));
     } catch (e) {
       started(id, null, (e as Error).message);
     } finally {
@@ -403,7 +403,7 @@ export function useAccountActions(identity: Identity, tool: LocalTool, onChanged
   };
   const cancelSignIn = (id: string) => {
     setSignIn(tool.tool, id, null);
-    void hostApi(identity, "/api/runner/login.cancel", { method: "POST", body: JSON.stringify({ tool: tool.tool, ...(id === "default" ? {} : { account: id }) }) }).catch(() => {});
+    void hereApi(identity, "/api/runner/login.cancel", { method: "POST", body: JSON.stringify({ tool: tool.tool, ...(id === "default" ? {} : { account: id }) }) }).catch(() => {});
     onChanged();
   };
   const signOut = (id: string) => call(id, "/api/runner/logout", id === "default" ? {} : { account: id });

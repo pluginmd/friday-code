@@ -10,7 +10,7 @@ import { hostApi, linkToken, useMachine } from "./local.js";
 import { addToComposer, describePick, POINT_CANCEL, POINT_SCRIPT, type Pick } from "./point.js";
 import { isLocal } from "./edition.js";
 import { openOutside } from "./openOutside.js";
-import { isLocalUrl, takeIosAsk, takePendingPreview, throughFriday, type PreviewTarget } from "./previewBus.js";
+import { isLocalUrl, loadFailedForNothingThere, serverAnswers, takeIosAsk, takePendingPreview, throughFriday, type PreviewTarget } from "./previewBus.js";
 import type { Identity } from "./storage.js";
 import { MenuButton, type MenuItem } from "./ui.js";
 import { IosPreview } from "./IosPreview.js";
@@ -446,11 +446,11 @@ function PreviewPanelDrawn({
    * Each ticket's prefix is remembered with the address it stands for, so the bar says "localhost:3000", not the ticket.
    */
   const through = useRef(new Map<string, string>());
-  const ticketFor = async (port: number) => {
+  const ticketFor = async (port: number, base = `http://localhost:${port}`) => {
     const r = await (here
       ? api<{ url: string }>(identity, "/api/preview/ticket", { method: "POST", headers: { "x-friday-here": "1" }, body: JSON.stringify({ port, sid }) })
       : hostApi<{ url: string }>(identity, "/api/preview/ticket", { method: "POST", body: JSON.stringify({ port }) }));
-    through.current.set(ticketPath(r.url, location.href), `http://localhost:${port}`);
+    through.current.set(ticketPath(r.url, location.href), base);
     return r;
   };
   const addressOf = (url: string): string => addressThrough(url, through.current);
@@ -566,7 +566,8 @@ function PreviewPanelDrawn({
     el.addEventListener("did-navigate-in-page", (e: ViewEvent) => e.isMainFrame && patch(id, { seen: e.url }));
     el.addEventListener("page-title-updated", (e: ViewEvent) => (e.title === NOTHING_ANSWERED ? patch(id, { down: true }) : patch(id, { title: e.title ?? "" })));
     // -3 is a load given up for another one, which is not the page failing.
-    el.addEventListener("did-fail-load", (e: ViewEvent) => e.isMainFrame && e.errorCode !== -3 && patch(id, { seen: e.validatedURL, down: true }));
+    // Down only when nothing answered there (refused, reset, timed out): a blocked request or a bad certificate is a server that is up.
+    el.addEventListener("did-fail-load", (e: ViewEvent) => e.isMainFrame && loadFailedForNothingThere(e.errorCode) && patch(id, { seen: e.validatedURL, down: true }));
     el.addEventListener("dom-ready", () => sid && window.fridayDesktop?.browser?.tab(sid, id, (el as WebviewEl & { getWebContentsId(): number }).getWebContentsId())); // which webview is this session's tab, for the agents' browser tool (local/desktop-browser.ts)
     // The page's console, for the Console drawer and its count (the rework, 2026-12-06); started again with each new document.
     el.addEventListener("console-message", (e: ViewEvent & { level?: number; message?: string; line?: number; sourceId?: string }) =>
@@ -641,7 +642,8 @@ function PreviewPanelDrawn({
       // folder running here) goes through Friday: a coding tool's "it's up at localhost:3000" has to open all the same.
       if (isLocalUrl(url) && !direct) {
         const port = Number(new URL(url).port) || 80;
-        void ticketFor(port).then(
+        // The bar says the address as it was given (127.0.0.1, [::1] or localhost); the runner reaches it on either family.
+        void ticketFor(port, new URL(url).origin).then(
           (r) => place(throughFriday(url, r.url), target),
           (e) => setErr((e as Error).message),
         );
@@ -659,6 +661,39 @@ function PreviewPanelDrawn({
     if (v?.reload) return v.reload();
     if (frame.current) frame.current.src = frame.current.src;
   };
+  const reloadRef = useRef(reload);
+  reloadRef.current = reload;
+  // A tab said to be down is asked about again, by the machine's runner (preview.fetch's probe tries 127.0.0.1 and ::1 both): a
+  // server that answers, or came up after the page first failed, is loaded rather than left under "Nothing is running" (2026-12-16:
+  // a server on 127.0.0.1 only, up and answering, under that note). At most one reload in ten seconds, whatever the page does.
+  const downAt = active?.down ? addressOf(active.seen ?? (active.url || src)) : "";
+  const lastRetry = useRef(0);
+  useEffect(() => {
+    if (!downAt || !onScreen || here || !isLocalUrl(downAt)) return;
+    let port = 0;
+    let path = "/";
+    try {
+      const u = new URL(downAt);
+      port = Number(u.port) || 80;
+      path = `${u.pathname}${u.search}` || "/";
+    } catch {
+      return;
+    }
+    let live = true;
+    const check = async () => {
+      if (document.hidden || Date.now() - lastRetry.current < 10_000) return;
+      const up = await hostApi<{ status: number }>(identity, "/api/runner/preview.fetch", { method: "POST", body: JSON.stringify({ port, path, probe: true }) }).then(serverAnswers, () => false);
+      if (!live || !up) return;
+      lastRetry.current = Date.now();
+      reloadRef.current();
+    };
+    void check();
+    const t = setInterval(() => void check(), 4000);
+    return () => {
+      live = false;
+      clearInterval(t);
+    };
+  }, [downAt, onScreen, here, active?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   // An address somebody pressed in the conversation opens here, in this
   // browser. It may have been pressed before this panel existed, so it waits
   // in previewBus; and again for a panel that was already open.

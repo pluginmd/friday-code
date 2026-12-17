@@ -1,6 +1,6 @@
 /**
  * Tidy context while idle (engine/idle-compact.ts): the person's switch, kept by Friday (GET/PUT /api/idle-compact) since every
- * lane's timer reads it. On unless turned off. Settings › Coding tools › On this computer (settings/rows.tsx).
+ * lane's timer reads it. Off unless turned on. Settings › Coding tools › On this computer (settings/rows.tsx).
  */
 import { useEffect, useState } from "react";
 import { api } from "./api.js";
@@ -20,7 +20,7 @@ export function useIdleCompact(identity: Identity): boolean | null {
     if (current === null && identity.id && !asking)
       asking = api<{ on: boolean }>(identity, "/api/idle-compact")
         .then(
-          (r) => ((current = r.on !== false), listeners.forEach((l) => l(current!))),
+          (r) => ((current = r.on === true), listeners.forEach((l) => l(current!))),
           () => {},
         )
         .finally(() => (asking = null));
@@ -31,11 +31,11 @@ export function useIdleCompact(identity: Identity): boolean | null {
 
 /** Change it: shown at once, kept by Friday behind it (put back as it was if Friday refuses). */
 export async function setIdleCompact(identity: Identity, on: boolean): Promise<void> {
-  const was = current ?? true;
+  const was = current ?? false;
   current = on;
   listeners.forEach((l) => l(on));
   try {
-    current = (await api<{ on: boolean }>(identity, "/api/idle-compact", { method: "PUT", body: JSON.stringify({ on }) })).on !== false;
+    current = (await api<{ on: boolean }>(identity, "/api/idle-compact", { method: "PUT", body: JSON.stringify({ on }) })).on === true;
   } catch (e) {
     current = was;
     throw e;

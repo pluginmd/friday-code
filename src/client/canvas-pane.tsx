@@ -6,7 +6,9 @@ import { uploadFile } from "./api.js";
 import { canvasAt, closeCanvas, useCanvas } from "./canvas-open.js";
 import { fileOf, fileSrc, ItemView, nameOf } from "./gen-ui-visual.js";
 import { Icon } from "./icons.js";
-import { Segmented } from "./ui.js";
+import { SegmentedControl } from "./components/affect/segmented-control.js";
+import { Button } from "./components/affect/button.js";
+import { openItem } from "./gen-ui-open.js";
 import type { Send } from "./useSession.js";
 
 /**
@@ -200,17 +202,17 @@ function VisualCanvas({ sid, invite, state, events, send }: { sid: string; invit
   const below = box && s ? box.y + box.h + 150 < s.height : true;
   return (
     <div className="cv">
-      <div className="cv-head">
+      <div className="cv-toolbar">
         <b className="cv-title" title={v.card.title}>
           {v.card.title}
         </b>
-        {items.length > 1 && <Segmented className="cv-takes" value={String(at)} options={items.map((it, i) => [String(i), it.label] as [string, string])} onChange={(x) => canvasAt(sid, Number(x))} />}
         <span className="cv-sp" />
         {said && (
           <span className="cv-said" role="status">
             {said}
           </span>
         )}
+        {item.url && <Button size="sm" variant="secondary" onClick={() => openItem(sid, v.card, v.id, lane, at)}>Open in Preview</Button>}
         {markable && (
           <button type="button" className={`btn small ghost${marking ? " on" : ""}`} aria-pressed={marking} onClick={() => (marking ? clear() : setMarking(true))} title="Mark a part and send a note about it">
             <Icon name="pencil" size={13} />
@@ -228,6 +230,16 @@ function VisualCanvas({ sid, invite, state, events, send }: { sid: string; invit
           </button>
         )}
       </div>
+      {items.length > 1 && (
+        <SegmentedControl
+          aria-label="Shown items"
+          className="cv-takes"
+          variant="underline"
+          value={String(at)}
+          options={items.map((it, i) => ({ value: String(i), label: it.label }))}
+          onChange={(x) => canvasAt(sid, Number(x))}
+        />
+      )}
       <div className={`cv-stage cv-as-${item.as}${marking ? " marking" : ""}`} ref={stage}>
         <ItemView key={`${v.id}-${at}`} item={item} sid={sid} invite={invite} roots={roots} size="big" pickable />
         {marking && <div className="cv-layer" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} aria-label="Drag over the part to mark" />}

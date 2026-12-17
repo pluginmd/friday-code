@@ -114,20 +114,25 @@ export function SplitCard({ ev, ctx }: { ev: SessionEvent; ctx: Ctx }) {
   );
   // Started by Friday while the person was Away (the project's "Start splits on their own while Away"): said once, so coming back
   // they know nobody pressed Start. The walk found the card simply gone (e2e/local-orchestration-away.spec.ts).
-  if (said.auto)
-    return (
-      <Line icon="moon" time={answer!.ts}>
-        Friday started {b.threads.length === 1 ? "the thread" : `${b.threads.length} threads`} while you were away
-      </Line>
-    );
-  // One live card for the split's threads (group-strip.tsx SplitLive), in place of a card per start and per update.
+  // One live card for the split's threads (group-strip.tsx SplitLive), in place of a card per start and per update: one Friday started
+  // while the person was away too, which drew the old Started and Update card per thread under its line.
   void started;
   void Live;
-  return (
+  const live = (
     <Suspense fallback={null}>
       <SplitLiveCard id={b.id} titles={(said.threads ?? b.threads).map((t) => t.title)} ctx={ctx} />
     </Suspense>
   );
+  if (said.auto)
+    return (
+      <>
+        <Line icon="moon" time={answer!.ts}>
+          Friday started {b.threads.length === 1 ? "the thread" : `${b.threads.length} threads`} while you were away
+        </Line>
+        {live}
+      </>
+    );
+  return live;
 }
 
 function Proposed({

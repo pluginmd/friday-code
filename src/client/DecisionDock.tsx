@@ -27,7 +27,7 @@ import "./decision-dock.css";
  */
 
 /** merge: a clash waiting while threads are brought together; peer: another thread's message held for someone who can steer (Arun, 2026-12-16). */
-export type DockKind = "approval" | "question" | "ask" | "decision" | "peer";
+export type DockKind = "approval" | "question" | "ask" | "peer";
 export interface DockItem {
   key: string;
   kind: DockKind;
@@ -55,10 +55,6 @@ export function dockItems(state: SessionState, meId: string, lane?: string | nul
     const asked = state.asks[l];
     if (asked?.questions.length && runOf(state, l).status !== "running" && steersLane(state, meId, l)) add("ask", l, asked.seq, asked.questions[0]!.question);
   }
-  for (const [l, d] of Object.entries(state.decisions ?? {})) {
-    const run = runOf(state, l);
-    if (steersLane(state, meId, l) && !(run.status === "running" && run.sinceSeq < d.seq)) add("decision", l, d.seq, d.title);
-  }
   // Another thread's message held for someone who can steer this agent.
   for (const h of state.peersHeld ?? []) if (canDriveLane(state, meId, h.lane) || driverOf(state, h.lane)?.id === meId) add("peer", h.lane, h.seq, `${h.fromName} wrote from “${h.fromTitle}”`);
   return out.sort((x, y) => x.seq - y.seq);
@@ -73,7 +69,6 @@ export function DecisionDock({
   who,
   render,
   send,
-  dismiss,
   onShow,
   act,
 }: {
@@ -89,7 +84,6 @@ export function DecisionDock({
   render: { approval: (seq: number) => ReactNode; question: (q: OpenQuestion) => ReactNode; ask: (lane: string, seq: number, asks: Ask[]) => ReactNode };
   /** Words to an agent, as its next message. */
   send: (lane: string, text: string) => Promise<boolean>;
-  dismiss: (lane: string, seq: number) => Promise<boolean>;
   /** Aim the message box at this agent, with the caret in it (kept for callers; the card has its own field now). */
   onReply?: (lane: string) => void;
   /** Scroll the chat to where it was asked. */
@@ -212,7 +206,7 @@ export function DecisionDock({
   const held = current.kind === "peer" ? state.peersHeld?.find((h) => h.seq === current.seq) : undefined;
   const mine = held ? { name: held.fromName, mark: <span className="dkd-dot" aria-hidden="true" /> } : who(current.lane);
   const age = waited(now - tsOf(current.seq));
-  const asks = held ? `wrote to ${who(held.lane).name}` : current.kind === "decision" ? "needs your decision" : current.kind === "approval" && !state.approvals[current.lane]?.questions?.length ? "asks to go ahead" : "asks";
+  const asks = held ? `wrote to ${who(held.lane).name}` : current.kind === "approval" && !state.approvals[current.lane]?.questions?.length ? "asks to go ahead" : "asks";
   let card: ReactNode = null;
   if (current.kind === "approval") card = render.approval(current.seq);
   else if (current.kind === "question") {
@@ -228,9 +222,6 @@ export function DecisionDock({
       const body = ev.body;
       card = <AskRows key={current.key} question={body.text} note={`${body.from.by.name} can't steer this agent, so you decide whether it reaches it.`} options={[{ label: "Let it through", send: "1" }, { label: "Turn away", send: "0" }]} onAnswer={(d) => run({ type: "peer.settle", id: body.id, deliver: d === "1", lane: held.lane })} />;
     }
-  } else {
-    const d = state.decisions?.[current.lane];
-    if (d) card = <DecisionRows key={d.seq} id={d.seq} question={d.title} more={d.more ?? []} recommend={d.recommend} options={d.options} recommended={d.recommended} onAnswer={(text) => send(current.lane, text)} />;
   }
 
   return (
@@ -269,14 +260,6 @@ export function DecisionDock({
         <div className="dkd-body" data-kind={current.kind} data-needs={current.lane} tabIndex={-1} onKeyDown={onKey} key={current.key}>
           {card}
         </div>
-        {/* Show in chat sits in the head beside Later; a foot only for the rare "it wasn't a question" (Arun, 2026-12-04). */}
-        {current.kind === "decision" && (
-          <div className="dkd-acts">
-            <button type="button" className="dkc-link" onClick={() => void dismiss(current.lane, current.seq)}>
-              Not a decision
-            </button>
-          </div>
-        )}
       </div>
     </div>
   );

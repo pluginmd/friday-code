@@ -148,14 +148,10 @@ test("each Friday agent wears a face of its own, the same everywhere and kept wh
   assert.ok(faces.every((f) => FACES[f]), "every face is one of the set");
 });
 
-test("a decision it ended its turn on in prose waits on its person, never Done beside the dock's Needs you (2026-12-06 audit)", () => {
+test("a decision in prose is no longer held on the person: decision cards went on 2026-12-16, an old state's field is ignored", () => {
   const decisions = { main: { seq: 20, title: "Ship it behind the flag now, or wait?", options: [] } };
   const s = session({ run: { status: "idle", sinceSeq: 18 } as never, decisions } as never);
-  assert.equal(heldOn(s, "main")?.kind, "ask");
-  assert.equal(agentState(s, "main", ADA).needsYou, true);
-  // Said while a run that started before it is still going, as the decision dock leaves it out too: not held yet.
-  const on = session({ run: { status: "running", sinceSeq: 15 } as never, decisions } as never);
-  assert.equal(heldOn(on, "main"), null);
+  assert.equal(heldOn(s, "main"), null);
 });
 
 test("a turn cut short under its tool, by a restart or a dropped connection, is never Hit an error nor needs you: it carries on by itself", () => {

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Icon } from "./icons.js";
 import { Lightbox, useNote } from "./Lightbox.js";
 import { pictureMenu, plainPath, copyImage, savePicture, type PictureTarget } from "./picture-actions.js";
@@ -64,11 +64,26 @@ export function PictureFrame({
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const [say, note] = useNote();
   const open = useRef<HTMLButtonElement>(null);
+  const img = useRef<HTMLImageElement>(null);
   const at = tries ? `${src}${src.includes("?") ? "&" : "?"}try=${tries}` : src;
-  useEffect(() => {
+  // Another picture: waited for afresh. Said while drawing, never in an effect after it: a picture the page already had (the
+  // same screenshot in the step and under the reply, a turn drawn again) loads before an effect runs, and an effect's "wait"
+  // then came after its "ready", leaving an empty frame that never filled (2026-12-16: preview_screenshot tiles drawn blank).
+  const [was, setWas] = useState(src);
+  if (was !== src) {
+    setWas(src);
     setState("wait");
     setTries(0);
-  }, [src]);
+    setShape(null);
+  }
+  // One already whole when it is put on the page has no load to wait for: ready now, its shape from the picture itself.
+  useLayoutEffect(() => {
+    const el = img.current;
+    if (state !== "wait" || !el?.complete || !el.naturalWidth || !el.naturalHeight) return;
+    setShape({ ratio: el.naturalWidth / el.naturalHeight, w: el.naturalWidth });
+    onSize?.(el.naturalWidth, el.naturalHeight);
+    setState("ready");
+  }, [at]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (state === "gone") (quiet ? onMissing : onGone)?.();
   }, [state, quiet]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -119,6 +134,7 @@ export function PictureFrame({
         }}
       >
         <img
+          ref={img}
           key={at}
           src={at}
           alt={name}

@@ -370,11 +370,15 @@ export class GroupWatch {
     this.soon.set(parent, t);
   }
 
-  /** A split proposed while the person is Away, in a project set to start splits on their own, with a budget already set: started. */
+  /**
+   * A split proposed while the person is Away, in a project set to start splits on their own: started, unless its group is paused.
+   * Linked threads have no budget since 504f5e8f5 (Arun, 2026-12-14), so one is no longer waited on: none ever was set, and no split
+   * started while Away (e2e/local-orchestration-away.spec.ts).
+   */
   private async auto(parent: string, id: string): Promise<void> {
     if (!id || !(await this.d.away()) || !(await this.d.autoOn(parent))) return;
     const g = groupOf(await this.d.events(parent));
-    if (!g.budget || g.paused) return;
+    if (g.paused) return;
     await this.d.startSplit(parent, id);
   }
 
@@ -391,7 +395,7 @@ export class GroupWatch {
         const pg = groupOf(pEvents);
         out.family = { sids: pg.tasks.flatMap((t) => (t.sid && t.sid !== sid ? [t.sid] : [])), open: isGroup(pg) && (pg.tasks.some((t) => !t.sid) || !pg.ended) };
         if (pg.tasks.some((t) => t.sid === sid && t.shared)) {
-          out.sharing.push({ sid: p.id, title: p.title, state: taskState(p, pEvents, driverLane(p)).state, ...(Object.keys(p.groupAsks ?? {}).length || p.decisions && Object.keys(p.decisions).length ? { needs: true } : {}) });
+          out.sharing.push({ sid: p.id, title: p.title, state: taskState(p, pEvents, driverLane(p)).state, ...(Object.keys(p.groupAsks ?? {}).length ? { needs: true } : {}) });
           for (const t of pg.tasks) {
             if (!t.shared || !t.sid || t.sid === sid) continue;
             const [ts, te] = await Promise.all([this.d.state(t.sid).catch(() => null), this.d.events(t.sid).catch(() => [] as SessionEvent[])]);

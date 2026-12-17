@@ -119,6 +119,28 @@ test("threads only write to their own group: parent, the threads it started, and
   assert.equal(linkedSids(asked).size, 0);
 });
 
+// Arun, 2026-12-16: a thread moved to his other Mac (a fork) couldn't be asked what it hit: "Friday's message tool isn't available".
+test("a fork and the thread it came from write to each other, and neither is a lone driver", async () => {
+  const code = { options: { webSearch: false } } as SessionState;
+  const source = log([...base, [ada, { type: "session.forked", sid: "fork", title: "Fork of Fix the parser" }]]);
+  const fork = log([[ada, { type: "session.created", title: "Fork of Fix the parser", ownerId: ada.id, ownerName: ada.name }], [ada, { type: "session.imported", tool: "claude", sourceId: "p", title: "Fix the parser", turns: [], total: 0, fork: true }], [ada, engine("claude")]]);
+  // A conversation imported from a coding tool's own history isn't a fork: its sourceId is the tool's, not a thread's.
+  const imported = log([[ada, { type: "session.created", title: "Old chat", ownerId: ada.id, ownerName: ada.name }], [ada, { type: "session.imported", tool: "claude", sourceId: "cli-123", title: "Old chat", turns: [], total: 0 }]]);
+  assert.deepEqual([...linkedSids(source)], ["fork"]);
+  assert.deepEqual([...linkedSids(fork)], ["p"]);
+  assert.equal(linkedSids(imported).size, 0);
+  const S = { sid: "p", state: code, events: source };
+  const F = { sid: "fork", state: code, events: fork };
+  assert.ok(mayWrite(S, F) && mayWrite(F, S));
+  // A fork made before the source logged it still reaches its source by its own record.
+  assert.ok(mayWrite({ sid: "p", state: code, events: log(base) }, F));
+  for (const ev of [source, fork]) {
+    assert.ok(!loneDriver(project("s", ev), ev));
+    const names = (await mesh(ev).listingFor("s", true)).tools.map((t) => t.name);
+    assert.ok(names.includes("message_session") && names.includes("ask_session"), names.join(", "));
+  }
+});
+
 // ── F7 and F1: done from the record, and nothing sends a finished task on ──────────────────────────────────────────────────────
 
 test("where a task stands is read from the record: said done, proven, failed, blocked, cut", () => {

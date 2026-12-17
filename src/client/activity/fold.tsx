@@ -375,6 +375,8 @@ export const HIDDEN = new Set<string>([
   "group.budget",
   "thread.unlinked",
   "thread.renamed",
+  // A fork was made of this thread (app.ts fork route): only what lets their agents write to each other, never a line in the chat.
+  "session.forked",
   "group.paused",
   "group.resumed",
   // What the watcher saw, but a crossover: that is a quiet line of its own, never a wake of the parent's agent (event-item.tsx).

@@ -320,11 +320,11 @@ function Art({ art }: { art: BentoArt }) {
   if (art === "workin")
     return (
       <div className="wnb-card wnb-menu">
-        <div className="wnb-hd"><b>Work in</b></div>
-        <div className="wnb-mi"><Icon name="folderOpen" size={13} />This folder</div>
-        <div className="wnb-mi on"><Icon name="gitBranch" size={13} />New worktree<Icon name="check" size={12} /></div>
-        <div className="wnb-mi"><Icon name="box" size={13} />Container</div>
-        <div className="wnb-mi"><Icon name="monitor" size={13} />Another computer</div>
+        <div className="wnb-hd"><b>Runs on</b></div>
+        <div className="wnb-mi"><Icon name="monitor" size={13} />This Mac</div>
+        <div className="wnb-mi on"><Icon name="monitor" size={13} />Mac mini<Icon name="check" size={12} /></div>
+        <div className="wnb-mi"><Icon name="plus" size={13} />Add a computer…</div>
+        <div className="wnb-mi"><Icon name="box" size={13} />Sandbox</div>
       </div>
     );
   if (art === "composer")

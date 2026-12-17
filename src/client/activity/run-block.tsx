@@ -1411,7 +1411,6 @@ export const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typi
       )}
       {retryBtn && !(!active && item.ended && !mate && (others.length > 0 || more)) && <div className="rsp-pass-row">{retryBtn}</div>}
       {asking && pinned && <PinnedLine sid={ctx.sid} kind="ask" lane={lane} seq={finalMsg.seq} who={agentNameFor(ctx.state, lane)} what="a question" />}
-      {pinned && finalMsg && ctx.state.decisions?.[lane]?.seq === finalMsg.seq && steersLane(ctx.state, ctx.me.id, lane) && <PinnedLine sid={ctx.sid} kind="decision" lane={lane} seq={finalMsg.seq} who={agentNameFor(ctx.state, lane)} what="to decide" />}
       {/* For as long as the bring-in runs, however long a clone takes; outside the bar, which may have nothing left to offer meanwhile. */}
       {bringing && (
         <p className="ho-bringing" role="status">

@@ -78,17 +78,23 @@ export function useManagers(identity: Identity, enabled = true) {
   const wrote = useRef(0);
   /** The last change's error, read straight after it (the state above is a render behind): "web has a Captain already." */
   const lastError = useRef("");
+  // With no Captain on, nothing changes the list but a change on this page (MANAGERS_CHANGED reads at once): a minute between reads,
+  // not five seconds. An open page asked for it 12 times a minute while nobody did anything (local-idle-cost.spec.ts, 2026-12-16).
+  const lastRead = useRef(0);
+  const anyOn = useRef(false);
   const read = useCallback(async () => {
+    lastRead.current = Date.now();
     const asOf = wrote.current;
     const got = await api<{ managers?: ManagerView[] }>(identity, "/api/managers").catch(() => null);
     setUnread(!got?.managers);
     if (got?.managers) await v2Ready(got.managers)?.catch(() => {});
+    if (got?.managers) anyOn.current = got.managers.some((m) => m.on);
     if (got?.managers && asOf === wrote.current) (told(got.managers), setManagers(got.managers), setLoaded(true));
   }, [identity]);
   useEffect(() => {
     if (!enabled) return;
     void read();
-    const t = setInterval(() => document.visibilityState === "visible" && void read(), 5_000);
+    const t = setInterval(() => document.visibilityState === "visible" && (anyOn.current || Date.now() - lastRead.current >= 60_000) && void read(), 5_000);
     // Another list's change (the Captains page removing one while the sidebar's band shows it): read at once, not at the next poll.
     const again = () => void read();
     addEventListener(MANAGERS_CHANGED, again);

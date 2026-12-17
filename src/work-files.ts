@@ -336,7 +336,10 @@ export const shotsDir = (): string => path.join(process.env.FRIDAY_HOME || path.
  * session's folders (`roots`) or Friday's screenshots; a picture or video also one the session's log names (`named`, asked only
  * when it is neither). Never a folder, never a path on another computer.
  */
-export async function shownFile(abs: string, roots: string[] = [], named: (abs: string) => boolean | Promise<boolean> = () => false): Promise<string | null> {
+export async function shownFile(said: string, roots: string[] = [], named: (abs: string) => boolean | Promise<boolean> = () => false): Promise<string | null> {
+  // A path from the home folder as an agent writes it (`~/.friday/shots/tool-….png`): the chat sends it on as said
+  // (picture-url.ts localPicture), and it was refused as not a full path, so the picture never showed (2026-12-16).
+  const abs = /^~(?:[\\/]|$)/.test(said) ? path.join(os.homedir(), said.slice(1)) : said;
   if (!path.isAbsolute(abs) || networkPath(abs) || abs.includes("\0")) return null;
   // A document an agent shows (gen-ui.ts show: a PDF, a .md, a .csv, a page) only from the session's folders or the screenshots;
   // a picture or video also from anywhere the session's log names it.
@@ -351,7 +354,7 @@ export async function shownFile(abs: string, roots: string[] = [], named: (abs: 
       const base = await realpath(r).catch(() => null);
       if (base && inside(base, full)) return full;
     }
-    return anywhere(full) && (await named(abs)) ? full : null;
+    return anywhere(full) && ((await named(abs)) || (said !== abs && (await named(said)))) ? full : null;
   } catch {
     return null;
   }

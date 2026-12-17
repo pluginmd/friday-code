@@ -211,6 +211,9 @@ test("a crew mate sets a wake for itself with manage_routine, and a file landing
   await fs.mkdir(drop);
   const old = (f: string) => utimes(f, new Date(Date.now() - 60_000), new Date(Date.now() - 60_000));
 
+  // There before the wake is made: a wake that looks as files arrive may take its first look at once, before the test's own.
+  await writeFile(path.join(drop, "before.pdf"), "x");
+  await old(path.join(drop, "before.pdf"));
   assert.match((await asIvy({ action: "create", name: "Invoices", does: "File it in Work", on: { kind: "folder", path: "drop" } })).output, /isn't one Friday can watch/);
   const made = await asIvy({ action: "create", asked: true, name: "Invoices", does: "File it in Work", on: { kind: "folder", path: drop } });
   assert.ok(!made.isError, made.output);
@@ -219,8 +222,6 @@ test("a crew mate sets a wake for itself with manage_routine, and a file landing
 
   const asks = async () => (await app.store.events(team.sid)).filter((e) => (e.lane ?? MAIN_LANE) === ivy.lane && e.body.type === "instruction" && e.body.text.startsWith("[Wake] "));
   const hooks = (app as unknown as { teammates: { wakes(now?: number): Promise<void> } }).teammates;
-  await writeFile(path.join(drop, "before.pdf"), "x");
-  await old(path.join(drop, "before.pdf"));
   await hooks.wakes(Date.now());
   assert.equal((await asks()).length, 0, "the first look only notes what is there");
   await writeFile(path.join(drop, "invoice-2026-11.pdf"), "x");

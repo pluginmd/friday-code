@@ -262,6 +262,15 @@ export function ToolCallGroup({
   const id = useId();
   const [openState, setOpenState] = useState(defaultOpen);
   const open = openProp ?? openState;
+  // The cards are drawn once the group is first opened, and kept after (so it folds shut drawn): a past turn's closed group was ~100
+  // elements of cards nobody had opened, most of a long chat's page (soak, 2026-12-16: 16,848 elements at 150 turns). Until then its
+  // cards' words are one line hidden until found (findText), for the chat's find (ChatFind.tsx reveal opens the group to the match).
+  const [drawn, setDrawn] = useState(open);
+  if (open && !drawn) setDrawn(true);
+  const setOpen = (next: boolean) => {
+    if (openProp === undefined) setOpenState(next);
+    onOpenChange?.(next);
+  };
 
   // Read the cards' props to summarise them in the header
   const calls = Children.toArray(children)
@@ -279,6 +288,16 @@ export function ToolCallGroup({
   const measured = useStopwatch(running, since, true);
   const sum = calls.length && calls.every((c) => c.duration != null) ? calls.reduce((t, c) => t + (c.duration ?? 0), 0) : null;
   const ms = running ? measured : (duration ?? sum ?? measured);
+
+  // Its cards' words for find while they aren't drawn, worked out again only when a card changed (memoKey): a turn streaming 300
+  // steps draws its group at each one.
+  const words = useRef<{ sig: string; text: string } | null>(null);
+  let found = "";
+  if (!drawn) {
+    const sig = calls.every((c) => c.memoKey !== undefined || typeof c.name === "string") ? calls.map((c) => c.memoKey ?? `${c.name}|${String(c.summary)}|${c.status}|${c.error ?? ""}|${typeof c.result === "string" ? c.result.length : ""}`).join("\n") : null;
+    found = sig !== null && words.current?.sig === sig ? words.current.text : findText(children);
+    words.current = sig === null ? null : { sig, text: found };
+  }
 
   const count = `Used ${calls.length.toLocaleString("en-US")} ${calls.length === 1 ? "tool" : "tools"}`;
   const title = running ? runningLabel : (label ?? count);
@@ -302,10 +321,7 @@ export function ToolCallGroup({
         className="ui-tclc-group__head"
         aria-expanded={open}
         aria-controls={`${id}-list`}
-        onClick={() => {
-          if (openProp === undefined) setOpenState(!open);
-          onOpenChange?.(!open);
-        }}
+        onClick={() => setOpen(!open)}
       >
         <span className="ui-tclc-group__stack" aria-hidden="true">
           {icons.map((c, i) => (
@@ -325,10 +341,60 @@ export function ToolCallGroup({
       </button>
 
       <div className="ui-tclc__body" id={`${id}-list`} inert={!open}>
-        <div className="ui-tclc__clip">
-          <div className="ui-tclc-group__list">{children}</div>
-        </div>
+        {drawn ? (
+          <div className="ui-tclc__clip">
+            <div className="ui-tclc-group__list">{children}</div>
+          </div>
+        ) : (
+          <FoundText text={found} onFound={() => setOpen(true)} />
+        )}
       </div>
+    </div>
+  );
+}
+
+/**
+ * The words a group's cards would show (each card's name, summary, error, arguments and result, and the text of anything else in
+ * it), one line per card: what the chat's find searches while the cards aren't drawn.
+ */
+export function findText(node: ReactNode): string {
+  const out: string[] = [];
+  const walk = (n: ReactNode): void => {
+    if (typeof n === "string" || typeof n === "number") return void out.push(String(n));
+    if (Array.isArray(n)) return n.forEach(walk);
+    if (!isValidElement(n)) return;
+    const p = n.props as Partial<ToolCallCardProps> & { children?: ReactNode };
+    if (typeof p.name === "string") out.push(p.name);
+    if (typeof p.summary === "string") out.push(p.summary);
+    if (typeof p.error === "string") out.push(p.error);
+    if (p.args !== undefined) out.push(toText(p.args).text);
+    if (p.result !== undefined) out.push(toText(p.result).text);
+    walk(p.children);
+  };
+  Children.toArray(node).forEach((c) => {
+    const at = out.length;
+    walk(c);
+    if (out.length > at) out.splice(at, out.length - at, out.slice(at).join(" "));
+  });
+  return out.join("\n");
+}
+
+/** Words hidden until a find reaches them (hidden="until-found", set as drawn: React would write a plain `hidden`). */
+function FoundText({ text, onFound }: { text: string; onFound: () => void }) {
+  const found = useRef(onFound);
+  found.current = onFound;
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.setAttribute?.("hidden", "until-found");
+    const on = () => found.current();
+    el.addEventListener?.("beforematch", on);
+    return () => el.removeEventListener?.("beforematch", on);
+  }, []);
+  return (
+    <div ref={ref} className="ui-tclc__found">
+      {text}
     </div>
   );
 }
@@ -735,7 +801,8 @@ const css = /* css */ `
   content-visibility: hidden;
   transition: grid-template-rows 380ms var(--ui-tclc-ease), opacity 240ms ease, content-visibility 0s linear 380ms allow-discrete;
 }
-.ui-tclc__clip { min-height: 0; overflow: hidden; }
+.ui-tclc__clip, .ui-tclc__found { min-height: 0; overflow: hidden; }
+.ui-tclc__found { white-space: pre-line; }
 .ui-tclc__sections {
   display: grid;
   gap: 14px;

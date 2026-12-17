@@ -70,13 +70,26 @@ function mayNeedEvents(state: SessionState): boolean {
  */
 function handedOn(state: SessionState, events: SessionEvent[], lanes: string[]): { from: string; to: string; toName: string; auto: boolean; seq: number } | null {
   let found: ReturnType<typeof handedOn> = null;
+  const on = (e: SessionEvent, lane: string) => (e.lane ?? MAIN_LANE) === lane;
   for (const lane of lanes) {
     const tool = state.engines[lane]?.tool;
-    const end = events.findLast((e) => e.body.type === "run.ended" && (e.lane ?? MAIN_LANE) === lane);
+    const end = events.findLast((e) => e.body.type === "run.ended" && on(e, lane));
     if (!tool || end?.body.type !== "run.ended" || end.body.outcome !== "error" || !planLimitHit(end.body.error, end.ts)) continue;
+    // The tool that ran out: the one on the lane then (a one-agent thread switches its lane's tool in place since 2026-12-16).
+    const had = events.findLast((e) => e.seq < end.seq && on(e, lane) && e.body.type === "engine.attached");
+    const outTool = (had?.body.type === "engine.attached" && had.body.engine.tool) || tool;
     const moved = events.findLast((e) => e.seq > end.seq && e.body.type === "instruction" && e.body.handoff?.fromLane === lane);
-    if (moved?.body.type !== "instruction" || !moved.body.handoff) continue;
-    if (!found || moved.seq > found.seq) found = { from: ENGINE_NAMES[tool], to: moved.lane ?? MAIN_LANE, toName: moved.body.handoff.toName, auto: moved.actor.kind !== "human", seq: moved.seq };
+    if (moved?.body.type === "instruction" && moved.body.handoff) {
+      if (!found || moved.seq > found.seq) found = { from: ENGINE_NAMES[outTool], to: moved.lane ?? MAIN_LANE, toName: moved.body.handoff.toName, auto: moved.actor.kind !== "human", seq: moved.seq };
+      continue;
+    }
+    // Handed on in place (client ide/hand-on.ts, a one-agent thread): the lane's runner started again as another tool, then the
+    // task given to it on the same lane, with no handoff on it.
+    const took = events.find((e) => e.seq > end.seq && on(e, lane) && e.body.type === "engine.attached" && !!e.body.engine.tool && e.body.engine.tool !== outTool);
+    const toTool = took?.body.type === "engine.attached" ? took.body.engine.tool : undefined;
+    const given = took && events.find((e) => e.seq > took.seq && on(e, lane) && e.body.type === "instruction");
+    if (!toTool || !given) continue;
+    if (!found || given.seq > found.seq) found = { from: ENGINE_NAMES[outTool], to: lane, toName: ENGINE_NAMES[toTool], auto: given.actor.kind !== "human", seq: given.seq };
   }
   return found;
 }

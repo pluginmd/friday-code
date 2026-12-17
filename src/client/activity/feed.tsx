@@ -41,7 +41,7 @@ import { TeamBanner } from "../TeamControls.js";
 import { WorkflowAsks } from "../WorkflowAsks.js";
 import { Working } from "../Response.js";
 import { agentNameFor, laneNamesFrom } from "../agent-name.js";
-import { askIosPreview, isLocalUrl, lookOf, openInPreview, pageAppears, servedUrlIn, setPageLooker } from "../previewBus.js";
+import { askIosPreview, isLocalUrl, lookedAtOnly, lookOf, openInPreview, pageAppears, servedUrlIn, setPageLooker } from "../previewBus.js";
 import { checkpointsByMessage, isSetAside, rewindsIn, undoneRuns } from "../../rewind.js";
 import { cn } from "@/lib/utils";
 import { createPortal } from "react-dom";
@@ -919,9 +919,20 @@ export function ActivityFeed({
       onOpen?.("preview");
       askIosPreview(sid, true);
     }
-    const url = recent.map((e) => servedUrlIn(e.body.type === "agent.message" ? e.body.text : "")).filter(Boolean).at(-1);
+    const saidIt = recent.findLast((e) => !!servedUrlIn(e.body.type === "agent.message" ? e.body.text : ""));
+    const url = saidIt?.body.type === "agent.message" ? servedUrlIn(saidIt.body.text) : undefined;
     if (!url || url === shownUrl.current) return;
     shownUrl.current = url;
+    // A page the agent only screenshotted for itself this turn stays out of the panel (previewBus lookedAtOnly).
+    const lane = saidIt!.lane ?? MAIN_LANE;
+    const calls: { name: string; arguments: string }[] = [];
+    for (let i = events.length - 1; i >= Math.max(0, events.length - 2000); i--) {
+      const e = events[i]!;
+      if ((e.lane ?? MAIN_LANE) !== lane) continue;
+      if (e.body.type === "instruction") break;
+      if (e.body.type === "agent.message") calls.push(...e.body.toolCalls);
+    }
+    if (lookedAtOnly(url, calls)) return;
     openIfPage(url);
   }, [events]); // eslint-disable-line react-hooks/exhaustive-deps
   const watchedPr = lastCommit?.body as { prUrl?: string; prCreated?: boolean } | undefined;
@@ -1789,7 +1800,6 @@ export function ActivityFeed({
               ask: (l, seq, asks) => <AskCard ctx={ctx} lane={l} seq={seq} asks={asks} />,
             }}
             send={(l, text) => send({ type: "instruct", text, ...(l !== MAIN_LANE ? { lane: l } : {}) }).then((r) => (r.ok || ctx.notify(r.error ?? "Couldn't send that."), r.ok))}
-            dismiss={(l, seq) => send({ type: "decision.dismiss", lane: l, seq }).then((r) => (r.ok || ctx.notify(r.error ?? "Couldn't put it aside."), r.ok))}
             onReply={(l) => (pick(l), laneFilter !== ALL && setLaneFilter(l), requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>(`[data-slot="session.box"] textarea`)?.focus()))}
             onShow={(seq) => jumpTo(seq)}
             act={(cmd) => send(cmd as never)}

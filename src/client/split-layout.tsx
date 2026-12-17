@@ -124,7 +124,10 @@ function standingOf(d: ThreadsData | null, sid: string, status: SessionState["ru
   const needs = !!d && (d.attention.items.some((i) => i.sid === sid && i.kind !== "stopped") || (d.attention.needSids.has(sid) && !d.attention.working.has(sid)));
   const stopped = !!d && d.attention.items.some((i) => i.sid === sid && i.kind === "stopped");
   const st = status ?? (d?.attention.working.has(sid) ? "running" : stopped ? "error" : undefined);
-  return stateWord(st, needs && status !== "running");
+  // A question or go-ahead the agent stopped mid-turn to ask is the person's, though its turn still runs: the sidebar says Needs you
+  // for it, and so does the pane (a decision in prose, which ended its turn, no longer asks since 9be1a5704).
+  const asks = !!d && d.attention.items.some((i) => i.sid === sid && (i.kind === "question" || i.kind === "approval" || i.kind === "ask"));
+  return stateWord(st, asks || (needs && status !== "running"));
 }
 
 // ── the groups' side: what TabGroups.tsx asks of the split ───────────────────────────────────────

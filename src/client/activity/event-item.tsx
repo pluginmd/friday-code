@@ -43,9 +43,9 @@ import { swapLine } from "../swap-line.js";
 const HelperCard = lazy(() => import("../helper-card.js").then((m) => ({ default: m.HelperCard })));
 const LinkStartedCard = lazy(() => import("../group-strip.js").then((m) => ({ default: m.LinkStartedCard })));
 const PrOpenedCard = lazy(() => import("../PrOpenedCard.js").then((m) => ({ default: m.PrOpenedCard })));
-/** A split the person started from its card (not one Friday started while they were away): its threads are the card's rows. */
+/** A split started from its card, by the person or by Friday while they were away: its threads are the split's live card's rows. */
 const fromSplit = (ctx: { events: readonly SessionEvent[] }, split: string | undefined): boolean =>
-  !!split && ctx.events.some((e) => e.body.type === "split.answered" && e.body.id === split && e.body.answer === "start" && !e.body.auto);
+  !!split && ctx.events.some((e) => e.body.type === "split.answered" && e.body.id === split && e.body.answer === "start");
 /** The split a linked thread was started from, if it was. */
 const splitOf = (ctx: { events: readonly SessionEvent[] }, sid: string): string | undefined =>
   ((e) => (e?.body.type === "thread.started" ? e.body.split : undefined))(ctx.events.findLast((e) => e.body.type === "thread.started" && e.body.sid === sid));
@@ -206,7 +206,12 @@ export const EventItem = memo(function EventItem({ ev, ctx }: { ev: SessionEvent
       return <Suspense fallback={null}><SplitCard ev={ev} ctx={ctx} /></Suspense>;
     // Bringing linked threads in, and their end check, are Friday's and the parent's agent's (Arun, 2026-12-16: "get rid of these bring
     // it in cards and buttons, will let the agent handle this"): no card; Details' Linked threads says where it stands.
-    case "split.combine":
+    // A pull request Ship when green opened is still a pull request opened in the chat: its card, once (the first view naming it).
+    case "split.combine": {
+      const v = b.view;
+      if (v.state !== "done" || !v.prUrl || ctx.events.some((x) => x.seq < ev.seq && x.body.type === "split.combine" && x.body.view.prUrl === v.prUrl)) return null;
+      return <Suspense fallback={null}><PrOpenedCard url={v.prUrl} title={v.message} branch={v.branch} /></Suspense>;
+    }
     case "group.ended":
       return null;
     case "thread.managed":

@@ -20,7 +20,7 @@ function fakeStore(mode: EngineMode = "full") {
   const state = initialState("s1");
   state.engines = { main: { tool: "claude", mode } } as never;
   state.run = { status: "running", sinceSeq: 1 } as never;
-  const cards: { id: string; card: { title: string; note?: string; events?: { when: string; title: string; detail?: string; tone?: string }[] } }[] = [];
+  const cards: { id: string; card: { title: string; note?: string; events?: { when: string; title: string; detail?: string; tag?: string; tone?: string }[] } }[] = [];
   const store = {
     state: async () => state,
     append: async (_sid: string, _who: unknown, body: SessionEvent["body"]) => {
@@ -317,6 +317,7 @@ test("run on a linked computer through its terminal link: the output and exit co
   assert.equal(term.closed, 1, "its shell closed after");
   const bad = await tool.call("s1", "main", { action: "run", computer: "dev", command: "nope" }, FULL);
   assert.ok(bad.isError);
+  for (const step of s.last().card.events!) assert.match(step.tag ?? "", /^\d+(?:\.\d+)? (ms|s)$/);
   assert.match(bad.output, /^Exit 127\.\nnope: not found/);
   assert.match((await tool.call("s1", "main", { action: "run", computer: "old-mini", command: "ls" }, FULL)).output, /old-mini isn't connected right now/);
   assert.match((await tool.call("s1", "main", { action: "run", computer: "gamer", command: "dir" }, FULL)).output, /Windows computer/);

@@ -804,13 +804,9 @@ export class SessionCore {
       }
 
       // An open decision put aside: whoever could answer it, as anyone who may write to that agent.
-      case "decision.dismiss": {
-        const d = state.decisions?.[cmd.lane];
-        if (!d || d.seq !== cmd.seq) return ok(state.lastSeq);
-        if (!canDriveLane(state, m.id, cmd.lane) && !owner) return deny("put aside this decision");
-        const r = await append({ type: "decision.dismissed", lane: cmd.lane, seq: cmd.seq });
-        return r.ok ? ok(r.seq) : fail("Could not put it aside.");
-      }
+      // Decision cards were taken out (2026-12-16): a client from before still sending it gets a quiet ok.
+      case "decision.dismiss":
+        return ok(state.lastSeq);
 
       case "promote": {
         const sug = state.suggestions.find((s) => s.seq === cmd.seq);
