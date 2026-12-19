@@ -942,6 +942,17 @@ export const MCP_CATALOG: CatalogEntry[] = [
     category: "Data and money",
   },
   {
+    id: "health-vietnam",
+    name: "Health Vietnam",
+    domain: "healthvietnam.com",
+    mark: "book",
+    blurb: "Search clinical health guides and run WHO Asia-Pacific or CKD-EPI metrics.",
+    url: "https://healthvietnam.com/mcp",
+    // Checked 2026-12-19: public Streamable HTTP endpoint lists 12 read-only tools without credentials.
+    auth: "none",
+    category: "Data and money",
+  },
+  {
     id: "mapbox",
     name: "Mapbox",
     domain: "mapbox.com",
