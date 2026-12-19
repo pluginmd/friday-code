@@ -27,16 +27,21 @@ export interface MachinePolicy {
 export interface PoolSettings {
   /** Queued agent work (a Captain's parts, a hub's tasks) goes to whichever of your computers has room, not only this one. */
   spread: boolean;
+  /**
+   * Linked threads (a split's, the driver's) go to whichever of your computers has room, once more than one is linked (spec
+   * 2026-12-18 orchestration across computers). On unless the person turned it off; `spread` covers them too.
+   */
+  linked: boolean;
   /** Slots this computer keeps free for what you start yourself. */
   reserve: number;
-  /** A computer going offline mid-run: its runs wait for it, or are handed to another computer after `handoffAfterMin`. */
+  /** A computer going offline mid-run: its runs are handed to another computer after `handoffAfterMin` (the default since 2026-12-18), or wait for it. */
   offline: "wait" | "handoff";
   handoffAfterMin: number;
   /** Each computer's own rule, by its id ("" is this one). */
   machines: Record<string, MachinePolicy>;
 }
 
-export const POOL_DEFAULTS: PoolSettings = { spread: false, reserve: 1, offline: "wait", handoffAfterMin: 10, machines: {} };
+export const POOL_DEFAULTS: PoolSettings = { spread: false, linked: true, reserve: 1, offline: "handoff", handoffAfterMin: 10, machines: {} };
 export const CAP_MAX = 16;
 export const HANDOFF_AFTER = [5, 10, 30, 60] as const;
 
@@ -55,12 +60,16 @@ export function cleanPool(raw: unknown): PoolSettings {
   }
   return {
     spread: r.spread === true,
+    linked: r.linked !== false,
     reserve: int(r.reserve, 0, 4, POOL_DEFAULTS.reserve),
-    offline: r.offline === "handoff" ? "handoff" : "wait",
+    offline: r.offline === "wait" ? "wait" : "handoff",
     handoffAfterMin: (HANDOFF_AFTER as readonly number[]).includes(Number(r.handoffAfterMin)) ? Number(r.handoffAfterMin) : POOL_DEFAULTS.handoffAfterMin,
     machines,
   };
 }
+
+/** Whether a new linked thread is placed by the pool: spreading everything, or linked threads on with more than one computer connected. */
+export const placeLinked = (s: PoolSettings, machines: number): boolean => s.spread || (s.linked !== false && machines > 1);
 
 /** A computer's own rule: what was set, else allowed on Auto. */
 export const policyOf = (s: PoolSettings, id: string): MachinePolicy => s.machines[id] ?? { allow: true };
@@ -182,4 +191,41 @@ export function noRoom(ranked: PoolPick[], ask: PoolAsk): string {
   const reasons = ranked.filter((p) => !p.ok && p.not).map((p) => `${p.name}: ${p.not}`);
   const what = ask.tool ? toolName(ask.tool) : "an agent";
   return reasons.length ? `No computer has room for ${what} now (${reasons.slice(0, 3).join("; ")}).` : `None of your computers can run ${what} now.`;
+}
+
+/**
+ * What the pool just sent each computer, counted at once, and one pick at a time (orchestration across computers review,
+ * 2026-12-18). A computer's own count (its facts) is up to 20 s old, and a split opens its threads together: each pick used to await
+ * the facts and the repo before counting what it sent, so four threads all landed on a computer that takes one. A pick runs alone
+ * and the computer it chose has its slot taken before the next pick looks; a start that fails gives it back.
+ */
+export class PoolSlots {
+  private sent = new Map<string, { at: number; n: number }[]>();
+  private chain: Promise<unknown> = Promise.resolve();
+  private n = 0;
+
+  constructor(private holdMs = 90_000) {}
+
+  /** Agents sent to this computer (its id; "" is this one) in the last minute and a half. */
+  lately(id: string, now = Date.now()): number {
+    return (this.sent.get(id) ?? []).filter((x) => now - x.at < this.holdMs).length;
+  }
+
+  /** One slot on a computer taken now (a move by hand, which picks no computer). Give it back with what it returns. */
+  hold(id: string): () => void {
+    const n = ++this.n;
+    this.sent.set(id, [...(this.sent.get(id) ?? []).filter((x) => Date.now() - x.at < this.holdMs), { at: Date.now(), n }]);
+    return () => this.sent.set(id, (this.sent.get(id) ?? []).filter((x) => x.n !== n));
+  }
+
+  /** `pick` alone, the computer it chose (by `idOf`, null for none) holding a slot before the next pick runs. */
+  take<T>(pick: () => Promise<T>, idOf: (t: T) => string | null): Promise<{ got: T; release: () => void }> {
+    const run = this.chain.then(async () => {
+      const got = await pick();
+      const id = idOf(got);
+      return { got, release: id === null ? () => {} : this.hold(id) };
+    });
+    this.chain = run.catch(() => undefined);
+    return run;
+  }
 }

@@ -822,14 +822,14 @@ async function takeSpare(root: string, named: (id: string) => string): Promise<{
     await rm(mark, { force: true });
     return { ...s, branch };
   } catch {
-    void dropWorktree(s.dir, true).catch(() => {});
+    void dropWorktree(s.dir, true, { save: false }).catch(() => {});
     return null;
   }
 }
 
 async function dropSpare(root: string, s: Spare): Promise<void> {
   clearTimeout(s.timer);
-  await dropWorktree(s.dir, true).catch(() => false);
+  await dropWorktree(s.dir, true, { save: false }).catch(() => false);
 }
 
 /** Every spare copy goes, and any still being made goes once it is: when nothing on this machine is attached any more. */
@@ -1013,7 +1013,7 @@ export async function baseCopy(cwd: string, ref: string): Promise<{ dir: string;
 export async function dropBaseCopy(copy: { top: string; links: string[] }): Promise<void> {
   for (const l of copy.links) await unlink(l).catch(() => rmdir(l)).catch(() => {});
   if (copy.links.some((l) => lstatSync(l))) return;
-  await dropWorktree(copy.top, true).catch(() => false);
+  await dropWorktree(copy.top, true, { save: false }).catch(() => false);
 }
 const lstatSync = (p: string): boolean => {
   try {
@@ -1024,11 +1024,100 @@ const lstatSync = (p: string): boolean => {
 };
 
 /** What runs before one of Friday's copies goes (runner/workspaces.ts: the repo's teardown, and its record said gone or parked). */
-let beforeGone: ((dir: string, how: "dropped" | "parked") => Promise<void>) | null = null;
-export const onWorktreeGone = (fn: (dir: string, how: "dropped" | "parked") => Promise<void>): void => void (beforeGone = fn);
-const goneHook = (dir: string, how: "dropped" | "parked") => (beforeGone ? beforeGone(dir, how).catch(() => {}) : Promise.resolve());
+let beforeGone: ((dir: string, how: "dropped" | "parked", force?: boolean | "committed") => Promise<void>) | null = null;
+export const onWorktreeGone = (fn: (dir: string, how: "dropped" | "parked", force?: boolean | "committed") => Promise<void>): void => void (beforeGone = fn);
+const goneHook = (dir: string, how: "dropped" | "parked", force?: boolean | "committed") => (beforeGone ? beforeGone(dir, how, force).catch(() => {}) : Promise.resolve());
 
-export async function dropWorktree(dir: string, force: boolean | "committed" = true): Promise<boolean> {
+/**
+ * Never lose work when cleaning up (Arun, 2026-12-18). Before one of Friday's copies is taken away with something in it that is on
+ * no branch (uncommitted changes, new files git doesn't ignore, commits on no branch), that is saved as one commit on a ref of its
+ * own, `refs/friday/saved/<copy>/<time>`: the work tree as it is, untracked files included, on top of the copy's HEAD, so the HEAD's
+ * own commits stay reachable too. Its own index, never the copy's. The dependency links Friday made are left out. Ignored files are
+ * not saved (the parked record keeps the .env ones). "nothing" when there is nothing only there; null when it couldn't be saved,
+ * and then the caller keeps the folder.
+ */
+export const SAVED_REFS = "refs/friday/saved";
+export async function saveWork(dir: string, why = "taken away"): Promise<{ ref: string; sha: string } | "nothing" | null> {
+  const top = ownTop(dir) ?? path.resolve(dir);
+  try {
+    const head = (await git(top, ["rev-parse", "--verify", "-q", "HEAD"], [0, 1]).catch(() => "")).trim();
+    const branch = (await git(top, ["rev-parse", "--abbrev-ref", "HEAD"]).catch(() => "")).trim();
+    const status = await git(top, ["status", "--porcelain", "-z", "--untracked-files=all"]);
+    const skip: string[] = [];
+    let changed = 0;
+    const parts = status.split("\0");
+    for (let i = 0; i < parts.length; i++) {
+      const l = parts[i]!;
+      if (!l) continue;
+      // A rename's or copy's old name is the next entry.
+      if (l[0] === "R" || l[0] === "C") i++;
+      const rel = l.slice(3).replace(/\/$/, "");
+      if (l.startsWith("?? ") && LINKED_DEPS.has(path.basename(rel)) && (await lstat(path.join(top, rel)).then((s) => s.isSymbolicLink(), () => false))) {
+        skip.push(rel);
+        continue;
+      }
+      changed++;
+    }
+    const loose = !!head && (branch === "HEAD" || !branch) && Number((await git(top, ["rev-list", "--count", "HEAD", "--not", "--branches"]).catch(() => "0")).trim()) > 0;
+    if (!changed && !loose) return "nothing";
+    let sha = head;
+    if (changed) {
+      const gitDir = (await git(top, ["rev-parse", "--absolute-git-dir"])).trim();
+      const index = path.join(gitDir, `friday-save-${process.pid}-${randomUUID().slice(0, 8)}`);
+      const env = { GIT_INDEX_FILE: index, ...FRIDAY_IDENT };
+      try {
+        if (head) await gitEnv(top, ["read-tree", head], env);
+        await gitEnv(top, ["add", "-A", "--", "."], env);
+        if (skip.length) await gitEnv(top, ["update-index", "--force-remove", "-z", "--stdin"], env, { input: `${skip.join("\0")}\0` });
+        const tree = (await gitEnv(top, ["write-tree"], env)).trim();
+        sha = (await gitEnv(top, ["commit-tree", tree, ...(head ? ["-p", head] : []), "-m", `Friday saved this copy's work before it was ${why}`], env)).trim();
+      } finally {
+        await rm(index, { force: true }).catch(() => {});
+      }
+    }
+    if (!sha) return null;
+    const ref = `${SAVED_REFS}/${path.basename(top)}/${Date.now()}`;
+    await git(top, ["update-ref", ref, sha]);
+    return { ref, sha };
+  } catch {
+    return null;
+  }
+}
+
+/** The newest saved work of a copy (by its folder's name), in the repository whose git folder is `common`. */
+export async function latestSaved(common: string, top: string): Promise<{ ref: string; sha: string } | null> {
+  const out = await git(common, ["--git-dir", common, "for-each-ref", "--format=%(refname) %(objectname)", `${SAVED_REFS}/${path.basename(top)}/`]).catch(() => "");
+  const rows = out
+    .split("\n")
+    .map((l) => l.trim().split(" "))
+    .filter((r) => r.length === 2 && /\/\d+$/.test(r[0]!))
+    .sort((a, b) => Number(b[0]!.split("/").pop()) - Number(a[0]!.split("/").pop()));
+  return rows[0] ? { ref: rows[0][0]!, sha: rows[0][1]! } : null;
+}
+
+/**
+ * Saved work put back in a copy that is on its branch again: its files as they were, uncommitted (what was staged comes back
+ * unstaged), new files new again. Onto the HEAD it was saved from directly; onto a branch that moved since, as a change on top. The
+ * ref goes once it is back; it stays when it couldn't be put back, so nothing is lost.
+ */
+export async function applySaved(top: string, saved: { ref: string; sha: string }): Promise<boolean> {
+  try {
+    const head = (await git(top, ["rev-parse", "HEAD"])).trim();
+    if (saved.sha !== head) {
+      const parent = (await git(top, ["rev-parse", "--verify", "-q", `${saved.sha}^`], [0, 1]).catch(() => "")).trim();
+      const env = { ...FRIDAY_IDENT };
+      if (parent === head) await gitEnv(top, ["read-tree", "-m", "-u", "HEAD", saved.sha], env);
+      else if ((await git(top, ["merge-base", "--is-ancestor", saved.sha, "HEAD"], [0, 1]).then(() => true, () => false)) === false) await gitEnv(top, ["cherry-pick", "--no-commit", saved.sha], env);
+      await git(top, ["reset", "-q"]);
+    }
+    await git(top, ["update-ref", "-d", saved.ref]).catch(() => "");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function dropWorktree(dir: string, force: boolean | "committed" = true, o: { save?: boolean } = {}): Promise<boolean> {
   const real = ownTop(dir);
   if (!real) return false;
   if (force !== true && !RACE_DIR.test(real)) {
@@ -1037,7 +1126,10 @@ export async function dropWorktree(dir: string, force: boolean | "committed" = t
     // commits on no branch at all, keep it.
     if (s && (s.dirty || (s.ahead && (force === false || s.branch === "HEAD" || !s.branch)))) return false;
   }
-  await goneHook(real, "dropped");
+  // What is on no branch, saved on a ref first (saveWork); a copy whose work couldn't be saved stays. Not Friday's own scratch
+  // copies (a combine's, a check's, a spare), which hold nobody's work.
+  if (o.save !== false && (await lstat(real).then(() => true, () => false)) && (await saveWork(real, "removed")) === null) return false;
+  await goneHook(real, "dropped", force);
   // Its own ports freed and its database copy dropped (stack.ts), before the folder goes.
   await releaseStack(real).catch(() => undefined);
   // Take the link to the shared dependencies out first, as a link and never
@@ -1081,6 +1173,8 @@ export interface ParkedLane {
   bytes: number;
   made: boolean;
   env: Record<string, string>;
+  /** Its uncommitted and new files, saved on a ref before its folder went (saveWork), put back by restoreLane. */
+  saved?: { ref: string; sha: string };
 }
 const parkedRoot = () => path.join(path.resolve(process.env.FRIDAY_HOME || path.join(homedir(), ".friday")), "parked");
 const parkedFile = (top: string) => path.join(parkedRoot(), `${path.basename(top)}.json`);
@@ -1097,6 +1191,8 @@ function inLaneLine<T>(top: string, fn: () => Promise<T>): Promise<T> {
 /** Copies this process started an agent in or brought back, and when: never parked within PARK_IDLE_MS of that. */
 const laneSeen = new Map<string, number>();
 export const PARK_IDLE_MS = 2 * 60 * 60_000;
+/** PARK_IDLE_MS, or shorter for the end-to-end walk of parking (FRIDAY_PARK_IDLE_MS, e2e/local-copies-setup.spec.ts), never set otherwise. */
+export const parkIdleMs = (): number => Number(process.env.FRIDAY_PARK_IDLE_MS) || PARK_IDLE_MS;
 
 /** The record of a parked copy, by any path in it. */
 export async function parkedLane(dir: string): Promise<ParkedLane | null> {
@@ -1131,20 +1227,15 @@ export async function parkLane(dir: string, bytes = 0): Promise<"parked" | "not-
   const top = ownTop(dir);
   if (!top || RACE_DIR.test(top) || !(await lstat(top).then((s) => s.isDirectory(), () => false))) return "not-ours";
   return inLaneLine(top, async () => {
-    if (Date.now() - (laneSeen.get(top) ?? 0) < PARK_IDLE_MS) return "not-ours";
+    if (Date.now() - (laneSeen.get(top) ?? 0) < parkIdleMs()) return "not-ours";
     if (await isSpareCopy(top)) return "not-ours";
     const branch = (await git(top, ["rev-parse", "--abbrev-ref", "HEAD"]).catch(() => "")).trim();
     if (!branch || branch === "HEAD") return "detached";
-    // Untracked files included; the dependency links are Friday's own (a link at the top of an older copy shows as `?? node_modules`).
-    const status = (await git(top, ["status", "--porcelain", "-z", "--untracked-files=all"]).catch(() => null));
-    if (status === null) return "failed";
-    const lines = status.split("\0").filter(Boolean);
-    for (const l of lines) {
-      const rel = l.slice(3).replace(/\/$/, "");
-      if (l.startsWith("?? ") && LINKED_DEPS.has(path.basename(rel)) && (await lstat(path.join(top, rel)).then((s) => s.isSymbolicLink(), () => false))) continue;
-      return "dirty";
-    }
     if (stackFor(top)?.db) return "own-db";
+    // Uncommitted changes and new files (the dependency links are Friday's own) saved on a ref first, and put back when it comes
+    // back (Arun, 2026-12-18: "never lose work when cleaning up"). One that can't be saved isn't parked.
+    const saved = await saveWork(top, "parked");
+    if (saved === null) return "dirty";
     const [head, common] = await Promise.all([
       git(top, ["rev-parse", "HEAD"]).then((s) => s.trim()),
       git(top, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).then((s) => path.resolve(s.trim())),
@@ -1159,7 +1250,7 @@ export async function parkLane(dir: string, bytes = 0): Promise<"parked" | "not-
       const st = await lstat(path.join(top, rel)).catch(() => null);
       if (st?.isFile() && st.size < INCLUDE_MAX_BYTES) env[rel] = await readFile(path.join(top, rel), "utf8");
     }
-    const rec: ParkedLane = { dir: top, branch, head, root, common, at: Date.now(), bytes, made: await madeHere(top), env };
+    const rec: ParkedLane = { dir: top, branch, head, root, common, at: Date.now(), bytes, made: await madeHere(top), env, ...(saved !== "nothing" ? { saved } : {}) };
     await goneHook(top, "parked");
     await mkdir(parkedRoot(), { recursive: true });
     await writeFile(parkedFile(top), JSON.stringify(rec, null, 2), { mode: 0o600 });
@@ -1191,7 +1282,7 @@ export async function parkLane(dir: string, bytes = 0): Promise<"parked" | "not-
  * record and no branch to come back from; the folder's path once it is there. Marks the copy as used now, so it isn't parked again
  * for a while. Throws when the branch can't be checked out (somebody has it checked out elsewhere).
  */
-export async function restoreLane(dir: string, copyOf?: string): Promise<string | null> {
+export async function restoreLane(dir: string, copyOf?: string, branch?: string): Promise<string | null> {
   const top = ownTop(dir);
   if (!top || RACE_DIR.test(top)) return null;
   laneSeen.set(top, Date.now());
@@ -1212,6 +1303,8 @@ export async function restoreLane(dir: string, copyOf?: string): Promise<string 
       // sheet never came back, and the next message to its thread sat on "Thinking" in a folder that wasn't there (the review walk).
       let refs = await refsLike(id ?? "");
       if (!refs.length && id) refs = await refsLike(id.slice(0, 4));
+      // Or the branch it is known to have been on (a thread's other repo, dir-copies.ts, is on the thread's branch).
+      if (!refs.length && branch && from && (await git(from, ["rev-parse", "--verify", "-q", `refs/heads/${branch}`]).then(() => true, () => false))) refs = [branch];
       if (refs.length === 1) {
         const root = path.basename(from) === ".git" ? path.dirname(from) : from;
         rec = { dir: top, branch: refs[0]!, head: "", root, common: from, at: 0, bytes: 0, made: true, env: {} };
@@ -1232,6 +1325,9 @@ export async function restoreLane(dir: string, copyOf?: string): Promise<string 
       await mkdir(path.dirname(to), { recursive: true });
       await writeFile(to, text).then(() => env.push(rel), () => {});
     }
+    // Its saved work back (saveWork): the parked record's, or the newest one saved when it was removed.
+    const saved = rec.saved ?? (rec.at === 0 ? await latestSaved(rec.common, top) : null);
+    if (saved && !(await applySaved(top, saved))) console.warn(`[worktrees] couldn't put back the work saved for ${top}; it is kept on ${saved.ref}`);
     const got = await copyIncluded(rec.root, top).catch(() => [] as string[]);
     await setupStack(rec.root, top, [...env, ...got], { ownDb: folderOwnDb(rec.root) }).catch(() => undefined);
     await rm(parkedFile(top), { force: true }).catch(() => {});
@@ -1281,7 +1377,7 @@ export async function sweepWorktrees(olderThanMs = 3 * 24 * 60 * 60_000, inUse: 
       const marked = branch === "HEAD" && (await spareMark(dir).then((m) => access(m)).then(() => true, () => false));
       const old = branch.startsWith(SPARE_BRANCH);
       const common = old ? (await git(dir, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).catch(() => "")).trim() : "";
-      if ((marked || common) && (await dropWorktree(dir, true).catch(() => false))) {
+      if ((marked || common) && (await dropWorktree(dir, true, { save: false }).catch(() => false))) {
         gone++;
         if (common) await git(common, ["--git-dir", common, "branch", "-D", branch]).catch(() => {});
       }
@@ -1929,6 +2025,86 @@ export async function restore(cwd: string, sha: string, until?: string): Promise
   } finally {
     await rm(index, { force: true }).catch(() => {});
   }
+}
+
+// ── the other repos a lane works in, checkpointed with its own ────────
+//
+// A thread working in web and api took its checkpoints in web only, so an undo put web back and left api as the run left it
+// (Arun, 2026-12-18: "extra repos everywhere"). Each checkpoint of the lane's own folder now has one of each other repository
+// it works in beside it, kept under the same id in its own folder's repository, and an undo puts them all back together.
+
+const companionRef = (sha: string) => `refs/friday/companions/${sha}`;
+
+/** Checkpoint each of `dirs` that is a repository of its own (not inside `cwd`'s), and keep them as the companions of `sha`. */
+export async function checkpointCompanions(cwd: string, sha: string, dirs: readonly string[], label: string): Promise<Record<string, string>> {
+  if (!dirs.length || !/^[0-9a-f]{40}$/.test(sha)) return {};
+  const mine = await toplevel(cwd).catch(() => "");
+  if (!mine) return {};
+  const out: Record<string, string> = {};
+  await Promise.all(
+    dirs.map(async (dir) => {
+      const top = await toplevel(dir).catch(() => "");
+      if (!top || path.resolve(top) === path.resolve(mine)) return;
+      const c = await checkpoint(dir, label).catch(() => null);
+      if (c) out[dir] = c;
+    }),
+  );
+  if (Object.keys(out).length) {
+    const blob = (await gitEnv(mine, ["hash-object", "-w", "--stdin"], {}, { input: JSON.stringify(out) })).trim();
+    await git(mine, ["update-ref", companionRef(sha), blob]);
+  }
+  return out;
+}
+
+/** The other repositories' checkpoints taken with `sha` in `cwd`, by folder; none when there were none. */
+export async function companionsOf(cwd: string, sha: string | undefined): Promise<Record<string, string>> {
+  if (!sha || !/^[0-9a-f]{40}$/.test(sha)) return {};
+  const mine = await toplevel(cwd).catch(() => "");
+  if (!mine) return {};
+  const text = await git(mine, ["cat-file", "blob", companionRef(sha)]).catch(() => "");
+  try {
+    const all = JSON.parse(text) as Record<string, unknown>;
+    return Object.fromEntries(Object.entries(all).filter((e): e is [string, string] => typeof e[1] === "string" && /^[0-9a-f]{40}$/.test(e[1])));
+  } catch {
+    return {};
+  }
+}
+
+/** Keep `map` as the companions of `sha` in `cwd`'s repository (the undo and after checkpoints an undo took). */
+async function keepCompanions(cwd: string, sha: string | null | undefined, map: Record<string, string>): Promise<void> {
+  if (!sha || !Object.keys(map).length) return;
+  const mine = await toplevel(cwd);
+  const blob = (await gitEnv(mine, ["hash-object", "-w", "--stdin"], {}, { input: JSON.stringify(map) })).trim();
+  await git(mine, ["update-ref", companionRef(sha), blob]);
+}
+
+/**
+ * Put back each other repository taken with checkpoint `sha` (its own, bounded by those taken with `until`), after the lane's own
+ * folder was put back with undo `undo` and after `after`: each one's undo and after are kept with those, so Redo puts them all
+ * back too. A repository that couldn't be put back is named in `missed`, by its folder's name.
+ */
+export async function restoreCompanions(cwd: string, sha: string, until: string | undefined, undo: string, after: string | null): Promise<{ restored: number; removed: number; missed: string[]; repos: number }> {
+  const want = await companionsOf(cwd, sha);
+  const bound = await companionsOf(cwd, until);
+  const undos: Record<string, string> = {};
+  const afters: Record<string, string> = {};
+  let restored = 0;
+  let removed = 0;
+  const missed: string[] = [];
+  for (const [dir, c] of Object.entries(want)) {
+    try {
+      const r = await restore(dir, c, bound[dir]);
+      undos[dir] = r.undo;
+      if (r.after) afters[dir] = r.after;
+      restored += r.restored;
+      removed += r.removed;
+    } catch {
+      missed.push(path.basename(dir).replace(/-[0-9a-f]{8}$/, ""));
+    }
+  }
+  await keepCompanions(cwd, undo, undos).catch(() => undefined);
+  await keepCompanions(cwd, after, afters).catch(() => undefined);
+  return { restored, removed, missed, repos: Object.keys(undos).length };
 }
 
 // ── where a session started ───────────────────────────────────────────

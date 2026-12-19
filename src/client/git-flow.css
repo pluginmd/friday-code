@@ -87,3 +87,12 @@
 @media (prefers-reduced-motion: reduce) {
   .gf-foot *, .gf-pr *, .gf-clash * { transition: none !important; }
 }
+
+/* Commit and open PR under a finished turn (FinishBar), the tool-quiet line's shape in the neutral hairline: one row, its button, its ×. */
+.finish-bar { display: flex; align-items: center; gap: 8px; width: fit-content; max-width: 100%; min-height: 40px; margin-top: 8px; padding: 5px 5px 5px 6px; border: 1px solid var(--border); border-radius: 10px; font-size: 13px; line-height: 20px; color: var(--ink); }
+.finish-bar:not(:has(> .finish-go)) { padding-left: 10px; }
+.finish-bar .finish-go { flex: none; margin: 0; }
+.finish-bar .finish-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.finish-bar .gf-prnum { flex: none; }
+.finish-bar .finish-x { flex: none; margin-left: auto; color: var(--text-muted); }
+.finish-bar.is-stopped .finish-text { color: var(--ink); }

@@ -1,16 +1,18 @@
 import { warmCaches } from "./warm-caches.js";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { lstat, readFile, readdir, readlink, realpath, rename, rm, symlink, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { parseActions, ACTIONS_PATH } from "../project-actions.js";
+import { CURSOR_FILE, PARADEV_FILES, parseCursorWorktrees, parseParadev, type OtherSetup } from "../other-setup.js";
 import { commandsFor, LOG_LINES, proposeWorkspace, setupText, workspaceName, workspaceVars, type DepsWay, type SetupRun, type WorkspaceBlock, type WorkspaceInfo, type WorkspaceKind } from "../workspace-model.js";
 import { childEnv } from "./adapters.js";
 import { NON_INTERACTIVE, shellLine } from "./background.js";
 import { folderSetup, folderVars } from "./environment.js";
-import { addWorktree, onWorktreeGone, type WorktreeHow } from "./git.js";
+import { addWorktree, dropWorktree, onWorktreeGone, parkLane, type WorktreeHow } from "./git.js";
+import { copiesOf } from "./dir-copies.js";
 import { BLOCK, stackFor } from "./stack.js";
 
 /**
@@ -51,14 +53,33 @@ function writeAll(all: Record<string, WorkspaceInfo>): void {
 
 const key = (dir: string) => path.resolve(dir);
 
+/** A folder as the disk spells it (a Mac's /var is /private/var, and git says the latter), its missing end kept as it is. */
+function realKey(dir: string): string {
+  const at = key(dir);
+  try {
+    return realpathSync.native(at);
+  } catch {
+    const up = path.dirname(at);
+    return up === at ? at : path.join(realKey(up), path.basename(at));
+  }
+}
+
+/** The record's own key for `dir`: by the path given, or by the disk's spelling of it. */
+function recordKey(all: Record<string, WorkspaceInfo>, dir: string): string | undefined {
+  for (const at of [...new Set([key(dir), realKey(dir)])]) {
+    if (all[at]) return at;
+    const hit = Object.keys(all).find((p) => at.startsWith(p + path.sep));
+    if (hit) return hit;
+  }
+  return undefined;
+}
+
 /** The record of the workspace `dir` is (or is in), if it has one. */
 export function workspaceAt(dir: string | undefined): (WorkspaceInfo & { log?: string[] }) | null {
   if (!dir) return null;
-  const at = key(dir);
   const all = readAll();
-  if (all[at]) return all[at]!;
-  for (const [p, ws] of Object.entries(all)) if (at.startsWith(p + path.sep)) return ws;
-  return null;
+  const k = recordKey(all, dir);
+  return k ? all[k]! : null;
 }
 
 /** Every record here, newest first; one whose folder went another way (moved to the trash, deleted by hand) reads as gone. */
@@ -71,7 +92,7 @@ export function listWorkspaces(): WorkspaceInfo[] {
 /** Who hears a workspace change: the lane's runner, which sends it to the session. By folder. */
 const listeners = new Map<string, Set<(ws: WorkspaceInfo) => void>>();
 export function onWorkspace(dir: string, fn: (ws: WorkspaceInfo) => void): () => void {
-  const k = key(dir);
+  const k = recordKey(readAll(), dir) ?? key(dir);
   const set = listeners.get(k) ?? new Set();
   set.add(fn);
   listeners.set(k, set);
@@ -81,7 +102,7 @@ export function onWorkspace(dir: string, fn: (ws: WorkspaceInfo) => void): () =>
 /** The record changed, kept and told. The full log stays here; the session gets the record with its log's end (cleanWorkspace). */
 export function patchWorkspace(dir: string, patch: Partial<WorkspaceInfo> & { log?: string[] }): WorkspaceInfo | null {
   const all = readAll();
-  const k = Object.keys(all).find((p) => p === key(dir) || key(dir).startsWith(p + path.sep));
+  const k = recordKey(all, dir);
   if (!k) return null;
   const next = { ...all[k]!, ...patch, at: Date.now() };
   all[k] = next;
@@ -102,6 +123,36 @@ function putWorkspace(ws: WorkspaceInfo): void {
 export async function workspaceBlock(dir: string): Promise<WorkspaceBlock | null> {
   const text = await readFile(path.join(dir, ACTIONS_PATH), "utf8").catch(() => null);
   return text ? (parseActions(text).workspace ?? null) : null;
+}
+
+const small = (f: string) => readFile(f, "utf8").then((t) => (t.length > 100_000 ? null : t), () => null);
+
+/**
+ * Setup written for another tool (other-setup.ts), for a repo with no block of Friday's own: Paradev's `.paradev/config.json` (or its
+ * older `.superset/config.json`), with its per-computer file and the repo's `config.local.json`, else Cursor's `.cursor/worktrees.json`.
+ * Read from the copy, then the main checkout (`repo`), where an ignored local file lives.
+ */
+export async function otherSetup(dir: string, repo = dir): Promise<OtherSetup | null> {
+  for (const f of PARADEV_FILES) {
+    const folder = path.dirname(f);
+    const config = (await small(path.join(dir, f))) ?? (await small(path.join(repo, f)));
+    const user = await small(path.join(homedir(), ".paradev", "projects", path.resolve(repo).replace(/^[A-Za-z]:/, ""), "config.json"));
+    const local = (await small(path.join(dir, folder, "config.local.json"))) ?? (await small(path.join(repo, folder, "config.local.json")));
+    if (config === null && local === null && (user === null || folder !== ".paradev")) continue;
+    const scripts = (await readdir(path.join(dir, folder)).catch(() => [] as string[])).filter((n) => /^(setup|teardown|run)\.sh$/.test(n));
+    const got = parseParadev({ config, user: folder === ".paradev" ? user : null, local, dir: folder, scripts });
+    if (got) return got;
+  }
+  const cursor = (await small(path.join(dir, CURSOR_FILE))) ?? (await small(path.join(repo, CURSOR_FILE)));
+  return cursor ? parseCursorWorktrees(cursor) : null;
+}
+
+/** The setup a copy is made ready by: Friday's own block, which always wins, else another tool's, with the file it came from. */
+export async function setupBlock(dir: string, repo = dir): Promise<{ block: WorkspaceBlock; from?: string } | null> {
+  const own = await workspaceBlock(dir);
+  if (own) return { block: own };
+  const other = await otherSetup(dir, repo);
+  return other ? { block: other.block, from: other.from } : null;
 }
 
 /** The key a repo's approval is kept under: its main checkout's folder, as this computer spells it. */
@@ -291,11 +342,12 @@ export async function makeWorkspace(o: MakeWorkspace): Promise<{ made: Awaited<R
   const id = path.basename(top).match(/([0-9a-f]{8})$/)?.[1] ?? createHash("sha1").update(top).digest("hex").slice(0, 8);
   const stack = stackFor(top);
   const base = (await readFile(path.join(made.root, ".git", "HEAD"), "utf8").catch(() => "")).match(/ref: refs\/heads\/(.+)/)?.[1]?.trim();
-  const block = await workspaceBlock(top);
+  const found = await setupBlock(top, made.root);
+  const block = found?.block ?? null;
   const commands = block ? commandsFor(block.setup, process.platform) : [];
   const personal = folderSetup(made.root);
   const setup: SetupRun | undefined = commands.length
-    ? { state: setupApproved(made.root, block!) ? "running" : "approval", commands, ...(block!.wait ? { wait: true } : {}), ...(personal.autoSetup ? { personal: personal.setup } : {}) }
+    ? { state: setupApproved(made.root, block!) ? "running" : "approval", commands, ...(found?.from ? { from: found.from } : {}), ...(block!.wait ? { wait: true } : {}), ...(personal.autoSetup ? { personal: personal.setup } : {}) }
     : personal.autoSetup
       ? { state: "running", commands: [], personal: personal.setup }
       : undefined;
@@ -410,18 +462,20 @@ export async function workspaceAct(dir: string, act: "approve" | "retry" | "skip
   if (!ws) throw new Error("That workspace isn't on this computer any more.");
   if (act === "stop") return (stopSetup(ws.path), workspaceAt(ws.path));
   if (act === "skip") return patchWorkspace(ws.path, { state: "ready", setup: { ...(ws.setup ?? { commands: [] }), state: "skipped" } });
-  const block = await workspaceBlock(ws.path);
+  const found = await setupBlock(ws.path, ws.repo);
+  const block = found?.block ?? null;
+  const from = found?.from ? { from: found.from } : {};
   const commands = block ? commandsFor(block.setup, process.platform) : [];
   if (act === "approve") {
     if (!block || !commands.length) throw new Error("This repo has no setup to allow.");
     approveSetup(ws.repo, block);
   } else if (block && commands.length && !setupApproved(ws.repo, block)) {
     // A retry runs only what this computer allowed: the file changed since, so it asks again.
-    return patchWorkspace(ws.path, { state: "ready", setup: { ...(ws.setup ?? {}), state: "approval", commands } });
+    return patchWorkspace(ws.path, { state: "ready", setup: { ...(ws.setup ?? {}), state: "approval", commands, ...from } });
   }
   const personal = folderSetup(ws.repo);
   if (!commands.length && !personal.autoSetup) return patchWorkspace(ws.path, { state: "ready", setup: { state: "none", commands: [] } });
-  patchWorkspace(ws.path, { state: "setting-up", setup: { state: "running", commands, ...(block?.wait ? { wait: true } : {}), ...(personal.autoSetup ? { personal: personal.setup } : {}) } });
+  patchWorkspace(ws.path, { state: "setting-up", setup: { state: "running", commands, ...from, ...(block?.wait ? { wait: true } : {}), ...(personal.autoSetup ? { personal: personal.setup } : {}) } });
   return runSetup(ws.path, thread);
 }
 
@@ -437,7 +491,7 @@ export function setupLog(dir: string): string[] {
 export async function teardown(dir: string): Promise<"none" | "done" | "failed"> {
   const ws = workspaceAt(dir);
   if (!ws) return "none";
-  const block = await workspaceBlock(ws.path);
+  const block = (await setupBlock(ws.path, ws.repo))?.block ?? null;
   const list = block ? commandsFor(block.teardown, process.platform) : [];
   if (!list.length || !setupApproved(ws.repo, block!)) return "none";
   const env = { ...childEnv(), ...folderVars(ws.path), ...NON_INTERACTIVE, ...workspaceVars({ repo: ws.repo, path: ws.path, name: ws.name, branch: ws.branch, ...(ws.ports ? { ports: ws.ports } : {}) }) };
@@ -456,11 +510,19 @@ export async function teardown(dir: string): Promise<"none" | "done" | "failed">
 }
 
 // Every copy that goes (dropped or parked, git.ts) runs its teardown first, and its record says so.
+// A thread's other repos' copies (dir-copies.ts) go with its own: parked with it, or removed with it, their work saved first
+// (git.ts saveWork), and made again where they were when the thread starts again.
 onWorktreeGone(async (dir, how) => {
   const ws = workspaceAt(dir);
-  if (!ws) return;
-  await teardown(dir).catch(() => "failed");
-  patchWorkspace(dir, { state: how === "parked" ? "parked" : "gone" });
+  if (ws) {
+    await teardown(dir).catch(() => "failed");
+    patchWorkspace(dir, { state: how === "parked" ? "parked" : "gone" });
+  }
+  for (const other of await copiesOf(dir).catch(() => [] as string[])) {
+    if (!existsSync(other)) continue;
+    if (how === "parked") await parkLane(other).catch(() => "failed");
+    else await dropWorktree(other, true).catch(() => false);
+  }
 });
 
 /** A first `workspace` block for a repo with none (the Environment sheet's "Set up workspaces"), from its files. No model call. */

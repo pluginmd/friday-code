@@ -65,6 +65,9 @@ export function EnvironmentButton({ state, me, sid, invite, identity, onOpen }: 
   );
 }
 
+/** An other repo's setup, in a word for Environment's list (the workspace sheet has its commands and buttons). */
+const REPO_SETUP: Record<string, string> = { none: "No shared setup", approval: "Setup waits for you in the workspace sheet", running: "Setting up", done: "Set up", failed: "Setup failed", skipped: "Setup skipped" };
+
 function Panel({ anchor, close, state, me, sid, invite, identity, lane, onOpen }: { anchor: RefObject<HTMLButtonElement | null>; close: () => void; state: SessionState; me: string; sid: string; invite: string; identity: Identity; lane: string; onOpen: (tab: "overview" | "preview") => void }) {
   const pop = useRef<HTMLDivElement>(null);
   useDismiss(pop, close, anchor.current);
@@ -318,6 +321,14 @@ function Panel({ anchor, close, state, me, sid, invite, identity, lane, onOpen }
                           </b>
                           <small>PORT is {info.stack.ports[0]} for its commands, its dev server and the Browser</small>
                         </li>
+                        {/* A multi-repo thread's other repos: each its own copy, ports and setup (dir-copies.ts), named by repo. */}
+                        {(engine?.workspace?.repos ?? []).filter((r) => r.state !== "gone").map((r) => (
+                          <li key={r.path} data-testid="env-repo-ports">
+                            <span>{r.repo.split(/[\\/]/).filter(Boolean).pop() ?? r.name}</span>
+                            <b className="env-mono">{r.ports ? `${r.ports[0]}–${r.ports[1]}` : "No ports"}</b>
+                            <small>{REPO_SETUP[r.setup?.state ?? "none"]}</small>
+                          </li>
+                        ))}
                         {info.stack.moved && Object.keys(info.stack.moved).length > 0 && (
                           <li>
                             <span>Moved</span>

@@ -5,6 +5,23 @@
 .lt-where { display: grid; gap: 6px; }
 .lt-label { color: var(--aui-ink, var(--ink)); font-size: 13px; font-weight: 500; line-height: 20px; }
 .lt-hint { margin: 0; color: var(--ink-3); font-size: 12px; line-height: 17px; }
+/* Account (2026-12-17): one row each, the picked one in cobalt, what is left of it on the right; out or signed out says so there. */
+.lt-accts { display: grid; gap: 4px; }
+.lt-acct { display: flex; align-items: center; gap: 8px; height: 34px; box-sizing: border-box; padding: 0 10px; border: 1px solid var(--border); border-radius: var(--r-md, 8px); background: none; color: var(--ink); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.lt-acct:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 4%, transparent); }
+.lt-acct:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.lt-acct[data-on] { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); background: color-mix(in srgb, var(--accent) 7%, transparent); }
+.lt-acct:disabled { cursor: default; }
+.lt-acct[data-off] .lt-acct-name { color: var(--text-muted); }
+.lt-acct-dot { flex: none; display: grid; place-items: center; width: 16px; height: 16px; box-sizing: border-box; border: 1px solid var(--border-strong, var(--border)); border-radius: 50%; color: #fff; }
+.lt-acct[data-on] .lt-acct-dot { border-color: var(--accent); background: var(--accent); }
+.lt-acct-name { min-width: 0; overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.lt-acct-plan, .lt-acct-tag { flex: none; height: 18px; box-sizing: border-box; padding: 0 5px; border: 1px solid var(--border); border-radius: 4px; color: var(--text-muted); font-size: 11px; line-height: 16px; }
+.lt-acct-end { display: flex; flex: none; align-items: center; gap: 8px; margin-left: auto; }
+.lt-acct-bar { width: 56px; height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--ink) 12%, transparent); overflow: hidden; }
+.lt-acct-bar i { display: block; height: 100%; border-radius: inherit; background: color-mix(in srgb, var(--ink) 62%, transparent); }
+.lt-acct[data-on] .lt-acct-bar i { background: var(--accent); }
+.lt-acct-pct, .lt-acct-why { color: var(--text-muted); font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 @media (max-width: 420px) {
   .lt-two { grid-template-columns: minmax(0, 1fr); }
 }

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { runOptions } from "../src/client/second-writer-offer.js";
+import { modelOptions } from "../src/client/linked-models.js";
 import { ENGINE_MODEL_INFO } from "../src/types.js";
 import { captainMenu, MERGE_WORDS, mergeNow, queuedWhy } from "../src/client/group-strip.js";
 import type { GroupView, StripTask } from "../src/group-run.js";
@@ -10,24 +10,15 @@ import type { Ctx } from "../src/client/activity/fold.js";
 import { talkHead } from "../src/client/talk-head.js";
 import { closedRun } from "../src/client/ThreadSplit.js";
 
-test("the linked thread dialog's model · account list: the usual one first, latest models only, each account when there are several", () => {
-  const one = runOptions(ENGINE_MODEL_INFO.claude, [{ id: "default", label: "Main" }]);
-  assert.equal(one[0]!.value, "");
-  assert.equal(one[0]!.label, "Usual model");
-  // One account: models only, no account in the label; Smart, gated and older models stay off the short list.
-  assert.ok(one.slice(1).every((o) => !o.label.includes(" · ")));
-  assert.ok(one.some((o) => o.label === "Opus 5.5"));
-  assert.ok(!one.some((o) => /Smart|Mythos|Opus 4\.8/.test(o.label)));
-  const three = runOptions(ENGINE_MODEL_INFO.claude, [
-    { id: "default", label: "Main" },
-    { id: "team-1", label: "Team 1" },
-    { id: "team-3", label: "Team 3" },
-  ]);
-  assert.equal(three.length - 1, (one.length - 1) * 3);
-  const pick = three.find((o) => o.label === "Opus 5.5 · Team 1")!;
-  // The value carries the ids the server checks again (thread-run.ts modelNamed, accountNamed).
-  assert.deepEqual(pick.value.split("\u0001"), ["opus", "team-1"]);
-  assert.ok(runOptions(ENGINE_MODEL_INFO.codex, undefined).some((o) => o.label === "GPT-6.3 Astra"));
+test("the linked thread dialog's model list: the usual one first, latest models only, each once", () => {
+  const list = modelOptions(ENGINE_MODEL_INFO.claude);
+  assert.equal(list[0]!.value, "");
+  assert.equal(list[0]!.label, "Usual model");
+  // Smart, gated and older models stay off the short list; accounts are their own choice beside it.
+  assert.ok(list.some((o) => o.label === "Opus 5.5" && o.value === "opus"));
+  assert.ok(!list.some((o) => /Smart|Mythos|Opus 4\.8| · /.test(o.label)));
+  assert.equal(new Set(list.map((o) => o.value)).size, list.length);
+  assert.ok(modelOptions(ENGINE_MODEL_INFO.codex).some((o) => o.label === "GPT-6.3 Astra"));
 });
 
 test("Details' folded queued line says why they wait once for all of them", () => {

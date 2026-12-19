@@ -723,6 +723,9 @@ function endHard(proc: { kill(sig?: NodeJS.Signals): boolean; exitCode: number |
 
 // ── a tool spoken to over ACP, kept from one turn to the next ───────
 
+/** How long a tool spoken to over ACP gets to answer as it starts (`initialize`) before the turn is ended and says so. */
+export const acpAnswerMs = (): number => Number(process.env.FRIDAY_ACP_ANSWER_MS) || 45_000;
+
 /** How a kept ACP tool is started: the command, its `initialize` line (the adapter's stdin), and the conversation the first turn carries on. */
 export interface AcpHow {
   command: string;
@@ -807,9 +810,20 @@ export class WarmAcp {
    * says "unrecognized subcommand" and exits). The runner then runs Codex's turns the old way, one process each.
    */
   unsupported = false;
+  /**
+   * It started but answered nothing in all of quietMs, and is still running: its last lines, for the turn waiting on it to say
+   * why it ended, rather than start another that would sit the same way (Joseph, 2026-12-17: Copilot on an Intel Mac, Thinking
+   * for good). Taken once, by that turn.
+   */
+  private silence: string | null = null;
+  takeSilence(): string | null {
+    const s = this.silence;
+    this.silence = null;
+    return s;
+  }
 
   /** `quietMs`: how long it gets to answer as it starts before it is given up on. */
-  constructor(private readonly quietMs = 60_000) {}
+  constructor(private readonly quietMs = acpAnswerMs()) {}
 
   /** Start it now, as the first turn would, so that turn finds it ready. */
   prepare(how: AcpHow): void {
@@ -891,9 +905,11 @@ export class WarmAcp {
       if (t && !t.over) return t.line(l);
       if (l.includes('"available_commands_update"')) this.commands = l;
     });
+    let said = "";
     proc.stderr!.on("data", (d: Buffer) => {
       const t = this.proc === proc ? this.turn : null;
       if (t && !t.over) t.stderr.write(d);
+      else said = (said + d.toString()).slice(-4000);
     });
     let gone = false;
     const ended = (code: number | null, signal: NodeJS.Signals | null) => {
@@ -922,6 +938,8 @@ export class WarmAcp {
       // ended in all that time isn't speaking this at all: for Codex, the old way is taken from here (see Runner.useLegacyCodex).
       if (!init?.result) {
         if (how.dialect === "codex") this.unsupported = true;
+        // Neither answered nor ended: silent. One that ended said why itself, to the turn that starts its own.
+        else if (init === null && proc.exitCode === null && proc.signalCode === null) this.silence = said;
         this.drop();
         return null;
       }

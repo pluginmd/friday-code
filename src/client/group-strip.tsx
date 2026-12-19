@@ -51,7 +51,7 @@ export function useGroup(sid: string, invite: string, events: readonly SessionEv
   const last = events.at(-1)?.seq ?? 0;
   // Only a thread that is or may be in a group asks: one that split, opened a linked thread, or is one.
   // Folded as events come (log-memo.ts), not the whole log read again: eight cards call this on every draw of a session.
-  const inGroup = useLogFold(events, () => false, (was, e) => was || e.body.type === "thread.started" || e.body.type === "split.answered" || (e.body.type === "session.created" && !!e.body.options?.parent));
+  const inGroup = useLogFold(events, () => false, (was, e) => was || e.body.type === "thread.started" || (e.body.type === "split.answered" && e.body.answer !== "dismissed") || (e.body.type === "session.created" && !!e.body.options?.parent));
   const grouped = on && inGroup;
   // Read again while anything in the family may still move: its own tasks, the threads sharing its worktree, or (a linked thread) its
   // siblings' group not ended. A linked thread page that stopped reading missed a sibling starting after it finished.

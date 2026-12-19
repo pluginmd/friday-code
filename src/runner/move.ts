@@ -46,6 +46,21 @@ export interface Packed {
   changed: number;
   unpushed: number;
   bytes: number;
+  /** The folder's whole tree, as packed: a later turn that left it the same isn't packed again (sameWork). */
+  tree?: string;
+}
+
+/**
+ * Whether the folder is just as it was when last packed: the same branch, HEAD and whole tree (what isn't committed included). A
+ * thread's work saved at each turn end (work-save.ts) isn't packed and sent again after a turn that changed nothing. Changes nothing.
+ */
+export async function sameWork(cwd: string, last: { head: string; tree: string; branch: string }): Promise<boolean> {
+  const root = await toplevel(cwd);
+  const head = (await git(root, ["rev-parse", "HEAD"]).catch(() => "")).trim();
+  if (!head || head !== last.head) return false;
+  const branch = (await git(root, ["symbolic-ref", "-q", "--short", "HEAD"]).catch(() => "")).trim();
+  if (branch !== last.branch) return false;
+  return (await workingTree(root)).tree === last.tree;
 }
 
 export async function packWork(cwd: string): Promise<Packed> {
@@ -67,7 +82,7 @@ export async function packWork(cwd: string): Promise<Packed> {
       git(root, ["diff", "--name-only", head, tree]).catch(() => ""),
       hasRemote ? git(root, ["rev-list", "--count", head, "--not", "--remotes"]).catch(() => "0") : Promise.resolve("0"),
     ]);
-    return { bundle: (await readFile(file)).toString("base64"), ref, head, snapshot, branch, remote, changed: diff.split("\n").filter(Boolean).length, unpushed: Number(ahead.trim()) || 0, bytes };
+    return { bundle: (await readFile(file)).toString("base64"), ref, head, snapshot, branch, remote, changed: diff.split("\n").filter(Boolean).length, unpushed: Number(ahead.trim()) || 0, bytes, tree };
   } finally {
     await git(root, ["update-ref", "-d", ref]).catch(() => {});
     await rm(file, { force: true }).catch(() => {});

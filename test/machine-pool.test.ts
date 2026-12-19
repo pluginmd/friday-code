@@ -3,7 +3,7 @@
 // does to its runs, and where one agent is sent (or why it isn't). Pure: git is a stand-in.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { autoCap, cleanPool, noRoom, offlineStep, pickMachine, POOL_DEFAULTS, rankPool, slotsOf, slotsWords, spread, type PoolMachine, type PoolSettings } from "../src/machine-pool.js";
+import { autoCap, cleanPool, noRoom, offlineStep, pickMachine, POOL_DEFAULTS, PoolSlots, rankPool, slotsOf, slotsWords, spread, type PoolMachine, type PoolSettings } from "../src/machine-pool.js";
 import { placeAgent, remoteRun, repoHere, type Git } from "../src/machine-dispatch.js";
 import type { MachineFacts } from "../src/placement.js";
 
@@ -76,8 +76,12 @@ test("several parts spread by room rather than all landing on the top computer",
   assert.equal(spread(12, list, { tool: "claude" }, on()).filter((g) => g === null).length, 3, "9 slots in all (3 here, 4 on the mini, 2 on the box): the last three wait");
 });
 
-test("a computer gone offline: its runs wait, or are handed on after your wait when you chose that and someone can take them", () => {
-  assert.equal(offlineStep(60 * 60_000, on(), true), "wait", "waiting is the default");
+test("a computer gone offline: its runs are handed on after 10 minutes by default, or wait when you chose that, or when nobody can take them", () => {
+  assert.equal(offlineStep(9 * 60_000, on(), true), "wait");
+  assert.equal(offlineStep(10 * 60_000, on(), true), "handoff", "handing on after 10 minutes is the default");
+  assert.equal(offlineStep(60 * 60_000, on({ offline: "wait" }), true), "wait", "you chose to wait");
+  assert.equal(cleanPool({}).offline, "handoff", "never set: hand on");
+  assert.equal(cleanPool({ offline: "wait" }).offline, "wait", "kept: wait stays");
   const hand = on({ offline: "handoff", handoffAfterMin: 10 });
   assert.equal(offlineStep(9 * 60_000, hand, true), "wait");
   assert.equal(offlineStep(10 * 60_000, hand, true), "handoff");
@@ -142,4 +146,49 @@ test("the record of remote runs keeps only names, ids and a short note", () => {
   assert.equal(r.name.length, 60);
   assert.equal(r.note!.length, 200);
   assert.deepEqual(Object.keys(r).sort(), ["at", "by", "lane", "machine", "name", "note", "sid", "tool", "what"]);
+});
+
+test("linked threads go by the pool when more than one computer is linked, unless the person turned that off", async () => {
+  const { placeLinked } = await import("../src/machine-pool.js");
+  assert.equal(placeLinked(POOL_DEFAULTS, 1), false, "one computer: here, as before");
+  assert.equal(placeLinked(POOL_DEFAULTS, 2), true, "two: on by default");
+  assert.equal(placeLinked({ ...POOL_DEFAULTS, linked: false }, 3), false, "turned off");
+  assert.equal(placeLinked({ ...POOL_DEFAULTS, linked: false, spread: true }, 1), true, "spreading everything covers them too");
+  assert.equal(cleanPool({}).linked, true, "settings saved before the switch read as on");
+  assert.equal(cleanPool({ linked: false }).linked, false);
+});
+
+test("the placement line names the computer and the reason that matters first", async () => {
+  const { placedLine } = await import("../src/placement.js");
+  assert.equal(placedLine({ name: "Mac mini", why: ["shop is here", "Claude Code 20% used", "on power", "idle", "4 free"] }), "On Mac mini: idle, Claude Code 20% used");
+  assert.equal(placedLine({ name: "Build box", why: ["2 agents running", "busy"] }), "On Build box: 2 agents running, busy");
+  assert.equal(placedLine({ name: "Old box", why: ["Ready"] }), "On Old box");
+});
+
+test("threads started at once don't all land on a computer with one slot: each pick counts the one before", async () => {
+  const slots = new PoolSlots();
+  const settings = on({ machines: { [MINI]: { allow: true, cap: 1 } } });
+  // The mini is best (idle, on power, the repo there) but takes one; this computer has room for the rest.
+  const list = () => [here({ running: slots.lately("") }), mini({ running: slots.lately(MINI) })];
+  const place = () =>
+    slots.take(
+      async () => {
+        const ranked = list();
+        await new Promise((r) => setTimeout(r, 20)); // the facts and the repo looked at, as a real pick awaits them
+        return pickMachine(ranked, { tool: "claude", repo: "acme/shop", needRepo: true }, settings);
+      },
+      (p) => p?.id ?? null,
+    );
+  const got = await Promise.all([place(), place(), place()]);
+  assert.deepEqual(got.map((g) => g.got?.id).sort(), ["", "", MINI].sort(), "one on the mini, the rest here");
+  // A start that fails gives its slot back.
+  got.find((g) => g.got?.id === MINI)!.release();
+  assert.equal(slots.lately(MINI), 0);
+  const next = await place();
+  assert.equal(next.got?.id, MINI);
+  // A move by hand holds a slot too.
+  const back = slots.hold(BOX);
+  assert.equal(slots.lately(BOX), 1);
+  back();
+  assert.equal(slots.lately(BOX), 0);
 });

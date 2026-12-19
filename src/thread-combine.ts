@@ -278,7 +278,7 @@ export class ThreadCombine {
       const dir = path.join(root, name);
       const st = await stat(dir).catch(() => null);
       if (!st?.isDirectory() || Date.now() - st.mtimeMs < olderThanMs) continue;
-      if (await dropWorktree(dir, true).catch(() => false)) gone++;
+      if (await dropWorktree(dir, true, { save: false }).catch(() => false)) gone++;
     }
     return gone;
   }
@@ -638,7 +638,7 @@ export async function rehearse(target: string, threads: readonly { title: string
       const before = threads.length > 1 ? verifiedTrees.get(treeKey(top, lastGood)) : undefined;
       return { ok: false, tree, note: r.note, ...(r.out ? { out: r.out } : {}), ...(r.command ? { command: r.command } : {}), ...(threads.length > 1 && before?.ok ? { culprit: threads.at(-1)!.title } : {}) };
     } finally {
-      await dropWorktree(dir, true).catch(() => {});
+      await dropWorktree(dir, true, { save: false }).catch(() => {});
     }
   });
   rehearsing.set(top, go);

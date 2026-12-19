@@ -1722,10 +1722,20 @@ function ProjectFacts({ chats, linked = 0, facts, prs }: { chats: readonly Recen
     if (pr && !pr.merged) open++;
   }
   const n = chats.length;
+  // Its threads on your other computers, counted once on the card (Arun, 2026-12-18, mock A: "computer on rows"); each row names its
+  // own computer. One computer named, more said as "other computers".
+  const away = chats.filter((c) => c.machine);
+  const awayAt = [...new Set(away.map((c) => c.machine!))];
   return (
     <>
       {/* The count is at the row's end already (kit experiment, "less secondary text"); an empty project still says so. */}
       {!n && !linked && <span>No threads yet</span>}
+      {away.length > 0 && (
+        <span className="sb-card-fact sb-card-away" title={awayAt.map((m) => `${away.filter((c) => c.machine === m).length} on ${m}`).join(", ")}>
+          <Icon name="monitor" size={12} />
+          {away.length} on {awayAt.length === 1 ? awayAt[0] : "other computers"}
+        </span>
+      )}
       {/* No lines added and removed under a project (Arun, 2026-11-28: "get rid of the diff thing under the project"). */}
       {open > 0 && (
         <span className="sb-card-fact" title={`${open} pull request${open === 1 ? "" : "s"} open from its threads`}>

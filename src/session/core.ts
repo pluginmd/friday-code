@@ -72,7 +72,7 @@ export type Command =
   | { type: "decision.dismiss"; lane: string; seq: number }
   | { type: "thread.send"; id: string; lane?: string }
   /** A person's say over threads an agent runs (thread-split.ts): start a split as proposed or edited, have it done here, bring ticked threads together, then commit, open a pull request, run the checks again, stop or undo; or undo a rename. */
-  | { type: "split.act"; action: "start" | "here" | "stopall" | "bring" | "commit" | "pr" | "recheck" | "stop" | "undo" | "unrename" | "settle"; id?: string; /** Settle: the person's pick for the clash waiting (thread-combine.ts settle), its file and its place in the card's conflicts. */ keep?: "ours" | "theirs" | "both"; file?: string; at?: number; threads?: unknown; sids?: string[]; sid?: string; message?: string; /** Start: the group's budget in dollars, chosen on its first split. */ budget?: number; /** Start: its threads in the parent's own worktree. */ shared?: boolean; /** Bring: by Friday or the parent's agent, committed once the checks pass (never from a person's command: core.handle drops it). */ auto?: boolean }
+  | { type: "split.act"; action: "start" | "here" | "dismiss" | "stopall" | "bring" | "commit" | "pr" | "recheck" | "stop" | "undo" | "unrename" | "settle"; id?: string; /** Settle: the person's pick for the clash waiting (thread-combine.ts settle), its file and its place in the card's conflicts. */ keep?: "ours" | "theirs" | "both"; file?: string; at?: number; threads?: unknown; sids?: string[]; sid?: string; message?: string; /** Start: the group's budget in dollars, chosen on its first split. */ budget?: number; /** Start: its threads in the parent's own worktree. */ shared?: boolean; /** Bring: by Friday or the parent's agent, committed once the checks pass (never from a person's command: core.handle drops it). */ auto?: boolean }
   /**
    * A person's say over a group of linked threads (spec 31 phase 3, group-run.ts): its budget, an answer to what it escalated, the
    * project's "start splits on their own while Away", a new linked thread in place of a second agent here, or an old thread's extra
@@ -886,10 +886,10 @@ export class SessionCore {
         if (sharedWorkDuring(events, lane, cmd.sha, sharers, !!until && rewoundTo === undefined && !whole))
           return fail("Another agent was working in this folder at the same time, and an undo here would take its work with it too. Undo it by hand, or ask an agent to put back just these changes.");
         const r = await folderAt({ op: "restore", ref: cmd.sha, ...(until && rewoundTo === undefined && !whole ? { until } : {}) });
-        const done = parseJson<{ undo?: string; after?: string | null; restored?: number; removed?: number; error?: string }>(r.output);
+        const done = parseJson<{ undo?: string; after?: string | null; restored?: number; removed?: number; error?: string; repos?: number; missed?: string[] }>(r.output);
         if (!done?.undo) return fail(done?.error ?? (r.output || "Couldn't undo that."));
         const after = typeof done.after === "string" && /^[0-9a-f]{40}$/.test(done.after) ? done.after : undefined;
-        const a = await append({ type: "folder.restored", sha: cmd.sha, undo: done.undo, restored: done.restored ?? 0, removed: done.removed ?? 0, ...(rewoundTo !== undefined ? { rewoundTo } : {}), ...(whole ? { whole: true as const } : {}), ...(after ? { after } : {}) });
+        const a = await append({ type: "folder.restored", sha: cmd.sha, undo: done.undo, restored: done.restored ?? 0, removed: done.removed ?? 0, ...(rewoundTo !== undefined ? { rewoundTo } : {}), ...(whole ? { whole: true as const } : {}), ...(after ? { after } : {}), ...(done.repos ? { repos: done.repos } : {}), ...(done.missed?.length ? { missed: done.missed.slice(0, 20).map(String) } : {}) });
         return a.ok ? ok(a.seq) : fail("Undone, but it couldn't be recorded.");
       }
 
@@ -1019,7 +1019,7 @@ export class SessionCore {
         const c = parseJson<{ sha?: string; branch?: string; files?: number; error?: string; output?: string; stage?: string }>(said);
         if (!c?.sha) return failGit(c, unparsed(said, "Couldn't commit."));
 
-        const body: Extract<EventBody, { type: "folder.committed" }> = { type: "folder.committed", sha: c.sha, branch: c.branch ?? "", message, files: c.files ?? 0, ...(only?.length && !cmd.staged ? { paths: only.slice(0, 500) } : {}) };
+        const body: Extract<EventBody, { type: "folder.committed" }> = { type: "folder.committed", sha: c.sha, branch: c.branch ?? "", message, files: c.files ?? 0, ...(only?.length && !cmd.staged ? { paths: only.slice(0, 500) } : {}), ...(dir ? { repo: dir } : {}) };
         // The commit stands even if the push doesn't: it is recorded either
         // way, with the reason, so nobody has to guess what state it is in.
         if (cmd.push || cmd.pr) {
@@ -1068,7 +1068,7 @@ export class SessionCore {
         if (!p?.pushed) return failGit(p, unparsed(said, "Couldn't push the branch."));
         if (!p.prUrl) return fail(`Pushed, but the pull request couldn't be opened from here${p.prError ? `: ${p.prError}` : ""}.`);
         const head = parseJson<{ commits?: { sha: string }[] }>((await folderAt({ op: "log", limit: 1, ...(dir ? { dir } : {}) }).catch(() => ({ output: "" }))).output)?.commits?.[0]?.sha ?? "";
-        const a = await append({ type: "folder.committed", prOnly: true, sha: head, branch: p.branch ?? "", message: title, files: 0, pushed: true, prUrl: p.prUrl, prCreated: !!p.prCreated, ...(p.base ? { base: p.base } : {}), ...(cmd.draft ? { draft: true } : {}), ...(p.prCreated ? {} : { error: `The pull request couldn't be opened from here${p.prError ? `: ${p.prError}` : ""}. The link opens GitHub's page to do it.` }) });
+        const a = await append({ type: "folder.committed", prOnly: true, sha: head, branch: p.branch ?? "", message: title, files: 0, pushed: true, prUrl: p.prUrl, prCreated: !!p.prCreated, ...(p.base ? { base: p.base } : {}), ...(cmd.draft ? { draft: true } : {}), ...(dir ? { repo: dir } : {}), ...(p.prCreated ? {} : { error: `The pull request couldn't be opened from here${p.prError ? `: ${p.prError}` : ""}. The link opens GitHub's page to do it.` }) });
         if (!a.ok) return fail("Opened, but it couldn't be recorded.");
         // Pushed, with GitHub's page for opening it linked in the thread, but not opened: said as that. The form closed on "Pull
         // request opened." with no pull request anywhere (gh missing or signed out, a base not on the remote; the 2026-12-10 sweep).
@@ -1412,7 +1412,7 @@ export class SessionCore {
       case "split.act": {
         if (role === "viewer") return deny("steer the threads");
         if (!this.split) return fail("Threads aren't available here.");
-        if (!["start", "here", "stopall", "bring", "commit", "pr", "recheck", "stop", "undo", "unrename", "settle"].includes(String(cmd.action))) return fail("Unknown action.");
+        if (!["start", "here", "dismiss", "stopall", "bring", "commit", "pr", "recheck", "stop", "undo", "unrename", "settle"].includes(String(cmd.action))) return fail("Unknown action.");
         const budget = Number(cmd.budget);
         const r = await this.split.act(sid, actor, { type: "split.act", action: cmd.action, ...(cmd.keep === "ours" || cmd.keep === "theirs" || cmd.keep === "both" ? { keep: cmd.keep } : {}), ...(typeof cmd.file === "string" ? { file: cmd.file.slice(0, 500) } : {}), ...(Number.isInteger(cmd.at) && cmd.at! >= 0 ? { at: cmd.at } : {}), ...(typeof cmd.id === "string" ? { id: cmd.id.slice(0, 40) } : {}), ...(cmd.threads !== undefined ? { threads: cmd.threads } : {}), ...(Array.isArray(cmd.sids) ? { sids: cmd.sids.map(String).slice(0, 12) } : {}), ...(typeof cmd.sid === "string" ? { sid: cmd.sid.slice(0, 40) } : {}), ...(typeof cmd.message === "string" ? { message: cmd.message.slice(0, 4000) } : {}), ...(budget > 0 && budget <= 10_000 ? { budget } : {}), ...(cmd.shared === true ? { shared: true } : {}) });
         return r.ok ? ok((await this.store.state(sid)).lastSeq) : fail(r.error);

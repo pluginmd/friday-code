@@ -21,7 +21,7 @@ process.env.CLAUDE_CONFIG_DIR = path.join(home, ".claude");
 Object.defineProperty(os, "devNull", { value: "\\\\.\\nul" });
 syncBuiltinESMExports();
 const { addWorktree, dropWorktree, parkLane, parkedLane, restoreLane, relinkDeps } = await import("../src/runner/git.js");
-const { emptyProject, measure, retireProject, tidy } = await import("../src/runner/storage.js");
+const { emptyProject, measure, retireCopy, retireProject, tidy } = await import("../src/runner/storage.js");
 const { keptProject, projectFolder } = await import("../src/runner/local-api.js");
 
 test.after(() => rmSync(home, { recursive: true, force: true }));
@@ -101,17 +101,77 @@ test("park then restore: the folder goes, the branch keeps its commits, and it c
   assert.notEqual(await parkLane(lane.path), "parked");
 });
 
-test("a dirty lane is never parked: a change, or a new file", async () => {
+// Never lose work when cleaning up (2026-12-18): parking used to refuse a copy with anything uncommitted, so it stayed on disk for
+// good; now its work is saved on a ref first and put back when it returns, byte for byte, and nothing ignored rides along.
+test("a dirty lane is parked with its work saved on a ref, and restoring puts every change and new file back", async () => {
   const repo = monorepo("dirty");
-  const changed = await addWorktree(repo, "changed");
-  writeFileSync(path.join(changed.path, "server/index.js"), "2\n");
-  assert.equal(await parkLane(changed.path), "dirty");
-  assert.ok(existsSync(path.join(changed.path, "server/index.js")));
-  const added = await addWorktree(repo, "added");
-  writeFileSync(path.join(added.path, "new.txt"), "wip\n");
-  assert.equal(await parkLane(added.path), "dirty");
-  assert.ok(existsSync(path.join(added.path, "new.txt")));
-  assert.equal(await parkedLane(added.path), null);
+  const lane = await addWorktree(repo, "changed");
+  writeFileSync(path.join(lane.path, "server/index.js"), "2\n");
+  writeFileSync(path.join(lane.path, "new.txt"), "wip\n");
+  mkdirSync(path.join(lane.path, "notes/deep"), { recursive: true });
+  writeFileSync(path.join(lane.path, "notes/deep/idea.md"), "keep me\n");
+  rmSync(path.join(lane.path, "tools/run.py"));
+  writeFileSync(path.join(lane.path, "packages/web/index.js"), "staged\n");
+  git(lane.path, "add", "packages/web/index.js");
+  const head = git(lane.path, "rev-parse", "HEAD");
+  assert.equal(await parkLane(lane.path), "parked");
+  assert.ok(!existsSync(lane.path), "folder gone");
+  const rec = await parkedLane(lane.path);
+  assert.ok(rec?.saved, "the park says where its work is");
+  assert.match(rec!.saved!.ref, /^refs\/friday\/saved\/links-|^refs\/friday\/saved\//);
+  assert.equal(git(repo, "rev-parse", `${rec!.saved!.sha}^`), head, "saved on top of the copy's own HEAD");
+  const listed = git(repo, "ls-tree", "-r", "--name-only", rec!.saved!.sha).split("\n");
+  assert.ok(listed.includes("new.txt") && listed.includes("notes/deep/idea.md"), "new files are in it");
+  assert.ok(!listed.includes("tools/run.py"), "a deleted file stays deleted");
+  assert.ok(!listed.some((f) => f.includes("node_modules")) && !listed.includes(".env"), "no dependency link, nothing ignored");
+  assert.equal(await restoreLane(lane.path), lane.path);
+  assert.equal(readFileSync(path.join(lane.path, "server/index.js"), "utf8"), "2\n");
+  assert.equal(readFileSync(path.join(lane.path, "new.txt"), "utf8"), "wip\n");
+  assert.equal(readFileSync(path.join(lane.path, "notes/deep/idea.md"), "utf8"), "keep me\n");
+  assert.equal(readFileSync(path.join(lane.path, "packages/web/index.js"), "utf8"), "staged\n");
+  assert.ok(!existsSync(path.join(lane.path, "tools/run.py")));
+  assert.equal(git(lane.path, "rev-parse", "HEAD"), head, "HEAD where it was; the work uncommitted again");
+  // Everything unstaged again (git() trims the output's first space, so each line is compared trimmed).
+  const st = git(lane.path, "status", "--porcelain", "--untracked-files=all").split("\n").map((l) => l.trim()).sort();
+  assert.deepEqual(st, ["?? new.txt", "?? notes/deep/idea.md", "D tools/run.py", "M packages/web/index.js", "M server/index.js"]);
+  assert.equal(git(repo, "for-each-ref", "refs/friday/saved/"), "", "the ref goes once the work is back");
+});
+
+test("a copy removed with uncommitted work, or with commits on no branch, keeps them on a ref and gets them back", async () => {
+  const repo = monorepo("removed");
+  const lane = await addWorktree(repo, "removed");
+  writeFileSync(path.join(lane.path, "half.txt"), "half done\n");
+  assert.ok(await dropWorktree(lane.path, true), "a forced removal still goes");
+  assert.ok(!existsSync(lane.path));
+  assert.match(git(repo, "for-each-ref", "--format=%(refname)", "refs/friday/saved/"), /refs\/friday\/saved\/removed-[0-9a-f]{8}\/\d+/);
+  assert.equal(await restoreLane(lane.path, repo), lane.path);
+  assert.equal(readFileSync(path.join(lane.path, "half.txt"), "utf8"), "half done\n");
+  assert.equal(git(lane.path, "status", "--porcelain"), "?? half.txt");
+  // Commits on no branch: still reachable from the saved ref once the folder is gone.
+  const loose = await addWorktree(repo, "loose");
+  git(loose.path, "checkout", "-q", "--detach");
+  writeFileSync(path.join(loose.path, "c.txt"), "c\n");
+  git(loose.path, "add", ".");
+  git(loose.path, "commit", "-qm", "on no branch");
+  const sha = git(loose.path, "rev-parse", "HEAD");
+  assert.ok(await dropWorktree(loose.path, true));
+  assert.ok(git(repo, "for-each-ref", "--format=%(objectname)", "refs/friday/saved/").split("\n").includes(sha), "the commit is kept by a ref");
+  // Friday's own scratch copies save nothing.
+  const scratch = await addWorktree(repo, "scratch");
+  writeFileSync(path.join(scratch.path, "tmp.txt"), "x\n");
+  const before = git(repo, "for-each-ref", "refs/friday/saved/");
+  assert.ok(await dropWorktree(scratch.path, true, { save: false }));
+  assert.equal(git(repo, "for-each-ref", "refs/friday/saved/"), before);
+});
+
+test("a copy put in Friday's trash has its work saved first, so emptying the trash loses nothing", async () => {
+  const repo = monorepo("trashed");
+  const lane = await addWorktree(repo, "trashed");
+  writeFileSync(path.join(lane.path, "draft.txt"), "draft\n");
+  assert.equal(await retireCopy(lane.path), "trashed");
+  const ref = git(repo, "for-each-ref", "--format=%(refname)", "refs/friday/saved/").split("\n").find((r) => r.includes("trashed-"));
+  assert.ok(ref, "saved before the trash");
+  assert.equal(git(repo, "show", `${ref}:draft.txt`), "draft");
 });
 
 test("a copy the three-day sweep cleared comes back from its branch, found by the folder it was a copy of", async () => {

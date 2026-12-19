@@ -1,0 +1,46 @@
+/* Repos as chips (repo-chips.tsx, 2026-12-17): one per repo, 28 tall like the pills beside them, the name in full ink, a 24px remove
+   target, a visible focus ring; Add repo in the accent so it can be found. Both themes through the app's own tokens. */
+.repo-chip { display: inline-flex; flex: none; align-items: center; gap: 6px; height: 28px; max-width: 200px; box-sizing: border-box; padding: 0 2px 0 8px; border: 1px solid var(--border); border-radius: var(--r-md, 8px); background: var(--surface, transparent); color: var(--ink); font: 500 13px/20px var(--font); }
+.repo-chip:not(:has(.repo-chip-x)) { padding-right: 9px; }
+.repo-chip-ic { flex: none; width: 14px; height: 14px; color: var(--text-muted); }
+.repo-chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.repo-chip-x { display: grid; flex: none; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--text-muted); cursor: pointer; }
+.repo-chip-x:hover { background: color-mix(in srgb, var(--ink) 8%, transparent); color: var(--ink); }
+.repo-chip-x:focus-visible, .repo-add:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.repo-chip-x:disabled { cursor: default; opacity: .5; }
+.repo-add { display: inline-flex; flex: none; align-items: center; gap: 5px; height: 28px; box-sizing: border-box; padding: 0 9px 0 7px; border: 1px dashed color-mix(in srgb, var(--accent) 45%, var(--border)); border-radius: var(--r-md, 8px); background: none; color: var(--acc-text, var(--accent)); font: 500 13px/20px var(--font); white-space: nowrap; cursor: pointer; }
+.repo-add:hover, .repo-add[aria-expanded="true"] { border-style: solid; background: color-mix(in srgb, var(--accent) 8%, transparent); }
+@media (prefers-reduced-motion: no-preference) { .repo-chip-x, .repo-add { transition: background-color .14s ease, color .14s ease; } }
+
+/* Under the new-thread box: the bar wraps to a second line rather than squeezing when there are several repos. */
+html .home .composer-below .cw-where { gap: 4px; }
+html .home .composer-below .cw-where > .repo-chip:first-of-type { margin-left: 4px; }
+.cw-repo-err { flex-basis: 100%; color: var(--danger, #c0392b); font-size: 12px; line-height: 16px; }
+
+/* Details › Repos. */
+.tc-sec.tc-repos { display: grid; gap: 6px; padding: 8px 14px 10px; }
+.tc-repos-head { color: var(--ink-2); font-size: 13px; font-weight: 500; line-height: 20px; }
+.tc-repos-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.tc-repos-said { margin: 0; min-height: 0; color: var(--text-muted); font-size: 12px; line-height: 16px; }
+.tc-repos-said:empty { display: none; }
+
+/* "+N more" and the list it opens (MoreRepos): the bar stays one line however many repos there are. */
+.repo-more { flex: none; height: 28px; box-sizing: border-box; padding: 0 9px; border: 1px solid var(--border); border-radius: var(--r-md, 8px); background: none; color: var(--ink); font: 500 13px/20px var(--font); white-space: nowrap; cursor: pointer; }
+.repo-more:hover, .repo-more[aria-expanded="true"] { background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.repo-more:focus-visible, .repo-list button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.repo-list { z-index: 60; display: flex; flex-direction: column; overflow: auto; padding: 6px; border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow-lg, 0 12px 32px rgb(0 0 0 / .14)); }
+.repo-list-head { margin: 2px 8px 4px; color: var(--text-muted); font-size: 12px; font-weight: 500; line-height: 16px; }
+.repo-list ul { margin: 0; padding: 0; list-style: none; }
+.repo-list-row { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 2px 4px 2px 8px; border-radius: 8px; }
+.repo-list-row:hover { background: color-mix(in srgb, var(--ink) 4%, transparent); }
+.repo-list-text { display: grid; flex: 1; min-width: 0; }
+.repo-list-name { overflow: hidden; color: var(--ink); font-size: 13px; font-weight: 500; line-height: 18px; text-overflow: ellipsis; white-space: nowrap; }
+.repo-list-path { overflow: hidden; color: var(--text-muted); font: 11.5px/16px var(--mono); text-overflow: ellipsis; white-space: nowrap; }
+.repo-list-add { display: flex; align-items: center; gap: 6px; height: 32px; margin-top: 4px; padding: 0 8px; border: 0; border-top: 1px solid var(--border); border-radius: 0 0 8px 8px; background: none; color: var(--acc-text, var(--accent)); font: 500 13px/20px var(--font); cursor: pointer; }
+.repo-list-add:hover { background: color-mix(in srgb, var(--accent) 7%, transparent); }
+/* In the bar, a long name is cut short; the full one is on hover and in the list. */
+html .home .composer-below .repo-chip { flex: none; max-width: 150px; }
+/* The folder and the branch keep their names; the other repo's chip gives way first. */
+html .home .composer-below .cw-where { min-width: 0; flex: 1 1 auto; }
+html .home .composer-below .cw-folder { flex: none; }
+html .home .composer-below .cw-where > .cw-branch { flex: 0 0 auto; }

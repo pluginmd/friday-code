@@ -18,6 +18,7 @@ import {
   CardFooter,
   CardHeader,
   Checkbox,
+  IconButton,
   TextField,
 } from "@/components/affect";
 import { ENGINE_MODEL_INFO, ENGINE_NAMES, MAIN_LANE, type EngineInfo, type EngineTool, type SessionEvent } from "../types.js";
@@ -100,6 +101,7 @@ export function SplitCard({ ev, ctx }: { ev: SessionEvent; ctx: Ctx }) {
   if (!b) return null;
   const said = answer?.body.type === "split.answered" ? answer.body : null;
   if (!said) return <Proposed id={b.id} threads={b.threads} ctx={ctx} lane={b.fromLane} />;
+  if (said.answer === "dismissed") return null;
   if (said.answer === "here")
     return (
       <Line icon="check">
@@ -171,6 +173,16 @@ function Proposed({
     >
       <CardHeader
         icon={<Icon name="gitBranch" size={16} />}
+        action={
+          <IconButton
+            size="sm"
+            icon={<Icon name="x" size={14} />}
+            label="Dismiss"
+            title=""
+            disabled={!!busy}
+            onClick={() => act({ action: "dismiss", id })}
+          />
+        }
         titleAs="h4"
         title={
           threads.length === 1

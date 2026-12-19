@@ -1,5 +1,5 @@
 import { packConversation, placeConversation } from "./carry-conversation.js";
-import { packWork, receiveWork, unpackWork } from "./move.js";
+import { packWork, receiveWork, sameWork, unpackWork } from "./move.js";
 import { computerAllow, computerStatus, setComputerUse } from "./computer.js";
 import { cleanCrewRules, type CrewRules } from "../captain-prefs.js";
 import { accountEmail, readLimits } from "./limits.js";
@@ -16,6 +16,7 @@ import { discoverAgentFiles, parseModelList } from "./agent-files.js";
 import { appStarted, clearBrowserCaches, dropShots, emptyTrash, measure, projectsRoot, retireCopy, retireOlder, retireProject, tidy } from "./storage.js";
 import { randomUUID } from "node:crypto";
 import { worktreeRoot } from "./git.js";
+import { dirsInCopies, originalOf, originalsOf } from "./dir-copies.js";
 import { addWorktree, branchHere, branchesOf, dropBranch, dropSpares, dropWorktree, markMadeHere, fetchBranch, laneUsed, parkedLane, primeSpares, relinkDeps, remoteBranchesOf, repoInfo, ghWho, repoGet, repoItems, repoWatch, restoreLane, startRepo, worktreeState } from "./git.js";
 import { listCliSessions } from "./imports.js";
 import { installFromRegistry, registryRows } from "./acp-registry.js";
@@ -364,7 +365,8 @@ export const gitRefOk = (v: string): boolean => !!v && v.length <= 200 && !v.sta
 /** A list of absolute paths from the server, or null when it sent none. */
 const paths = (v: unknown): Set<string> | null => (Array.isArray(v) ? new Set(v.filter((x): x is string => typeof x === "string" && path.isAbsolute(x)).slice(0, 20_000).map((x) => path.resolve(x))) : null);
 /** The folders this computer's agents work in now: never touched by a clean-up. */
-const working = (ctx: HostContext): Set<string> => new Set([...ctx.runners.values()].map((r) => path.resolve(r.opts.cwd)));
+// Its own folder and the copies of other repos it works in (dir-copies.ts): none put away while it runs.
+const working = (ctx: HostContext): Set<string> => new Set([...ctx.runners.values()].flatMap((r) => [r.opts.cwd, ...(r.opts.dirs ?? [])].map((d) => path.resolve(d))));
 
 /**
  * A directory for an agent that was not given one.
@@ -1245,12 +1247,18 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
       // The work, and the lane's own conversation with it when its tool keeps one this can carry (carry-conversation.ts).
       const cwd = at(str(params.cwd, 600));
       const tool = str(params.tool, 20) as EngineTool;
+      // A turn end's save (work-save.ts) of a folder just as it was last saved: not packed and sent again.
+      const un = params.unless && typeof params.unless === "object" ? (params.unless as Record<string, unknown>) : null;
+      if (un && str(un.head, 64) && str(un.tree, 64) && (await sameWork(cwd, { head: str(un.head, 64), tree: str(un.tree, 64), branch: str(un.branch, 200) }).catch(() => false))) return { same: true };
       const [work, talk] = await Promise.all([packWork(cwd), params.session && params.lane && tool ? packConversation({ session: str(params.session, 64), lane: str(params.lane, 40), tool, cwd: str(params.cwd, 600) }).catch((e: Error) => ({ carried: null, why: e.message })) : Promise.resolve({ carried: null, why: "" })]);
       return { ...work, ...(talk.carried ? { conversation: talk.carried } : {}), ...(talk.why ? { conversationWhy: talk.why } : {}) };
     }
     case "move.unpack": {
       const pk = (params.packed ?? {}) as Record<string, unknown>;
-      const made = await unpackWork(at(str(params.cwd, 600)), { bundle: typeof pk.bundle === "string" ? pk.bundle : "", ref: str(pk.ref, 80), head: str(pk.head, 64), snapshot: str(pk.snapshot, 64), branch: str(pk.branch, 200), remote: str(pk.remote, 400) }, str(params.name, 40) || "moved");
+      // Moved by Friday or by hand (orchestration across computers): a workspace of its own (`workspace`), so the thread's work can be
+      // brought back and brought together; on a branch named for the thread (`title`) when the work isn't the thread's own yet.
+      const as = params.workspace === true ? { ...(str(params.title, 120) && !GENERIC_TITLE.test(str(params.title, 120).trim()) ? { title: str(params.title, 120) } : {}) } : undefined;
+      const made = await unpackWork(at(str(params.cwd, 600)), { bundle: typeof pk.bundle === "string" ? pk.bundle : "", ref: str(pk.ref, 80), head: str(pk.head, 64), snapshot: str(pk.snapshot, 64), branch: str(pk.branch, 200), remote: str(pk.remote, 400) }, str(params.name, 40) || "moved", as);
       const c = pk.conversation && typeof pk.conversation === "object" ? (pk.conversation as Record<string, unknown>) : null;
       const resume = c ? await placeConversation({ tool: c.tool === "codex" ? "codex" : "claude", id: str(c.id, 100), rel: str(c.rel, 300), cwd: str(c.cwd, 600), gz: typeof c.gz === "string" ? c.gz : "" }, made.path).catch(() => null) : null;
       return { ...made, ...(resume ? { resume } : {}) };
@@ -1326,6 +1334,9 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
           const d = typeof raw === "string" && raw.trim() ? at(raw) : "";
           if (d.startsWith(path.join(homedir(), "Friday", "teammates") + path.sep) && !(await isDir(d))) await mkdir(d, { recursive: true });
         }
+      // Another thread's copies of its other repos (a linked thread started with its parent's): the repos they were copied from,
+      // so this one gets copies of its own below. Not for one sharing the parent's own folder, which works in the parent's copies.
+      if (Array.isArray(params.dirs) && params.share !== true) params.dirs = await originalsOf(params.dirs.filter((d): d is string => typeof d === "string").map((d) => at(d)));
       const dirs = await startDirs(params.dirs, copyOf || cwd, at);
       // Sent here from another of your computers with its unpushed work as a bundle (spec 32 phase 5): unpacked into a workspace of
       // its own in this computer's clone, on a branch named for the thread. Nothing had to be pushed.
@@ -1382,6 +1393,12 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
           if (on?.base) cut = { root: copyOf, branch: w.branch };
         }
       }
+      // In a copy of its own, its other repos in copies of their own too, on its branch (dir-copies.ts). Made after its own copy,
+      // so a start that fails there leaves none behind.
+      const laneDirs =
+        copyOf && dirs.length
+          ? await dirsInCopies(cwd, dirs, raceBranch || ((await repoInfo(cwd).catch(() => null))?.branch ?? ""), { carry: params.carry === true, local: process.env.FRIDAY_EDITION === "local", log: (l) => console.log(`[runner] ${l}`) })
+          : dirs;
       const runner = new Runner({
         server: ctx.serverUrl,
         session: sid,
@@ -1398,7 +1415,7 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
         ...(params.ifOffline === true ? { reattach: true } : {}),
         // In the folder beside an agent already editing it, by choice, with no copy made (EngineInfo.shared).
         ...(params.share === true && !params.worktree ? { share: true } : {}),
-        ...(dirs.length ? { dirs } : {}),
+        ...(laneDirs.length ? { dirs: laneDirs } : {}),
         ...(made ? { repo: made.repo, ...(made.include ? { include: made.include } : {}) } : {}),
         // Its workspace: made now, or one it already has (a lane started again in its copy, a restart).
         ...((): { workspace?: WorkspaceInfo } => {
@@ -1870,15 +1887,22 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
     // folder as a start's are (extra-dirs.ts) and used from its next turn (Runner.setDirs).
     case "dirs": {
       const r = ctx.runners.get(`${str(params.sid, 64)}|${str(params.lane, 40) || "main"}`);
-      if (!r) throw new Error("No agent of yours is running there.");
-      const now = r.opts.dirs ?? [];
       const add = str(params.add, 600);
       const remove = str(params.remove, 600);
+      // Details and the box read the list whenever a thread opens; a thread whose tool isn't running has none to say, and that is
+      // not a failure (it was a 503 the page logged each time a stopped thread was opened).
+      if (!r && !add && !remove) return { dirs: [] };
+      if (!r) throw new Error("No agent of yours is running there.");
+      const now = r.opts.dirs ?? [];
       if (!add && !remove) return { dirs: now, folder: r.opts.copyOf || r.opts.cwd };
       const folder = r.opts.copyOf || r.opts.cwd;
       if (add && path.resolve(at(add)) === path.resolve(folder)) throw new Error("That's the folder it works in already.");
-      const next = remove ? now.filter((d) => d !== at(remove)) : [...now, add];
-      const dirs = await startDirs(next, folder, at);
+      // A lane in a copy of its own works in copies of the others (dir-copies.ts): the list kept for its folder names the originals.
+      const originals = r.opts.copyOf ? await Promise.all(now.map((d) => originalOf(r.opts.cwd, d))) : now;
+      const gone = remove ? (r.opts.copyOf ? await originalOf(r.opts.cwd, at(remove)) : at(remove)) : "";
+      const next = remove ? originals.filter((d) => d !== gone) : [...originals, add];
+      const kept = await startDirs(next, folder, at);
+      const dirs = r.opts.copyOf ? await dirsInCopies(r.opts.cwd, kept, (await repoInfo(r.opts.cwd).catch(() => null))?.branch ?? "", { local: process.env.FRIDAY_EDITION === "local" }) : kept;
       r.setDirs(dirs);
       return { dirs, folder };
     }

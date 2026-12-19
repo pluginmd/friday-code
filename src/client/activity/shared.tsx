@@ -21,6 +21,8 @@ export const GenCard = lazy(() => import("../GenUI.js").then((m) => ({ default: 
 
 // The next step on a commit's line (fix 13), with the git flow it reads: loaded once a commit is in the chat.
 export const CommitNext = lazy(() => import("../GitFlow.js").then((m) => ({ default: m.CommitNext })));
+// Commit and open PR under a finished turn with changes, when Settings › Git offers it.
+export const FinishBar = lazy(() => import("../GitFlow.js").then((m) => ({ default: m.FinishBar })));
 
 // The crew's Work (Work.tsx) and the room's plan (crew-plan.tsx), loaded only where a crew has them: never with a session's first draw.
 export const ArtifactCards = lazy(() => import("../work-embeds.js").then((m) => ({ default: m.ArtifactCards })));

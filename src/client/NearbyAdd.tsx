@@ -78,11 +78,19 @@ export function NearbyLink() {
         </div>
       ) : (
         <>
-          <p className="muted small">Keep Friday open on this Wi-Fi on both computers. Select Link here, then enter the code there.</p>
+          <ol className="add-steps">
+            <li><span className="add-step-n" aria-hidden="true">1</span><span>Open Friday on the other computer, on this Wi-Fi.</span></li>
+            <li><span className="add-step-n" aria-hidden="true">2</span><span>Select Link beside it below, then enter the code it shows there.</span></li>
+          </ol>
           <ul className="nearby-list">
             {discoveryError && <li className="small computers-said bad" role="alert">{discoveryError} Retrying…</li>}
             {!discoveryError && found === null && <li className="muted small nearby-empty"><span className="nearby-pulse" aria-hidden />Looking…</li>}
-            {!discoveryError && found?.length === 0 && <li className="muted small nearby-empty" role="status">No computers found yet. For a VM or server, choose SSH. For another network, try Link.</li>}
+            {!discoveryError && found?.length === 0 && (
+              <li className="muted small nearby-empty" role="status">
+                <span className="nearby-pulse" aria-hidden />
+                Looking for Friday on this Wi-Fi…
+              </li>
+            )}
             {found?.map((f) => (
               <li key={f.id}>
                 <Icon name="server" size={14} />

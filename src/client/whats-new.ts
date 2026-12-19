@@ -23,23 +23,22 @@ export interface WhatsNewNotes {
 }
 
 /** The drawings a bento tile can show (whats-new-bento.tsx); a release with something new to show adds one. */
-export type BentoArt = "tabs" | "checks" | "threadtab" | "git" | "captain" | "ticket" | "layout" | "review" | "browser" | "move" | "box" | "keep" | "race" | "cards" | "limits" | "night" | "done" | "phone" | "chat" | "ways" | "steps" | "note" | "commit" | "search" | "sealed" | "linked" | "fastchecks" | "prpanel" | "workin" | "composer";
+export type BentoArt = "tabs" | "checks" | "threadtab" | "git" | "captain" | "ticket" | "layout" | "review" | "browser" | "move" | "box" | "keep" | "race" | "cards" | "limits" | "night" | "done" | "phone" | "chat" | "ways" | "steps" | "note" | "commit" | "search" | "sealed" | "linked" | "fastchecks" | "prpanel" | "workin" | "composer" | "repos" | "messages" | "away" | "commitpr" | "setup";
 
-// 0.4.18 (2026-12-16), as its cover ("Many agents. Every computer.", HQ release-covers/0.4.18): five parts of the release, not one
-// feature five ways (Arun, 2026-12-16: "go over everything we have done, not just the same things repeating").
+// 0.4.19 (2026-12-18), as its cover ("Every repo. Nothing lost.", HQ release-covers/0.4.19).
 export const WHATS_NEW: WhatsNewNotes = {
-  version: "0.4.18",
-  title: "Many agents. Every computer.",
-  summary: "Big tasks split into linked threads that run across your computers and land as one commit the parent thread checks. A thread can switch coding tools.",
+  version: "0.4.19",
+  title: "Every repo. Nothing lost.",
+  summary: "A thread works across all the repos it needs, keeps its work when a computer goes away, and lists every message you sent.",
   bento: {
-    headline: "Many agents. Every computer.",
-    also: ["Switch coding tools in any thread", "A quieter chat", "Teach a crew mate by showing it", "Keyboard shortcuts you can change"],
+    headline: "Every repo. Nothing lost.",
+    also: ["Undo and Redo across every repo", "A quiet coding tool says so", "Thoughts as short headlines", "Menus hold still while agents work"],
     tiles: [
-      { art: "linked", title: "Linked threads", line: "Split a big task. The parts run side by side, then land as one commit." },
-      { art: "fastchecks", title: "Faster checks", line: "Only the tests a change touches." },
-      { art: "prpanel", title: "Pull requests, start to merge", line: "One button per step. GitLab too." },
-      { art: "workin", title: "Choose where it runs", line: "Another computer, or a sandbox." },
-      { art: "composer", title: "A message box that keeps up", line: "Send now, take back, set aside." },
+      { art: "repos", title: "One thread, every repo", line: "Each repo its own copy, committed and shipped together." },
+      { art: "messages", title: "Jump to any message", line: "Every prompt you sent, numbered." },
+      { art: "away", title: "Safe when a Mac sleeps", line: "Saved each turn, then moved on." },
+      { art: "commitpr", title: "One press to a pull request", line: "Commit and open PR, under a reply." },
+      { art: "setup", title: "The setup you already have", line: "From .paradev or .cursor, one Allow." },
     ],
   },
 };

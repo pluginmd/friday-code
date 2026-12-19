@@ -4,6 +4,9 @@ import { Button, Dialog, SegmentedControl, Select, type SelectOption } from "@/c
 import { ENGINE_NAMES, type EngineModelInfo, type EngineTool } from "../types.js";
 import { EngineMark } from "./BrandMarks.js";
 import { useEngineModelInfo } from "./EngineModelPill.js";
+import { modelOptions } from "./linked-models.js";
+import { useAccountChoice } from "./Accounts.js";
+import { Icon } from "./icons.js";
 import { splitTools } from "./engines.js";
 import { installedOn, useMachine } from "./local.js";
 import "./linked-thread.css";
@@ -29,8 +32,11 @@ export function LinkedThreadDialog({ title, parent, identity, send, tool: picked
   useEffect(() => {
     if (!picked && tool && !here.includes(tool)) (setTool(here[0]), setRun(""));
   }, [hereKey]); // eslint-disable-line react-hooks/exhaustive-deps
-  // Its model and account (design B, Arun 2026-12-14): "" is this thread's own when the tool is the same, else the tool's default.
-  const [run, setRun] = useState("");
+  // Its model and its account, picked apart (Arun, 2026-12-17: "design this better for multiple account support"): every model on
+  // every account in one list was twelve near-identical rows with three accounts. "" is the usual: this thread's own model when the
+  // tool is the same, else the tool's default; the account new sessions use.
+  const [model, setModel] = useState("");
+  const [account, setAccount] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   // In this thread's own worktree rather than a copy (Arun's go, 2026-12-14): Friday keeps them apart file by file.
@@ -38,8 +44,10 @@ export function LinkedThreadDialog({ title, parent, identity, send, tool: picked
   // The tool's models as the message box's picker has them (Arun, 2026-12-16: "not loading up the models"): Antigravity, Cursor and
   // the ACP tools have no built-in list, so this computer's own answer is asked for, as the picker does.
   const models = useEngineModelInfo(tool ?? "claude", identity);
-  const runs = tool ? runOptions(models, machine.tools.find((x) => x.tool === tool)?.accounts) : [];
-  const [model, account] = run ? run.split(RUN_SEP) : [];
+  const modelList = tool ? modelOptions(models) : [];
+  // Each account with what is left of it, the default marked, as the message box's agent menu lists them (Accounts.tsx).
+  const accounts = useAccountChoice(identity, machine.tools.find((x) => x.tool === tool), account, setAccount);
+  const setRun = (v: string) => (setModel(v), setAccount(""));
   const go = async () => {
     if (!tool) return;
     setBusy(true);
@@ -84,8 +92,43 @@ export function LinkedThreadDialog({ title, parent, identity, send, tool: picked
             onChange={(v) => (setTool(v as EngineTool), setRun(""))}
             options={here.map((t) => ({ value: t, label: ENGINE_NAMES[t], icon: <EngineMark tool={t} size={14} /> }))}
           />
-          <Select label="Model · account" size="sm" value={run} onChange={setRun} options={runs} disabled={!tool || runs.length < 2} />
+          <Select label="Model" size="sm" value={model} onChange={setModel} options={modelList} disabled={!tool || modelList.length < 2} />
         </div>
+        {accounts && (
+          <div className="lt-where">
+            <span className="lt-label" id="lt-acct">
+              Account
+            </span>
+            <div className="lt-accts" role="radiogroup" aria-labelledby="lt-acct">
+              {accounts.rows.map((a) => {
+                const on = a.id === accounts.now;
+                const left = a.used === undefined ? null : Math.max(0, Math.round((1 - a.used) * 100));
+                return (
+                  <button key={a.id} type="button" role="radio" aria-checked={on} className="lt-acct" data-on={on || undefined} data-off={a.out || a.off || undefined} disabled={a.off} title={a.email} onClick={() => accounts.set(a.id)}>
+                    <span className="lt-acct-dot" aria-hidden="true">
+                      {on && <Icon name="check" size={12} />}
+                    </span>
+                    <span className="lt-acct-name">{a.label}</span>
+                    {a.plan && <span className="lt-acct-plan">{a.plan}</span>}
+                    {a.main && <span className="lt-acct-tag">Default</span>}
+                    <span className="lt-acct-end">
+                      {a.out || a.off ? (
+                        <span className="lt-acct-why">{a.note}</span>
+                      ) : left !== null ? (
+                        <>
+                          <span className="lt-acct-bar" aria-hidden="true">
+                            <i style={{ width: `${left}%` }} />
+                          </span>
+                          <span className="lt-acct-pct">{left}% left</span>
+                        </>
+                      ) : null}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
         <div className="lt-where">
           <span className="lt-label" id="lt-where">
             Works in
@@ -111,21 +154,6 @@ export function LinkedThreadDialog({ title, parent, identity, send, tool: picked
       </div>
     </Dialog>
   );
-}
-
-const RUN_SEP = "\u0001";
-
-/**
- * The model · account choices for a tool (its models as useEngineModelInfo has them): first its usual one (this thread's own when the tool is the same, else the tool's default),
- * then each of its latest models, on each of its accounts here when it has more than one. Gated and older models stay off this short
- * list; the message box's own model picker still has them. The value carries ids; the server checks them again (thread-run.ts).
- */
-export function runOptions(list: readonly EngineModelInfo[], accounts: readonly { id: string; label: string }[] | undefined): SelectOption[] {
-  const models = list.filter((m) => !m.gate && m.group !== "More models" && m.id !== "auto");
-  const accts = accounts && accounts.length > 1 ? accounts : [undefined];
-  const out: SelectOption[] = [{ value: "", label: "Usual model", description: "This thread's own when it's the same tool" }];
-  for (const m of models) for (const a of accts) out.push({ value: `${m.id}${RUN_SEP}${a?.id ?? ""}`, label: a ? `${m.label} · ${a.label}` : m.label, description: m.blurb });
-  return out;
 }
 
 /** A second agent refused somewhere without the dialog to hand (the server's own refusal): the same offer, once per session screen. */

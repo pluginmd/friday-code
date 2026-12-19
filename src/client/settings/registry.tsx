@@ -115,6 +115,7 @@ export const SETTINGS: SettingDef[] = [
   { id: "gitlab", page: "git", card: "GitLab", label: "GitLab", words: "git gitlab merge request token personal access self-hosted glab pipeline" },
   // Git & GitHub and Permissions & safety's rows search didn't find before v2 (2026-12-09).
   { id: "coauthor", page: "git", card: "GitHub", label: "Add Friday as co-author", words: "commit co-authored-by contributor credit", when: local },
+  { id: "one-step-pr", page: "git", card: "GitHub", label: "Offer Commit and open PR when a thread finishes", words: "commit push pull request one step one click finish turn ship" },
   { id: "pr-commands", page: "git", card: "/friday in PR comments", label: "Answer /friday in PR comments", words: "pull request comment command review fix explain", when: local },
   { id: "tickets-auto", page: "git", card: "Ticket to PR", label: "Start as soon as it's read", words: "ticket issue linear auto start pull request", when: local },
   { id: "ci-fixer", page: "git", card: "Ticket to PR", label: "Fix red CI", words: "ci fixer failing checks actions build red", when: local },
@@ -132,6 +133,7 @@ export const SETTINGS: SettingDef[] = [
   { id: "other-computers", page: "devices", card: "Other computers", label: "Other computers", words: "remote ssh host vm server linux mac mini always on add a computer paste link tunnel", when: local },
   { id: "tailnet", page: "devices", card: "On your tailnet", label: "Your machines on Tailscale", words: "tailscale tailnet magicdns vpn find machines link set up", when: local },
   { id: "agent-pool", page: "devices", card: "Agent slots", label: "Spread agent work across your computers", words: "pool slots scheduler machines concurrency cap parallel offline hand off", when: local },
+  { id: "pool-linked", page: "devices", card: "Agent slots", label: "Spread linked threads over your computers", words: "linked threads split orchestration other computer machine place", when: local },
 
   // Storage & data
   { id: "workspaces", page: "data", card: "Workspaces", label: "Workspaces", words: "workspace worktree container setup approve allowed revoke ports another computer", when: local },

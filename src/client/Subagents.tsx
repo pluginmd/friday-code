@@ -254,17 +254,8 @@ const ReplyCrew = lazy(() => import("./components/agent-viz/places.js").then((m)
 /** Scrolls the conversation to the reply that sent a subagent off, and lets it flash, as the Jump menu does. */
 export function jumpTo(seq: number) {
   revealSeq(seq);
-  let best: HTMLElement | null = null;
-  let bestSeq = 0;
-  for (const el of document.querySelectorAll<HTMLElement>("[data-seq]")) {
-    const n = Number(el.dataset.seq);
-    if (n <= seq && n > bestSeq) [best, bestSeq] = [el, n];
-  }
-  if (!best) return;
-  best.scrollIntoView({ block: "center", behavior: "smooth" });
-  best.classList.add("jump-flash");
-  const el = best;
-  setTimeout(() => el.classList.remove("jump-flash"), 1400);
+  // Loaded on the first jump: nothing draws with it (the session screen's budget, test/client-bundle.test.ts).
+  void import("./jump-to-seq.js").then((m) => m.jumpToSeq(seq));
 }
 
 /**

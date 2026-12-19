@@ -157,8 +157,10 @@ import { CHECK_SECONDS, checkVerdict, type RepoCheck } from "./agent-mesh.js";
 import { readSteps, steppedScript, withoutMarks, type CheckStep } from "./check-steps.js";
 import { Hubs, isHubLane } from "./hubs.js";
 import type { Limits } from "./runner/limits.js";
-import type { MachineFacts } from "./placement.js";
-import { cleanPool, policyOf as poolPolicyOf, slotsOf, type PoolMachine, type PoolSettings } from "./machine-pool.js";
+import { placedLine, repoKey as placeRepoKey, type MachineFacts } from "./placement.js";
+import { shouldSave, TOO_BIG_LINE, unlessOf, WorkSaves, type SavedPack, type SavedWork } from "./work-save.js";
+import { cleanPool, placeLinked, PoolSlots, rankPool, policyOf as poolPolicyOf, slotsOf, type PoolMachine, type PoolSettings } from "./machine-pool.js";
+import { MOVE_LOCK_MS, staleAttach, ThreadMoves, type MovedRecord } from "./thread-moves.js";
 import { answers, readTailnet, rememberTargets, runsFriday, systemTailscale, viewPeers } from "./local/tailnet.js";
 import { builtinBin, builtinTailnet, builtinWanted, setBuiltinWanted } from "./local/tailnet-builtin.js";
 import { placeAgent, remoteRun, type RemoteRun } from "./machine-dispatch.js";
@@ -710,6 +712,8 @@ export async function createApp(o: AppOptions) {
     // A hub's task, or the main lane's conflict work for one (hubs.ts): the hub moves on.
     void hubs.onRunEnded(sid, lane).catch((e) => closingOr("[hub]", e));
     void workspaceRoutes.ended(sid, lane).catch((e) => closingOr("[workspace]", e)); // spec 32: a linked thread done on another computer brings its work back
+    // Its work kept here each turn, for a move if that computer goes away.
+    void saveWork(sid, lane).catch((e) => closingOr("[worksave]", e));
     // A question another agent asked this one, answered with what it said last (agent-mesh.ts).
     void mesh.onRunEnded(sid, lane).catch((e) => closingOr("[mesh]", e));
   };
@@ -3865,8 +3869,9 @@ export async function createApp(o: AppOptions) {
     }
   };
   /** Agents the pool sent each computer in the last minute and a half: a computer's own count (its facts) is up to 20 s old. */
-  const poolSent = new Map<string, number[]>();
-  const sentLately = (id: string) => (poolSent.get(id) ?? []).filter((t) => Date.now() - t < 90_000).length;
+  // One pick at a time, the computer picked holding its slot before the next pick looks (PoolSlots; a split opens its threads at once).
+  const poolSlots = new PoolSlots();
+  const sentLately = (id: string) => poolSlots.lately(id);
   /** This computer and each linked one, with what each has now, for the pool to place by and Settings to show. */
   const poolMachines = async (): Promise<PoolMachine[]> => {
     if (!localLinks || !o.local) return [];
@@ -3892,26 +3897,38 @@ export async function createApp(o: AppOptions) {
    * through this computer sleeping), or null for this one. `machine`: one picked by hand, "any", or unset for the pool's choice. Picked
    * by hand and refused, it says why; the pool's own choice failing there starts it here instead, as before there was a pool.
    */
-  const startPlaced = async (sid: string, owner: { id: string; name: string }, params: Record<string, unknown>, p: { cwd: string; tool: EngineTool; machine?: string }): Promise<{ lane: string; on: string } | null> => {
+  const startPlaced = async (sid: string, owner: { id: string; name: string }, params: Record<string, unknown>, p: { cwd: string; tool: EngineTool; machine?: string; /** Placed by the pool even with spreading off (a linked thread, placeLinked): this computer when nowhere else has room. */ place?: boolean; /** This folder's work goes with it as a bundle, even when its branch is pushed (a linked thread carries its parent's). */ bundle?: boolean }): Promise<{ lane: string; on: string; name: string; why: string[] } | null> => {
     if (!localLinks || !p.cwd) return null;
-    const settings = await poolSettings();
-    if (!p.machine && !settings.spread) return null;
-    const list = await poolMachines();
-    const placed = await placeAgent({ list, settings, git, cwd: p.cwd, tool: p.tool, ...(p.machine ? { machine: p.machine } : {}) });
+    const saved = await poolSettings();
+    if (!p.machine && !saved.spread && !p.place) return null;
+    const settings = p.place ? { ...saved, spread: true } : saved;
+    let list: PoolMachine[] = [];
+    // Picked and its slot held in one step: threads started together each see the ones before them (PoolSlots).
+    const { got: placed, release } = await poolSlots.take(
+      async () => {
+        list = await poolMachines();
+        return placeAgent({ list, settings, git, cwd: p.cwd, tool: p.tool, ...(p.machine ? { machine: p.machine } : {}), ...(p.bundle ? { bundle: true } : {}) });
+      },
+      (x) => ("error" in x || x.here ? null : x.id),
+    );
     if ("error" in placed) {
       await noteRemote({ at: Date.now(), machine: p.machine && p.machine !== "any" ? p.machine : "", name: list.find((m) => m.id === p.machine)?.name ?? "Any computer", what: "refused", sid, tool: p.tool, by: owner.name, note: placed.error });
       throw new Error(placed.error);
     }
     if (placed.here) return null;
-    poolSent.set(placed.id, [...(poolSent.get(placed.id) ?? []).filter((t) => Date.now() - t < 90_000), Date.now()]);
-    const sent = { ...params, cwd: placed.cwd, worktree: "lane", carry: false, keepTurnMs: REMOTE_KEEP_MS, ...(placed.aside ? { aside: placed.aside } : {}), ...(placed.bundle ? { bundle: await callHost("move.pack", { cwd: p.cwd }, hostCtx(owner)) } : {}) }; // spec 32 phase 5: unpushed work goes as a bundle
     try {
+      const bundle = placed.bundle ? ((await callHost("move.pack", { cwd: p.cwd }, hostCtx(owner))) as SavedPack) : null;
+      const sent = { ...params, cwd: placed.cwd, worktree: "lane", carry: false, keepTurnMs: REMOTE_KEEP_MS, ...(placed.aside ? { aside: placed.aside } : {}), ...(bundle ? { bundle } : {}) }; // spec 32 phase 5: unpushed work goes as a bundle
       const r = await localLinks.call<{ lane: string }>(placed.id, "start", sent, 10 * 60_000);
+      // The work it was started from, kept as its first save: a move before any turn of its own is saved carries this, never its
+      // parent's folder as that is by then (work-save.ts `first`).
+      if (bundle) await workSaves.put(sid, r.lane, { at: Date.now(), seq: 0, first: true, branch: "", bundles: [{ repo: placeRepoKey(bundle.remote, path.basename(p.cwd)), dir: placed.cwd, packed: { ...bundle, branch: "" } }] }).catch((e: Error) => console.error(`[worksave] ${sid}: its first save wasn't kept: ${e.message}`));
       // Where it came from, for a hand-off if that computer goes offline mid-run (onGone below): this computer's folder and its tool.
       await redis.hset(POOL_LANES_KEY, `${sid}|${r.lane}`, JSON.stringify({ cwd: p.cwd, tool: p.tool, on: placed.id, owner })).catch(() => 0);
       await noteRemote({ at: Date.now(), machine: placed.id, name: placed.name, what: "sent", sid, lane: r.lane, tool: p.tool, by: p.machine ? owner.name : "Friday", note: placed.why.join(", ") });
-      return { ...r, on: placed.id };
+      return { ...r, on: placed.id, name: placed.name, why: placed.why };
     } catch (e) {
+      release();
       await noteRemote({ at: Date.now(), machine: placed.id, name: placed.name, what: "refused", sid, tool: p.tool, by: owner.name, note: (e as Error).message });
       if (p.machine) throw e;
       return null;
@@ -3921,6 +3938,261 @@ export async function createApp(o: AppOptions) {
   const laneComputer = async (sid: string, lane: string): Promise<string> => {
     const e = (await store.state(sid).catch(() => null))?.engines[lane];
     return e?.computer && localLinks ? localLinks.current(e.computer) : "";
+  };
+  /**
+   * A thread's work on another of your computers, saved here at the end of each of its turns (work-save.ts; orchestration across
+   * computers, 2026-12-18): its folder and each other repo it works in, packed there as Continue on packs them, replacing the copy
+   * before. When that computer goes away, the thread carries on elsewhere from this (moveFromSaved). Too big to keep: said once.
+   * One lane's saves one at a time, each stamped with its turn end, so a slow one never lands over a newer one; a turn that left the
+   * folder as it was isn't packed again; a turn end that couldn't be saved marks the save before it as not the last.
+   */
+  const workSaves = new WorkSaves(path.join(path.dirname(o.dataDir ?? path.join(osHome(), ".friday", "uploads")), "worksave"));
+  // Saves of threads long finished, or of a Friday that missed their end: gone after two weeks.
+  void workSaves.sweep(14 * 86_400_000).then((n) => n && console.log(`[worksave] cleared ${n} saved turn${n === 1 ? "" : "s"} older than two weeks`), () => undefined);
+  /** Threads moved between your computers, kept through a restart, and one move per thread at a time (thread-moves.ts). */
+  const threadMoves = new ThreadMoves(redis, o.prefix);
+  // A runner coming back to a lane that moved off its computer (it keeps its turn for hours and reattaches by itself) is turned away
+  // by the hub, for good, rather than taking the thread back from the computer it moved to.
+  hub.refuseAttach = async (sid, lane, computer) => staleAttach(await threadMoves.get(sid, lane), computer && localLinks ? localLinks.current(computer) : "");
+  const savingNow = new Map<string, Promise<void>>();
+  const saveWork = (sid: string, lane: string): Promise<void> => {
+    const key = `${sid}|${lane}`;
+    const run = (savingNow.get(key) ?? Promise.resolve()).then(() => saveWorkNow(sid, lane));
+    const tail = run.catch(() => undefined);
+    savingNow.set(key, tail);
+    void tail.then(() => savingNow.get(key) === tail && savingNow.delete(key));
+    return run;
+  };
+  const saveWorkNow = async (sid: string, lane: string): Promise<void> => {
+    if (!localLinks) return;
+    const st = await store.state(sid).catch(() => null);
+    const e = st?.engines[lane];
+    if (!st || !e?.cwd || !e.tool) return;
+    const on = await laneComputer(sid, lane);
+    const end = (await store.events(sid)).findLast((x) => (x.lane ?? MAIN_LANE) === lane && x.body.type === "run.ended");
+    if (end?.body.type !== "run.ended") return;
+    if (!shouldSave({ computer: on, here: "", changed: !end.body.cut }) || !localLinks.connected(on)) return;
+    // Being moved: the move keeps the work it carries as the save (moveLane), stamped after this turn end.
+    if (await threadMoves.busy(sid).catch(() => false)) return;
+    const last = await workSaves.get(sid, lane);
+    if (last && (last.seq ?? 0) >= end.seq) return;
+    const bundles: SavedWork["bundles"] = [];
+    let big = false;
+    let same = 0;
+    for (const dir of [e.cwd, ...(e.dirs ?? [])]) {
+      const unless = unlessOf(last, dir);
+      const packed = await localLinks.call<SavedPack | { same: true }>(on, "move.pack", { cwd: dir, ...(unless ? { unless } : {}) }, 120_000).catch((err: Error) => {
+        if (/more than the \d+ MB/.test(err.message)) big = true;
+        else console.error(`[worksave] ${sid}/${lane}: ${path.basename(dir)} wasn't saved: ${err.message}`);
+        return null;
+      });
+      if (!packed) break;
+      // As it was last saved: that copy stands for this turn end too.
+      const kept = "same" in packed ? last?.bundles.find((b) => b.dir === dir) : undefined;
+      if (kept) (bundles.push(kept), same++);
+      else if (!("same" in packed)) bundles.push({ repo: placeRepoKey(packed.remote, path.basename(dir)), dir, packed });
+      else break;
+    }
+    const whole = bundles.length === 1 + (e.dirs?.length ?? 0);
+    const kept = big ? "too-big" : whole ? await workSaves.put(sid, lane, { at: Date.now(), seq: end.seq, branch: bundles[0]!.packed.branch, bundles }) : null;
+    // Not saved this turn: the save before it is from an earlier turn end, and a move says so rather than calling it the last.
+    if (kept === "too-big" || kept === null) await workSaves.stale(sid, lane, end.seq);
+    if (kept === "too-big" && (await redis.set(`${o.prefix}worksave-big:${sid}:${lane}`, "1", "EX", 30 * 86_400, "NX"))) await store.append(sid, { id: "friday", name: "Friday", kind: "system" }, { type: "chat", text: TOO_BIG_LINE }, { lane });
+    if (kept === "saved") console.log(`[worksave] ${sid}/${lane}: saved its work on ${localLinks.label(on) ?? on}${same === bundles.length ? " (unchanged since the last turn)" : ` (${Math.round(bundles.reduce((n, b) => n + b.packed.bytes, 0) / 1024)} KB)`}`);
+  };
+  /**
+   * Continue on… (continue-on.ts, runner/move.ts; spec 21): a session's coding agent moved to another of your computers. Its work
+   * (uncommitted changes, unpushed commits) is packed where it ran and unpacked in that computer's clone, the tool starts there as a new
+   * lane with the session's record handed to it, and the old lane is stopped and marked "moved to …". From the route (by hand), and by
+   * Friday when the computer it ran on went away (moveFromSaved): then `gone` says why, the work is what was saved at its last turn
+   * end (`saved`, or null for none: `base`, the folder here it was first sent from, as it is), and nothing is asked of that computer.
+   * One move per thread at a time (threadMoves.lock): continueOn takes it, moveLane is the move itself for one that holds it.
+   */
+  type MoveResult = { ok: true; lane: string; to: string; toName: string; branch: string; path: string; changed: number; unpushed: number; resumed: boolean; inPlace: boolean; cloned?: boolean; repos?: { name: string; path: string; branch: string }[] } | { ok: false; error: string; /** Its computer came back mid-move: nothing was started, the thread carries on there. */ back?: true };
+  type MoveAsk = { sid: string; lane?: unknown; to: string | null; me: { id: string; name: string }; from?: string; gone?: string; saved?: SavedWork | null; base?: string };
+  const MOVING = "This thread is being moved to another computer already. Try again once that's done.";
+  const continueOn = async (m: MoveAsk): Promise<MoveResult> => {
+    const token = await threadMoves.lock(m.sid);
+    if (!token) return { ok: false, error: MOVING };
+    try {
+      return await moveLane(m);
+    } finally {
+      await threadMoves.unlock(m.sid, token).catch(() => undefined);
+    }
+  };
+  const moveLane = async (m: MoveAsk): Promise<MoveResult> => {
+    if (!localLinks) return { ok: false, error: "Friday here can't take other computers." };
+    const { sid, me } = m;
+    const gone = m.gone !== undefined;
+    const st = await store.state(sid).catch(() => null);
+    if (!st) return { ok: false, error: "That session isn't here any more." };
+    const lane = typeof m.lane === "string" && st.engines[m.lane]?.tool ? m.lane : (Object.keys(st.engines).find((k) => k === MAIN_LANE && st.engines[k]?.tool) ?? Object.keys(st.engines).find((k) => st.engines[k]?.tool && st.engines[k]?.online) ?? "");
+    const e = st.engines[lane];
+    const from = m.from ?? (e?.computer ? localLinks.current(e.computer) : "");
+    let list: PoolMachine[] = [];
+    // Its slot there held from now (PoolSlots), as a placed thread's is: moved by Friday from a computer gone away, to the pool's best
+    // among the rest (this computer when none has room); by hand, to the one picked.
+    const { got: to, release } = await poolSlots.take(
+      async () => {
+        list = await poolMachines();
+        return m.to ?? (rankPool(list, { ...(e?.tool ? { tool: e.tool } : {}), not: [from] }, { ...(await poolSettings()), spread: true }).find((p) => p.ok && p.id !== from)?.id ?? "");
+      },
+      (id) => id,
+    );
+    const src = list.find((x) => x.id === from), dst = list.find((x) => x.id === to);
+    const fromName = src?.name ?? (from ? (localLinks.known(from) ?? "the other computer") : "this computer");
+    const toName = dst?.name ?? "that computer";
+    const folder = e?.cwd ? path.basename(e.cwd) : "The folder";
+    const toolName = e?.tool ? ENGINE_NAMES[e.tool] : undefined;
+    const early = cantMove({ from, to, toName, connected: !!dst?.connected, ...(toolName ? { tool: toolName } : {}), toolThere: !!dst?.tools.some((t) => t.tool === e?.tool && t.loggedIn !== false), remote: "x", clone: "x", folder });
+    if (early || !e?.tool || !e.cwd) return (release(), { ok: false, error: early ?? "There's no coding agent in this session to move." });
+    const callOn = <T,>(id: string, method: string, params: Record<string, unknown>, ms: number) => (id ? localLinks.call<T>(id, method, params, ms) : (callHost(method, params, hostCtx(me)) as Promise<T>));
+    const working = runOf(st, lane).status !== "idle";
+    let movedWas: MovedRecord | null | undefined;
+    try {
+      // Held still first, so nothing changes the folder while it is packed.
+      if (working && !gone) await core.handle(sid, me, { type: "run.cancel", lane }).catch(() => {});
+      // The lane's own conversation goes with it when its tool keeps one that can be carried (runner/carry-conversation.ts).
+      // Its computer gone: the work saved at its last turn end (work-save.ts), or with none, the folder it was sent from here as it is.
+      const packed: Packed & { conversation?: unknown; conversationWhy?: string } = gone ? (m.saved?.bundles[0]?.packed ?? (m.base ? await callOn<Packed>("", "move.pack", { cwd: m.base }, 120_000) : null)) ?? (() => { throw new Error(`Nothing of its work was saved and ${fromName} is gone, so there's nothing to carry on from.`); })() : await callOn<Packed & { conversation?: unknown; conversationWhy?: string }>(from, "move.pack", { cwd: e.cwd, session: sid, lane, tool: e.tool }, 120_000);
+      // Not the thread's own work (its parent's, sent when it was placed, or its parent's folder as it is): unpacked on a branch named
+      // for the thread there, never the parent's branch.
+      const notOwn = gone && (!m.saved || !!m.saved.first);
+      // Back to this computer: its clone by its facts, else the folder the session's agents here work in (one of them a copy of it).
+      // A one-agent thread moves its one lane (inPlace below), so once it is on another computer no engine here says where it
+      // was: the last time a tool on this computer attached in this session does, rather than a fresh clone in ~/Friday.
+      const ownHere =
+        Object.values(st.engines).find((x) => x && !x.computer && x.cwd) ??
+        (to ? undefined : (await store.events(sid)).findLast((x): x is SessionEvent & { body: { type: "engine.attached" } } => x.body.type === "engine.attached" && !x.body.engine.computer && !!x.body.engine.cwd)?.body.engine);
+      let clone = to ? cloneOn(dst?.facts, packed.remote, folder) : (cloneOn(dst?.facts, packed.remote, folder) ?? ownHere?.copyOf ?? ownHere?.cwd ?? m.base ?? null);
+      // Not cloned there: cloned now, from the same remote, where that computer keeps its clones (~/Friday), with its own git login.
+      let cloned = false;
+      if (!clone && packed.remote) {
+        const made = await callOn<{ folder: { path: string } }>(to, "clone", { repo: cloneable(packed.remote) }, 10 * 60_000);
+        clone = made.folder.path;
+        cloned = true;
+        console.log(`[continue] ${sid}: ${folder} wasn't cloned on ${toName}, so it was cloned there into ${clone}`);
+      }
+      const why = cantMove({ from, to, toName, connected: true, tool: toolName!, toolThere: true, remote: packed.remote, clone, folder });
+      if (why) return (release(), { ok: false, error: why });
+      // The other repos it works in go with it, each as its own folder does (Arun, 2026-12-18: "extra repos everywhere"): packed,
+      // found or cloned there, unpacked on its branch. All are checked before anything is unpacked, so a repo that can't go (no
+      // remote, not a repository) stops the move with its name, rather than the agent arriving without it.
+      const extras: { dir: string; name: string; packed: Packed; clone: string; cloned: boolean }[] = [];
+      for (const dir of gone ? (m.saved?.bundles.slice(1).map((x) => x.dir) ?? []) : (e.dirs ?? [])) {
+        // A copy is named for its repo with an id on the end (git.ts addWorktree), a copy of a copy with two.
+        const bare = (d: string) => path.basename(d).replace(/(-[0-9a-f]{8})+$/, "");
+        const name = bare(dir);
+        const p = gone ? (m.saved?.bundles.find((x) => x.dir === dir)?.packed ?? null) : await callOn<Packed>(from, "move.pack", { cwd: dir }, 120_000).catch(() => null);
+        if (!p) return (release(), { ok: false, error: `${name}, another repo this thread works in, isn't a git repository, so it can't move to ${toName} with it.` });
+        if (!p.remote) return (release(), { ok: false, error: `${name}, another repo this thread works in, has no git remote, so ${toName} has nothing to build it on. Push it to GitHub (or any remote) first.` });
+        const repoName = p.remote.replace(/\/+$/, "").replace(/\.git$/, "").split(/[\/:]/).pop() || name;
+        // Back to this computer: the folder of that repo the thread's agent here worked in (a copy is a worktree of its clone).
+        const here = to ? null : ((ownHere?.dirs ?? []).find((d) => [name, repoName].some((n) => n.toLowerCase() === bare(d).toLowerCase())) ?? null);
+        let at = cloneOn(dst?.facts, p.remote, repoName) ?? here;
+        let fresh = false;
+        if (!at) {
+          at = (await callOn<{ folder: { path: string } }>(to, "clone", { repo: cloneable(p.remote) }, 10 * 60_000)).folder.path;
+          fresh = true;
+          console.log(`[continue] ${sid}: ${name} wasn't cloned on ${toName}, so it was cloned there into ${at}`);
+        }
+        extras.push({ dir, name, packed: p, clone: at, cloned: fresh });
+      }
+      // A workspace of its own there (spec 32), as a placed thread has, so Bring together can take its work in from there.
+      const made = await callOn<Unpacked & { resume?: { id: string; tool: string } }>(to, "move.unpack", { cwd: clone, packed, name: ENGINE_NAMES[e.tool], workspace: true, ...(notOwn ? { title: st.title } : {}) }, 5 * 60_000);
+      const extraMade: { name: string; path: string; branch: string }[] = [];
+      for (const x of extras) {
+        const u = await callOn<Unpacked>(to, "move.unpack", { cwd: x.clone, packed: x.packed, name: ENGINE_NAMES[e.tool] }, 5 * 60_000).catch((err: Error) => {
+          throw new Error(`${x.name} couldn't be unpacked on ${toName}: ${err.message}`);
+        });
+        extraMade.push({ name: x.name, path: u.path, branch: u.branch });
+      }
+      // Resumed there when it arrived: the same conversation, said to the hub as carried so its history isn't posted again.
+      const resume = made.resume?.tool === e.tool ? made.resume : null;
+      if (!resume && packed.conversationWhy) console.log(`[continue] ${sid}: ${ENGINE_NAMES[e.tool]}'s conversation stays behind: ${packed.conversationWhy}`);
+      // A one-agent thread moves its one agent (Arun, 2026-12-16: one agent per thread, its tool and place free to change): started
+      // on the same lane there, which replaces the runner here, then that one stopped. A lane of its own there was refused as a
+      // second writer, after the folder was already packed and its run cancelled.
+      const inPlace = codeThread(st) && (!!st.options.oneAgent || st.driverLane !== undefined);
+      const params = {
+        ...(resume ? { resumeId: resume.id, resumeTool: resume.tool, resumeIfHere: true, resumeCarried: true, resumeTitle: (st.title || "this session").slice(0, 120) } : {}), sid, invite: signInvite(o.secret, sid, "owner"), actorToken: signActor(o.secret, sid, me.id), tool: e.tool, mode: e.mode ?? "full", cwd: made.path, ...(extraMade.length ? { dirs: extraMade.map((x) => x.path) } : {}), ...(inPlace ? { lane } : { newLane: `${ENGINE_NAMES[e.tool]} on ${toName}`.slice(0, 40) }), ...(e.model ? { model: e.model } : {}), ...(to ? { keepTurnMs: REMOTE_KEEP_MS } : {}) };
+      // Its computer back while this was under way (a clone or an unpack can take minutes): nothing is started, so the thread isn't
+      // run twice; it carries on there, its copy here left unused.
+      const lately = gone ? (await store.state(sid).catch(() => null))?.engines[lane] : undefined;
+      if (gone && from && (localLinks.connected(from) || (!!lately?.online && !!lately.computer && localLinks.current(lately.computer) === from))) {
+        release();
+        console.log(`[continue] ${sid}: ${fromName} came back while its thread was being moved, so it carries on there`);
+        return { ok: false, error: `${fromName} is back`, back: true };
+      }
+      // Only the computer it moves to holds its lane from now (thread-moves.ts): kept before it starts there, so the old computer's
+      // runner coming back by itself, now or after a restart of Friday, is turned away rather than taking the thread back.
+      movedWas = await threadMoves.get(sid, lane);
+      await threadMoves.record({ sid, lane, from, to, at: Date.now() });
+      const started = await callOn<{ lane: string }>(to, "start", params, 10 * 60_000);
+      movedWas = undefined;
+      const task = moveTask({ fromName, toName, branch: made.branch, changed: packed.changed, unpushed: packed.unpushed, working, resumed: !!resume, brief: handoffBrief(await store.events(sid), lane, Infinity), repos: extraMade.map((x) => ({ name: x.name, path: x.path, changed: extras.find((y) => y.name === x.name)?.packed.changed ?? 0 })), ...(gone ? { saved: m.saved ? { at: m.saved.at, ...(m.saved.stale ? { stale: true } : {}), ...(m.saved.first ? { first: true } : {}) } : null, gone: m.gone } : {}) });
+      if (inPlace) {
+        // Stopped where it was, by that computer's name: the lane's computer is the new one now.
+        if (!gone) await callOn(from, "stop", { sid, lane }, 30_000).catch(() => {});
+        const now = await store.state(sid);
+        const sent = await store.append(sid, { id: me.id, name: me.name, kind: "human" }, { type: "instruction", text: task.slice(0, 8000), interrupt: false }, { lane, expectDriver: driverOf(now, lane)?.id ?? "" });
+        if (sent.ok) void bus.wake(sid, lane);
+        else console.error(`[continue] ${sid}: the task didn't reach ${lane} on ${toName}`);
+      } else {
+        const handed = await handOff(store, bus, sid, lane, { to: started.lane, reason: `Moved to ${toName}`, carried: [], task, as: { id: me.id, name: me.name, kind: "human" } });
+        if (!handed.ok) console.error(`[continue] ${sid}: the hand-off to ${started.lane} didn't go: ${handed.error}`);
+        if (!gone) await stopOnMachine(sid, me, lane).catch(() => {});
+        await core.handle(sid, me, { type: "lane.rename", laneId: lane, name: movedName(laneName(st, lane), toName) }).catch(() => {});
+      }
+      // Its saves follow it (work-save.ts): on another computer, the work it moved with is its save there until a turn of its own ends
+      // (stamped with the log as it is now, so a late save of a turn before the move can't land over it); back here, none is kept.
+      const seq = (await store.events(sid)).at(-1)?.seq ?? 0;
+      if (started.lane !== lane) await workSaves.drop(sid, lane);
+      if (to) {
+        const { conversation: _c, conversationWhy: _w, ...work } = packed;
+        await workSaves.put(sid, started.lane, { at: Date.now(), seq, branch: made.branch, bundles: [{ repo: placeRepoKey(packed.remote, folder), dir: made.path, packed: { ...work, branch: made.branch } }, ...extraMade.map((x) => { const p = extras.find((y) => y.name === x.name)!.packed; return { repo: placeRepoKey(p.remote, x.name), dir: x.path, packed: { ...p, branch: x.branch } }; })] }).catch((err: Error) => console.error(`[worksave] ${sid}: the moved work wasn't kept as its save: ${err.message}`));
+      } else await workSaves.drop(sid, started.lane);
+      // Where it was sent from here, for bringing its work back (spec 32 section 7): the pool's record follows the lane.
+      const rec = JSON.parse((await redis.hget(POOL_LANES_KEY, `${sid}|${lane}`).catch(() => null)) ?? "null") as { cwd?: string; tool?: EngineTool; owner?: { id: string; name: string } } | null;
+      if (started.lane !== lane) await redis.hdel(POOL_LANES_KEY, `${sid}|${lane}`).catch(() => 0);
+      const sentFrom = rec?.cwd ?? (from ? "" : e.copyOf || e.cwd);
+      if (to && sentFrom) await redis.hset(POOL_LANES_KEY, `${sid}|${started.lane}`, JSON.stringify({ cwd: sentFrom, tool: e.tool, on: to, owner: rec?.owner ?? me })).catch(() => 0);
+      else if (!to) await redis.hdel(POOL_LANES_KEY, `${sid}|${started.lane}`).catch(() => 0);
+      await noteRemote({ at: Date.now(), machine: to, name: toName, what: gone ? "handed" : "sent", sid, lane: started.lane, tool: e.tool, by: gone ? "Friday" : me.name, note: `moved from ${fromName}${gone ? (m.saved ? (m.saved.first ? ", from the work it started with" : ", from its last turn end") : ", nothing saved") : ""}` });
+      console.log(`[continue] ${sid}: ${ENGINE_NAMES[e.tool]} moved from ${fromName} to ${toName} (${packed.changed} changed, ${packed.unpushed} unpushed, ${Math.round(packed.bytes / 1024)} KB${resume ? ", its conversation resumed" : ""}) into ${made.path}`);
+      return { ok: true, lane: started.lane, to, toName, branch: made.branch, path: made.path, changed: packed.changed, unpushed: packed.unpushed, resumed: !!resume, inPlace, ...(cloned ? { cloned: true } : {}), ...(extraMade.length ? { repos: extraMade } : {}) };
+    } catch (err) {
+      release();
+      // Its start there failed: the lane is still the old computer's, as it was.
+      if (movedWas !== undefined) await threadMoves.restore(sid, lane, movedWas).catch(() => undefined);
+      return { ok: false, error: (err as Error).message };
+    }
+  };
+  /**
+   * A thread whose computer went away (offline past the wait), carried on on another computer from the work saved at its last turn end
+   * (work-save.ts), or with none saved, from the folder here it was first sent from. The thread's one agent moves (never a second lane
+   * beside it), and is told what was saved; one that can't move says why on the thread, and nothing on the gone computer is touched.
+   * Its computer back mid-move: nothing is started, and it carries on there (`back`).
+   */
+  const moveFromSaved = async (sid: string, lane: string, why: string, from: string): Promise<{ ok: true; to: string } | { ok: false; error: string; back?: true }> => {
+    const token = await threadMoves.lock(sid);
+    if (!token) return { ok: false, error: MOVING };
+    try {
+      const raw = await redis.hget(POOL_LANES_KEY, `${sid}|${lane}`).catch(() => null);
+      const rec = raw ? (JSON.parse(raw) as { cwd?: string; owner?: { id: string; name: string } }) : null;
+      const st = await store.state(sid);
+      const me = rec?.owner ?? { id: st.ownerId, name: st.members[st.ownerId]?.name ?? "" };
+      const saved = await workSaves.get(sid, lane);
+      const r = await moveLane({ sid, lane, to: null, me, from, gone: why, saved, ...(rec?.cwd ? { base: rec.cwd } : {}) });
+      const fromName = localLinks?.known(from) ?? "Its computer";
+      if (!r.ok) return r;
+      const how = !saved ? ", with nothing of its work saved" : saved.first ? ", from the work it was started with (none of its own turns was saved)" : saved.stale ? " from an earlier turn end (the last one couldn't be saved)" : " from its last turn end";
+      await store.append(sid, { id: "friday", name: "Friday", kind: "system" }, { type: "chat", text: `${fromName} ${why}, so this thread moved to ${r.toName}${how}.` }, { lane: r.lane }).catch(() => undefined);
+      console.log(`[pool] ${sid}/${lane}: ${fromName} ${why}, moved to ${r.toName}${how}`);
+      return { ok: true, to: r.to };
+    } finally {
+      await threadMoves.unlock(sid, token).catch(() => undefined);
+    }
   };
   /**
    * The coding tools on a person's machine, with how much of each is left, as the router weighs them (routing.ts): from the
@@ -3967,8 +4239,10 @@ export async function createApp(o: AppOptions) {
   // ── Automations (automations.ts): the coding tools working on their own ──────────────────────────
   const automations = new AutomationStore(redis, o.prefix);
   /** A coding tool started for an automation's run: on the main lane, or a lane of its own beside it; in its own copy of the folder, or a new project folder when there is none. */
-  const startTool = async (sid: string, owner: { id: string; name: string }, p: { tool: EngineTool; cwd: string; mode: EngineMode; copy: boolean; newLane?: string; project: string; /** With no `cwd`: this project folder (`~/Friday/Projects/…`), made if it isn't there, rather than a new one. */ projectDir?: string; /** The model to run, as the model picker sets it; none is the tool's own. */ model?: string; /** Started again on this lane, in its own copy (a new model or way of working, from Slack's Change). */ lane?: string; /** A copy on this branch, fetched first, the folder's own work left where it is (autopilot's, on a pull request's branch). */ aside?: string; /** Held to the go-ahead list: a Captain's own agent, acting on its own (runner.ts autoGuarded). */ guard?: boolean; /** A copy on a new branch made from `base` (a ticket's friday/<issue>-<slug>, ship-loop.ts). */ branch?: { name: string; base: string }; /** Another of your computers to run it on (its id), or "any" with room (machine-pool.ts). */ machine?: string; /** Works in `cwd` beside another agent here, by choice (one writer per folder doesn't hold it back): an automation's steps sharing one copy. */ share?: boolean; /** A Captain's crew mate's rules for what it runs (captain-prefs.ts CrewRules). */ rules?: CrewRules; /** Which of the tool's accounts here it runs as (runner/accounts.ts); none, its default. */ account?: string; /** Started again in a copy on the same lane: the folder it was copied from, so Apply still brings its work back there. */ copyOf?: string }) => {
-    const params = {
+  type ToolStart = { tool: EngineTool; cwd: string; mode: EngineMode; copy: boolean; newLane?: string; project: string; /** With no `cwd`: this project folder (`~/Friday/Projects/…`), made if it isn't there, rather than a new one. */ projectDir?: string; /** The model to run, as the model picker sets it; none is the tool's own. */ model?: string; /** Started again on this lane, in its own copy (a new model or way of working, from Slack's Change). */ lane?: string; /** A copy on this branch, fetched first, the folder's own work left where it is (autopilot's, on a pull request's branch). */ aside?: string; /** Held to the go-ahead list: a Captain's own agent, acting on its own (runner.ts autoGuarded). */ guard?: boolean; /** A copy on a new branch made from `base` (a ticket's friday/<issue>-<slug>, ship-loop.ts). */ branch?: { name: string; base: string }; /** Another of your computers to run it on (its id), or "any" with room (machine-pool.ts). */ machine?: string; /** Works in `cwd` beside another agent here, by choice (one writer per folder doesn't hold it back): an automation's steps sharing one copy. */ share?: boolean; /** A Captain's crew mate's rules for what it runs (captain-prefs.ts CrewRules). */ rules?: CrewRules; /** Which of the tool's accounts here it runs as (runner/accounts.ts); none, its default. */ account?: string; /** Started again in a copy on the same lane: the folder it was copied from, so Apply still brings its work back there. */ copyOf?: string; /** The other repos it works in beside `cwd` (EngineInfo.dirs): a linked thread's, its parent's. Absent: those kept for the folder. */ dirs?: string[] };
+  /** What the runner is sent to start a coding tool as startTool starts it (a linked thread placed elsewhere sends the same). */
+  const toolParams = async (sid: string, owner: { id: string; name: string }, p: ToolStart) => {
+    return {
       sid,
       invite: signInvite(o.secret, sid, "owner"),
       actorToken: signActor(o.secret, sid, owner.id),
@@ -3984,9 +4258,13 @@ export async function createApp(o: AppOptions) {
       ...(p.rules ? { rules: p.rules } : {}),
       ...(p.share && !(p.cwd && p.copy) ? { share: true } : {}),
       ...(p.copyOf ? { copyOf: p.copyOf } : {}),
+      ...(p.dirs?.length ? { dirs: p.dirs } : {}),
       // Its workspace's branch is named for the thread (spec 32 section 3.2).
       ...(p.cwd && p.copy ? { title: (await store.state(sid).catch(() => null))?.title || p.project } : {}),
     };
+  };
+  const startTool = async (sid: string, owner: { id: string; name: string }, p: ToolStart) => {
+    const params = await toolParams(sid, owner, p);
     // A new agent in its own copy (a Captain's part, a split's piece): on whichever of your computers has room, when spreading is on,
     // or on the one picked for it (machine-pool.ts). A Captain's own lane, and a lane started again, stay where they are.
     if (p.newLane && p.cwd && p.copy && !p.lane && !p.guard && !p.aside && !p.branch) {
@@ -8058,10 +8336,12 @@ export async function createApp(o: AppOptions) {
       else
         for (const [lane, e] of Object.entries(st.engines)) {
           if (!e?.cwd) continue;
-          referenced.add(e.cwd);
+          // Its own folder and the other repos it works in, copies of which are its own (dir-copies.ts).
+          const its = [e.cwd, ...(e.dirs ?? [])];
+          for (const d of its) referenced.add(d);
           const run = st.laneRuns?.[lane] ?? (lane === MAIN_LANE ? st.run : undefined);
           const last = Math.max(st.heardAt?.[lane] ?? 0, run?.sinceAt ?? 0);
-          if (e.online || run?.status === "running" || run?.status === "waiting_for_human" || Date.now() - last < 2 * 3600_000) loud.add(e.cwd);
+          if (e.online || run?.status === "running" || run?.status === "waiting_for_human" || Date.now() - last < (Number(process.env.FRIDAY_PARK_IDLE_MS) || 2 * 3600_000)) for (const d of its) loud.add(d);
         }
     }
     return { referenced: unsure ? null : [...referenced], liveSids: sids, quiet: unsure ? null : [...referenced].filter((c) => !loud.has(c)) };
@@ -8315,16 +8595,43 @@ export async function createApp(o: AppOptions) {
       const byPerson = !!split && (await store.events(sid)).some((e) => e.body.type === "split.answered" && e.body.id === split && e.body.answer === "start" && !e.body.auto && e.actor.kind === "human");
       if (!byPerson && !(await startsLeft(me.id))) throw new Error(`Agents have started ${AGENT_STARTS_PER_HOUR} sessions or runs in the last hour.`);
       const repo = !!folder && (await stat(path.join(folder, ".git")).then(() => true, () => false));
+      // On whichever of your computers has room once more than one is linked (placeLinked; spec 2026-12-18 orchestration across
+      // computers), its own worktree there built from this thread's work as it is now (a bundle): the folder it starts from, or "" for
+      // this computer. "Same worktree as parent" holds only here: placed elsewhere, it gets a worktree of its own. Not for a thread
+      // with other repos beside it, or on an account picked here (another computer has its own sign-ins): those start here, as does
+      // every thread when nowhere else has room.
+      const sendsDirs = !!engineHere?.dirs?.length && (ask.shared || folder === (engineHere.copyOf || engineHere.cwd));
+      let elsewhere = "";
+      if (repo && localLinks && !sendsDirs && (!run.account || run.account.id === "default")) {
+        const settings = await poolSettings();
+        const list = await poolMachines();
+        if (placeLinked(settings, list.filter((m) => m.connected).length)) {
+          const base = ask.shared ? engineHere?.cwd || folder : folder;
+          const pick = await placeAgent({ list, settings: { ...settings, spread: true }, git, cwd: base, tool, bundle: true }).catch(() => null);
+          if (pick && !("error" in pick) && !pick.here) elsewhere = base;
+        }
+      }
+      const shared = !!ask.shared && !elsewhere;
       const newSid = newId();
-      await store.create(newSid, t.title, { id: me.id, name: me.name, role: "owner" }, { controlMode: "ask", mcp: true, ...(ask.work ? { work: true, webSearch: true } : { oneAgent: true }), parent: sid, ...(split ? { group: split } : {}), ...(ask.shared ? { shared: true } : {}) }, here.workspaceId ?? LOCAL_WORKSPACE.id);
+      await store.create(newSid, t.title, { id: me.id, name: me.name, role: "owner" }, { controlMode: "ask", mcp: true, ...(ask.work ? { work: true, webSearch: true } : { oneAgent: true }), parent: sid, ...(split ? { group: split } : {}), ...(shared ? { shared: true } : {}) }, here.workspaceId ?? LOCAL_WORKSPACE.id);
       await markAgentStarted(newSid);
       await store.append(newSid, { id: me.id, name: me.name, kind: "human" }, { type: "engine.expected", tool, hostId: me.id, hostName: me.name });
       const from: PeerNote = { fromSid: sid, fromTitle: here.title, fromLane: lane, fromName: asker, by: me };
       const told = brief ?? `${t.task}\n\n(Started by ${asker} from "${here.title}". When you're done or stuck, tell it with message_session, to "${sid}" and agent "${asker}".)`;
       if (told.trim()) await store.append(newSid, { id: "agent", name: asker, kind: "agent" }, { type: "instruction", text: told, interrupt: false, peer: from });
       if (told.trim()) void bus.wake(newSid, MAIN_LANE);
-      await store.append(sid, { id: "agent", name: asker, kind: "agent" }, { type: "thread.started", sid: newSid, title: t.title, tool, invite: signInvite(o.secret, newSid, "owner"), fromName: asker, ...(split ? { split } : {}), ...(ask.shared ? { shared: true as const } : {}), ...(run.model ? { model: run.model } : {}), ...(run.account && run.account.id !== "default" ? { account: run.account.label } : {}), ...(run.note ? { note: run.note } : {}) }, { lane });
-      await startTool(newSid, me, { tool, cwd: ask.shared ? (engineHere?.cwd || folder) : folder, mode: here.engines[lane]?.mode ?? "edits", copy: repo && !ask.shared, project: t.title, ...(ask.shared ? { share: true } : {}), ...(run.model ? { model: run.model } : {}), ...(run.account ? { account: run.account.id } : {}) });
+      await store.append(sid, { id: "agent", name: asker, kind: "agent" }, { type: "thread.started", sid: newSid, title: t.title, tool, invite: signInvite(o.secret, newSid, "owner"), fromName: asker, ...(split ? { split } : {}), ...(shared ? { shared: true as const } : {}), ...(run.model ? { model: run.model } : {}), ...(run.account && run.account.id !== "default" ? { account: run.account.label } : {}), ...(run.note ? { note: run.note } : {}) }, { lane });
+      // The other repos this thread works in go with it (Arun, 2026-12-18: "extra repos everywhere"): copies of its own of each when it
+      // has a copy of its own, this thread's own copies when it shares this thread's folder. Not for a thread sent to another folder.
+      const parentDirs = sendsDirs ? engineHere!.dirs : undefined;
+      const mode = here.engines[lane]?.mode ?? "edits";
+      let placed: { lane: string; name: string; why: string[] } | null = null;
+      if (elsewhere) {
+        const params = await toolParams(newSid, me, { tool, cwd: elsewhere, mode, copy: true, project: t.title, ...(run.model ? { model: run.model } : {}) });
+        placed = await startPlaced(newSid, me, params, { cwd: elsewhere, tool, place: true, bundle: true }).catch((e: Error) => (console.error(`[pool] linked thread ${newSid} stays here: ${e.message}`), null));
+      }
+      if (placed) await store.append(newSid, { id: "friday", name: "Friday", kind: "system" }, { type: "chat", text: placedLine(placed) });
+      else await startTool(newSid, me, { tool, cwd: shared ? (engineHere?.cwd || folder) : folder, mode, copy: repo && !shared, project: t.title, ...(shared ? { share: true } : {}), ...(run.model ? { model: run.model } : {}), ...(run.account ? { account: run.account.id } : {}), ...(parentDirs ? { dirs: parentDirs } : {}) });
       return newSid;
     };
     const FRIDAY_SAYS = { id: "friday", name: "Friday", kind: "system" as const };
@@ -8373,6 +8680,15 @@ export async function createApp(o: AppOptions) {
       act: async (sid, actor, cmd) => {
         const here = await store.state(sid);
         const events = await store.events(sid);
+        // Closed with its × (Arun, 2026-12-17, "be able to dismiss/close this"): the card goes and nothing starts. The agent isn't
+        // told anything: the person said neither "split it" nor "do it here", and its next ask still reaches it as usual.
+        if (cmd.action === "dismiss") {
+          const asked = events.find((e) => e.body.type === "split.proposed" && e.body.id === cmd.id);
+          if (!asked) return { ok: false, error: "That split isn't here any more." };
+          if (events.some((e) => e.body.type === "split.answered" && e.body.id === cmd.id)) return { ok: true };
+          await store.append(sid, actor, { type: "split.answered", id: String(cmd.id), answer: "dismissed" });
+          return { ok: true };
+        }
         if (cmd.action === "start" || cmd.action === "here") {
           const asked = events.find((e) => e.body.type === "split.proposed" && e.body.id === cmd.id);
           if (!asked || asked.body.type !== "split.proposed") return { ok: false, error: "That split isn't here any more." };
@@ -8408,10 +8724,22 @@ export async function createApp(o: AppOptions) {
         }
         if (cmd.action === "bring") {
           const want = new Set((cmd.sids ?? []).map(String));
+          // Only this person's own threads, none still working, before anything is fetched from another computer.
+          const ticked = (await Promise.all([...want].map(async (x) => ({ sid: x, s: await store.state(x).catch(() => null) })))).flatMap((t) => (t.s && !t.s.options.team && t.s.ownerId === here.ownerId ? [{ sid: t.sid, s: t.s }] : []));
+          if (!ticked.length) return { ok: false, error: "Tick at least one thread." };
+          const working = ticked.find((t) => runOf(t.s, leadOf(t.s, MAIN_LANE)).status === "running");
+          if (working) return { ok: false, error: `"${working.s.title}" is still working. Bring it in once it's done.` };
+          // A thread that ran on another of your computers: its branch brought back here first, so it merges as if it ran here.
+          const why = new Map<string, string>();
+          await Promise.all(ticked.map((t) => fetchThreadBranch(t.sid).catch((e: Error) => (why.set(t.sid, e.message), console.error(`[combine] ${t.sid}: its work didn't come back: ${e.message}`)))));
           let mine = (await projectThreads(sid, here.ownerId)).filter((t) => want.has(t.s.id));
-          if (!mine.length) return { ok: false, error: "Tick at least one thread." };
+          // Never left out without a word: each ticked thread that can't be taken in is named, with why.
+          const left = ticked.filter((t) => !mine.some((x) => x.s.id === t.sid));
+          const leftOut = left.map((t) => `"${t.s.title}" (${why.get(t.sid) ?? "its work isn't in this repo here"})`).join("; ");
+          if (!mine.length) return { ok: false, error: `Nothing could be brought in: ${leftOut}.` };
           const busy = mine.find((t) => t.status === "working");
           if (busy) return { ok: false, error: `"${busy.s.title}" is still working. Bring it in once it's done.` };
+          if (left.length) await store.append(sid, FRIDAY_SAYS, { type: "chat", text: `Bringing together without ${left.length === 1 ? "one thread" : `${left.length} threads`}: ${leftOut}.` }, { lane: (typeof cmd.id === "string" && events.flatMap((e) => (e.body.type === "split.proposed" && e.body.id === cmd.id ? [e.body.fromLane] : []))[0]) || MAIN_LANE }).catch(() => undefined);
           const target = here.engines[MAIN_LANE]?.cwd;
           if (!target) return { ok: false, error: "This session has no folder to bring the threads into." };
           if (cmd.auto) {
@@ -8435,7 +8763,15 @@ export async function createApp(o: AppOptions) {
           const threads: CombineThread[] = mine.sort((a, b) => order.indexOf(a.s.id) - order.indexOf(b.s.id)).map((t) => ({ sid: t.s.id, title: t.s.title, cwd: t.cwd, ...(doesOf(t) ? { does: doesOf(t) } : {}) }));
           const split = typeof cmd.id === "string" && splits.some((x) => x.id === cmd.id) ? cmd.id : undefined;
           combineLane.set(sid, (split && splits.find((x) => x.id === split)?.fromLane) || MAIN_LANE);
-          return combine.start(sid, { target, title: here.title, threads, ...(split ? { split } : {}), ...(cmd.auto ? { auto: true } : {}) });
+          const begun = await combine.start(sid, { target, title: here.title, threads, ...(split ? { split } : {}), ...(cmd.auto ? { auto: true } : {}) });
+          // Their work is here now: what was kept of it for a move goes (work-save.ts). Not for a thread still on another computer: it
+          // can be given more to do there, and its save is what a move would carry on from (it goes with the thread, or after two weeks).
+          if (begun.ok)
+            for (const t of threads) {
+              const ts = await store.state(t.sid).catch(() => null);
+              if (ts && !(await laneComputer(t.sid, leadOf(ts, MAIN_LANE)))) await workSaves.dropSession(t.sid).catch(() => undefined);
+            }
+          return begun;
         }
         if (cmd.action === "stopall") {
           // Linked threads that are working, paused as each thread's own Stop would: the one named (sid), the split's (id), or every
@@ -9336,6 +9672,44 @@ export async function createApp(o: AppOptions) {
   });
   core.hubs = hubs;
   const workspaceRoutes = workspaceRoute({ memberOnly, state: (x) => store.state(x), append: (x, b, lane) => store.append(x, { id: "friday", name: "Friday", kind: "system" }, b, { lane }), laneComputer, computerName: (id) => localLinks?.list().find((c) => c.id === id)?.label ?? "another computer", callOn: (id, m, p, ms) => localLinks!.call(id, m, p, ms), callHere: (m, p, who) => callHost(m, p, hostCtx(who)) as never, sentFrom: async (x, lane) => ((JSON.parse((await redis.hget(POOL_LANES_KEY, `${x}|${lane}`).catch(() => null)) ?? "{}") as { cwd?: string }).cwd ?? null) }); // spec 32 section 7: work brought back from another computer
+  /**
+   * A linked thread's work on another of your computers brought back to this one before Bring together (orchestration across
+   * computers, 2026-12-18), as spec 32's bring-back does at its run end: its branch fetched into this computer's repo and a worktree
+   * made on it (the lane's workspace `back`), which Bring together merges. Not again when it came back since its last turn ended. Its
+   * computer gone: from the work saved at its last turn end (work-save.ts), never one older than what came back already. Resolves with
+   * the branch here ("" for a thread that ran here); throws, saying why, when its work can't be brought here, so Bring together says so.
+   */
+  const fetchThreadBranch = async (sid: string): Promise<string> => {
+    const st = await store.state(sid).catch(() => null);
+    if (!st) throw new Error("it isn't there any more");
+    const lane = leadOf(st, MAIN_LANE);
+    const e = st.engines[lane];
+    const on = await laneComputer(sid, lane);
+    if (!e || !on || !localLinks) return e?.workspace?.back?.branch ?? "";
+    const name = localLinks.known(on) ?? "another computer";
+    const ws = e.workspace;
+    if (!ws) throw new Error(`it ran on ${name} with no workspace of its own to bring back`);
+    const end = (await store.events(sid)).findLast((x) => (x.lane ?? MAIN_LANE) === lane && x.body.type === "run.ended");
+    if (ws.back && ws.back.at >= (end?.ts ?? 0)) return ws.back.branch;
+    if (localLinks.connected(on)) {
+      const r = await workspaceRoutes.bring(sid, lane);
+      if (!r.ok) throw new Error(r.error ?? "it didn't come back");
+      return r.back?.branch ?? "";
+    }
+    const saved = await workSaves.get(sid, lane);
+    if (!saved || saved.first) throw new Error(`${name} is offline and none of its turns was saved here`);
+    if (saved.stale) throw new Error(`${name} is offline and its last turn's work wasn't saved here`);
+    // What came back already is as new as the save: that, never the older copy over it.
+    if (ws.back && saved.at <= ws.back.at) return ws.back.branch;
+    const rec = (await redis.hget(POOL_LANES_KEY, `${sid}|${lane}`).catch(() => null)) ?? "{}";
+    const here = (JSON.parse(rec) as { cwd?: string }).cwd ?? "";
+    if (!here) throw new Error("Friday doesn't know which folder here it came from");
+    const owner = { id: st.ownerId, name: st.members[st.ownerId]?.name ?? "" };
+    const got = (await callHost("workspace.receive", { cwd: here, packed: saved.bundles[0]!.packed, branch: ws.branch, from: name }, hostCtx(owner))) as { branch: string; path: string; commits: number };
+    const back = { branch: got.branch, path: got.path, at: Date.now(), commits: got.commits, changed: saved.bundles[0]!.packed.changed };
+    await store.append(sid, { id: "friday", name: "Friday", kind: "system" }, { type: "workspace.state", workspace: { ...ws, back } }, { lane });
+    return got.branch;
+  };
   core.board = mesh;
   // A finished board task's checks run in its agent's own folder, on its machine (AgentMesh.runChecks).
   mesh.repo = async (sid, lane, req) => (await hub.readRepo(sid, req, lane))?.output ?? null;
@@ -9617,6 +9991,9 @@ export async function createApp(o: AppOptions) {
     const cwds = was ? Object.values(was.engines).flatMap((e) => (e?.cwd ? [e.cwd] : [])) : [];
     // From here a late write (a run's last step, a machine's last word) is refused instead of starting a new log under its id.
     await store.bury(sid);
+    // What was kept of its work for a move (work-save.ts), and where it moved (thread-moves.ts): gone with it.
+    await workSaves.dropSession(sid).catch(() => undefined);
+    await threadMoves.dropSession(sid).catch(() => undefined);
     // A linked thread leaves its parent's group however it goes (closed, deleted from the sidebar, swept): one deleted another way
     // stayed in the group as "Working" and still owned its files, so every file a sibling touched was a line in the chat (Arun,
     // 2026-12-15, the edai400 fork).
@@ -14475,72 +14852,10 @@ export async function createApp(o: AppOptions) {
         const st = sid ? await store.state(sid).catch(() => null) : null;
         if (!st || to === null) return json(res, 400, { error: "Pick a session and a computer." });
         if (!canDriveLane(st, me.id, MAIN_LANE) && roleOf(st, me.id) !== "owner") return json(res, 403, { error: "Only the session's owner can move it." });
-        const lane = typeof b.lane === "string" && st.engines[b.lane]?.tool ? b.lane : (Object.keys(st.engines).find((k) => k === MAIN_LANE && st.engines[k]?.tool) ?? Object.keys(st.engines).find((k) => st.engines[k]?.tool && st.engines[k]?.online) ?? "");
-        const e = st.engines[lane];
-        const from = e?.computer ? localLinks.current(e.computer) : "";
-        const list = await poolMachines();
-        const src = list.find((m) => m.id === from), dst = list.find((m) => m.id === to);
-        const fromName = src?.name ?? (from ? (localLinks.known(from) ?? "the other computer") : "this computer");
-        const toName = dst?.name ?? "that computer";
-        const folder = e?.cwd ? path.basename(e.cwd) : "The folder";
-        const toolName = e?.tool ? ENGINE_NAMES[e.tool] : undefined;
-        const early = cantMove({ from, to, toName, connected: !!dst?.connected, ...(toolName ? { tool: toolName } : {}), toolThere: !!dst?.tools.some((t) => t.tool === e?.tool && t.loggedIn !== false), remote: "x", clone: "x", folder });
-        if (early || !e?.tool || !e.cwd) return json(res, 400, { error: early ?? "There's no coding agent in this session to move." });
-        const callOn = <T,>(id: string, method: string, params: Record<string, unknown>, ms: number) => (id ? localLinks.call<T>(id, method, params, ms) : (callHost(method, params, hostCtx(me)) as Promise<T>));
-        const working = runOf(st, lane).status !== "idle";
-        try {
-          // Held still first, so nothing changes the folder while it is packed.
-          if (working) await core.handle(sid, me, { type: "run.cancel", lane }).catch(() => {});
-          // The lane's own conversation goes with it when its tool keeps one that can be carried (runner/carry-conversation.ts).
-          const packed = await callOn<Packed & { conversation?: unknown; conversationWhy?: string }>(from, "move.pack", { cwd: e.cwd, session: sid, lane, tool: e.tool }, 120_000);
-          // Back to this computer: its clone by its facts, else the folder the session's agents here work in (one of them a copy of it).
-          // A one-agent thread moves its one lane (inPlace below), so once it is on another computer no engine here says where it
-          // was: the last time a tool on this computer attached in this session does, rather than a fresh clone in ~/Friday.
-          const ownHere =
-            Object.values(st.engines).find((x) => x && !x.computer && x.cwd) ??
-            (to ? undefined : (await store.events(sid)).findLast((x): x is SessionEvent & { body: { type: "engine.attached" } } => x.body.type === "engine.attached" && !x.body.engine.computer && !!x.body.engine.cwd)?.body.engine);
-          let clone = to ? cloneOn(dst?.facts, packed.remote, folder) : (cloneOn(dst?.facts, packed.remote, folder) ?? ownHere?.copyOf ?? ownHere?.cwd ?? null);
-          // Not cloned there: cloned now, from the same remote, where that computer keeps its clones (~/Friday), with its own git login.
-          let cloned = false;
-          if (!clone && packed.remote) {
-            const made = await callOn<{ folder: { path: string } }>(to, "clone", { repo: cloneable(packed.remote) }, 10 * 60_000);
-            clone = made.folder.path;
-            cloned = true;
-            console.log(`[continue] ${sid}: ${folder} wasn't cloned on ${toName}, so it was cloned there into ${clone}`);
-          }
-          const why = cantMove({ from, to, toName, connected: true, tool: toolName!, toolThere: true, remote: packed.remote, clone, folder });
-          if (why) return json(res, 400, { error: why });
-          const made = await callOn<Unpacked & { resume?: { id: string; tool: string } }>(to, "move.unpack", { cwd: clone, packed, name: ENGINE_NAMES[e.tool] }, 5 * 60_000);
-          // Resumed there when it arrived: the same conversation, said to the hub as carried so its history isn't posted again.
-          const resume = made.resume?.tool === e.tool ? made.resume : null;
-          if (!resume && packed.conversationWhy) console.log(`[continue] ${sid}: ${ENGINE_NAMES[e.tool]}'s conversation stays behind: ${packed.conversationWhy}`);
-          // A one-agent thread moves its one agent (Arun, 2026-12-16: one agent per thread, its tool and place free to change): started
-          // on the same lane there, which replaces the runner here, then that one stopped. A lane of its own there was refused as a
-          // second writer, after the folder was already packed and its run cancelled.
-          const inPlace = codeThread(st) && (!!st.options.oneAgent || st.driverLane !== undefined);
-          const params = {
-            ...(resume ? { resumeId: resume.id, resumeTool: resume.tool, resumeIfHere: true, resumeCarried: true, resumeTitle: (st.title || "this session").slice(0, 120) } : {}), sid, invite: signInvite(o.secret, sid, "owner"), actorToken: signActor(o.secret, sid, me.id), tool: e.tool, mode: e.mode ?? "full", cwd: made.path, ...(inPlace ? { lane } : { newLane: `${ENGINE_NAMES[e.tool]} on ${toName}`.slice(0, 40) }), ...(e.model ? { model: e.model } : {}), ...(to ? { keepTurnMs: REMOTE_KEEP_MS } : {}) };
-          const started = await callOn<{ lane: string }>(to, "start", params, 10 * 60_000);
-          const task = moveTask({ fromName, toName, branch: made.branch, changed: packed.changed, unpushed: packed.unpushed, working, resumed: !!resume, brief: handoffBrief(await store.events(sid), lane, Infinity) });
-          if (inPlace) {
-            // Stopped where it was, by that computer's name: the lane's computer is the new one now.
-            await callOn(from, "stop", { sid, lane }, 30_000).catch(() => {});
-            const now = await store.state(sid);
-            const sent = await store.append(sid, { id: me.id, name: me.name, kind: "human" }, { type: "instruction", text: task.slice(0, 8000), interrupt: false }, { lane, expectDriver: driverOf(now, lane)?.id ?? "" });
-            if (sent.ok) void bus.wake(sid, lane);
-            else console.error(`[continue] ${sid}: the task didn't reach ${lane} on ${toName}`);
-          } else {
-            const handed = await handOff(store, bus, sid, lane, { to: started.lane, reason: `Moved to ${toName}`, carried: [], task, as: { id: me.id, name: me.name, kind: "human" } });
-            if (!handed.ok) console.error(`[continue] ${sid}: the hand-off to ${started.lane} didn't go: ${handed.error}`);
-            await stopOnMachine(sid, me, lane).catch(() => {});
-            await core.handle(sid, me, { type: "lane.rename", laneId: lane, name: movedName(laneName(st, lane), toName) }).catch(() => {});
-          }
-          await noteRemote({ at: Date.now(), machine: to, name: toName, what: "sent", sid, lane: started.lane, tool: e.tool, by: me.name, note: `moved from ${fromName}` });
-          console.log(`[continue] ${sid}: ${ENGINE_NAMES[e.tool]} moved from ${fromName} to ${toName} (${packed.changed} changed, ${packed.unpushed} unpushed, ${Math.round(packed.bytes / 1024)} KB${resume ? ", its conversation resumed" : ""}) into ${made.path}`);
-          return json(res, 200, { ok: true, lane: started.lane, toName, branch: made.branch, path: made.path, changed: packed.changed, unpushed: packed.unpushed, resumed: !!resume, ...(cloned ? { cloned: true } : {}) });
-        } catch (err) {
-          return json(res, 400, { error: (err as Error).message });
-        }
+        const r = await continueOn({ sid, lane: b.lane, to, me });
+        if (!r.ok) return json(res, 400, { error: r.error });
+        const { to: _to, inPlace: _inPlace, ...said } = r;
+        return json(res, 200, said);
       }
       if (req.method === "GET" && url.pathname === "/api/computers") return json(res, 200, await mine());
       // Your machines on Tailscale (local/tailnet.ts): each with its system, whether it's online and yours, whether a Friday is there
@@ -14606,7 +14921,7 @@ export async function createApp(o: AppOptions) {
             const was = machines[id] ?? { allow: true };
             machines[id] = { allow: typeof m.allow === "boolean" ? m.allow : was.allow, ...(m.cap === null ? {} : typeof m.cap === "number" ? { cap: m.cap } : typeof was.cap === "number" ? { cap: was.cap } : {}) };
           }
-          const next = cleanPool({ ...cur, ...("spread" in b ? { spread: b.spread } : {}), ...("reserve" in b ? { reserve: b.reserve } : {}), ...("offline" in b ? { offline: b.offline } : {}), ...("handoffAfterMin" in b ? { handoffAfterMin: b.handoffAfterMin } : {}), machines });
+          const next = cleanPool({ ...cur, ...("spread" in b ? { spread: b.spread } : {}), ...("linked" in b ? { linked: b.linked } : {}), ...("reserve" in b ? { reserve: b.reserve } : {}), ...("offline" in b ? { offline: b.offline } : {}), ...("handoffAfterMin" in b ? { handoffAfterMin: b.handoffAfterMin } : {}), machines });
           await redis.set(POOL_KEY, JSON.stringify(next));
           if (m && id !== null && typeof m.allow === "boolean") console.log(`[pool] ${id ? (localLinks.label(id) ?? id) : "this computer"}: ${m.allow ? "work may be sent there" : "no work sent there"}`);
         } else if (req.method !== "GET") return json(res, 405, { error: "Method not allowed." });
@@ -15547,18 +15862,35 @@ export async function createApp(o: AppOptions) {
       }
       return out;
     };
-    const handOffFrom = async (machine: string, name: string) => {
+    const handOffFrom = async (machine: string, name: string, tries = 0) => {
       offlineWait.delete(machine);
       if (localLinks.connected(machine)) return;
       const handed: { sid: string; lane: string }[] = [];
+      let notYet = false;
       for (const run of pausedOn.get(machine) ?? []) {
+        if ((handedOn.get(machine) ?? []).some((h) => h.sid === run.sid && h.lane === run.lane)) continue;
         const raw = await redis.hget(POOL_LANES_KEY, `${run.sid}|${run.lane}`).catch(() => null);
         const from = raw ? (JSON.parse(raw) as { cwd: string; tool: EngineTool; owner: { id: string; name: string } }) : null;
         const st = await store.state(run.sid).catch(() => null);
-        if (!from || !st || st.engines[run.lane]?.online) continue;
-        // A one-agent thread's agent isn't handed to a lane beside it, which is refused as a second writer (after a copy was made): it
-        // carries on on that computer when it is back, its turn kept through the drop (runner.ts keepTurn).
-        if (codeThread(st) && (!!st.options.oneAgent || st.driverLane !== undefined)) continue;
+        if (!st) continue;
+        // Still read as online: the hub keeps a dropped runner's lane for its grace first. Looked at again shortly, not passed by.
+        if (st.engines[run.lane]?.online) {
+          notYet = true;
+          continue;
+        }
+        // A one-agent thread's agent isn't handed to a lane beside it, which is refused as a second writer: the thread itself moves, its
+        // one agent with it, carrying on from the work saved at its last turn end (orchestration across computers, 2026-12-18). Its
+        // copy on that computer is stopped when it is back (backOn), never resumed beside the moved one.
+        if (codeThread(st) && (!!st.options.oneAgent || st.driverLane !== undefined)) {
+          const r = await moveFromSaved(run.sid, run.lane, "went offline", machine).catch((e: Error) => ({ ok: false as const, error: e.message, back: undefined }));
+          if (r.ok) handed.push(run);
+          else if (!r.back) {
+            console.error(`[pool] couldn't move ${run.sid}/${run.lane} on from ${name}: ${r.error}`);
+            await waitsFor(run, name, r.error);
+          }
+          continue;
+        }
+        if (!from) continue;
         const brief = handoffBrief(await store.events(run.sid), run.lane, Infinity);
         try {
           const { lane } = await startTool(run.sid, from.owner, { tool: from.tool, cwd: from.cwd, mode: "full", copy: true, newLane: `${ENGINE_NAMES[from.tool]} (from ${name})`.slice(0, 40), project: path.basename(from.cwd), machine: "any" });
@@ -15573,6 +15905,23 @@ export async function createApp(o: AppOptions) {
         }
       }
       if (handed.length) handedOn.set(machine, [...(handedOn.get(machine) ?? []), ...handed]);
+      if (notYet && tries < 12) {
+        const t = setTimeout(() => void handOffFrom(machine, name, tries + 1).catch((e) => console.error("[pool] hand-off:", e)), 10_000);
+        t.unref?.();
+        offlineWait.set(machine, t);
+      } else if (notYet) {
+        // Still held after two minutes of looking: given up on, said on each thread rather than left to wait without a word.
+        for (const run of pausedOn.get(machine) ?? []) {
+          if ((handedOn.get(machine) ?? []).some((h) => h.sid === run.sid && h.lane === run.lane)) continue;
+          if ((await store.state(run.sid).catch(() => null))?.engines[run.lane]?.online) await waitsFor(run, name, "");
+        }
+      }
+    };
+    /** One Friday line on a thread that couldn't move off a computer gone offline: it waits for that computer. Once per time it goes. */
+    const waitsFor = async (run: { sid: string; lane: string }, name: string, why: string) => {
+      if (why === MOVING) return;
+      if (!(await redis.set(`${o.prefix}local:waits-for:${run.sid}:${run.lane}`, "1", "EX", 3_600, "NX").catch(() => null))) return;
+      await store.append(run.sid, { id: "friday", name: "Friday", kind: "system" }, { type: "chat", text: `${name} went offline and this thread couldn't move to another of your computers${why ? `: ${why.replace(/\.$/, "")}` : ""}. It waits for ${name} to come back.` }, { lane: run.lane }).catch(() => undefined);
     };
     localLinks.onGone = (machine) =>
       void (async () => {
@@ -15590,12 +15939,28 @@ export async function createApp(o: AppOptions) {
         offlineWait.set(machine, t);
       })().catch((e) => console.error("[pool] offline:", e));
     // Back: nothing handed on any more, and each run paused there said resumed; one handed on meanwhile is stopped there.
-    const backOn = async (machine: string) => {
+    /**
+     * Threads moved off this computer while it was away (moveFromSaved): their copies there stopped, first thing, before its lanes come
+     * back, and each thread told once. Its folder there is left as it was: nothing is deleted on that computer.
+     */
+    const stopMoved = async (machine: string) => {
+      // Kept in Redis (thread-moves.ts), so a move made before Friday last started is stopped too.
+      const moved = await threadMoves.from([machine, ...localLinks.formerly(machine)]);
+      const name = localLinks.known(machine) ?? "A computer";
+      for (const m of moved) {
+        await localLinks.call(machine, "stop", { sid: m.sid, lane: m.lane }, 30_000).catch(() => {});
+        await threadMoves.markStopped(m).catch(() => undefined);
+        await noteRemote({ at: Date.now(), machine, name, what: "stopped", sid: m.sid, lane: m.lane, by: "Friday", note: `${name} is back; the thread had moved on` });
+        await store.append(m.sid, { id: "friday", name: "Friday", kind: "system" }, { type: "chat", text: `${name} is back. Its copy of this thread was stopped, since the work carried on elsewhere; its folder there is kept.` }, { lane: m.lane }).catch(() => undefined);
+      }
+      return new Set(moved.map((m) => `${m.sid}|${m.lane}`));
+    };
+    const backOn = async (machine: string, moved = new Set<string>()) => {
       clearTimeout(offlineWait.get(machine));
       offlineWait.delete(machine);
       const name = localLinks.known(machine) ?? "A computer";
       for (const h of handedOn.get(machine) ?? []) await localLinks.call(machine, "stop", { sid: h.sid, lane: h.lane }, 30_000).catch(() => {});
-      const handed = new Set((handedOn.get(machine) ?? []).map((h) => `${h.sid}|${h.lane}`));
+      const handed = new Set([...(handedOn.get(machine) ?? []).map((h) => `${h.sid}|${h.lane}`), ...moved]);
       handedOn.delete(machine);
       const back = (pausedOn.get(machine) ?? []).filter((r) => !handed.has(`${r.sid}|${r.lane}`));
       for (const r of back) await noteRemote({ at: Date.now(), machine, name, what: "resumed", sid: r.sid, lane: r.lane, ...(r.tool ? { tool: r.tool } : {}), by: "Friday", note: `${name} is back` });
@@ -15623,6 +15988,12 @@ export async function createApp(o: AppOptions) {
     localLinks.onLinked = (machine) =>
       void (async () => {
         if (teammates) ownWay = new Set(await teammates.sessions());
+        await redis.del(...[...(pausedOn.get(machine) ?? [])].map((r) => `${o.prefix}local:waits-for:${r.sid}:${r.lane}`), `${o.prefix}local:waits-for:none`).catch(() => 0);
+        // A thread being moved now (by hand, or off this very computer) is let finish first: whether it moved decides whether its
+        // copy here is stopped or comes back (thread-moves.ts lock), so it never runs in both places.
+        if (!(await threadMoves.settled().catch(() => true))) console.error("[pool] a thread's move is taking long; bringing this computer's lanes back anyway");
+        // Threads that moved on while it was away: their copies there stopped before anything comes back, so none runs twice.
+        const moved = await stopMoved(machine).catch((e) => (console.error("[pool] stopping moved threads:", e), new Set<string>()));
         await reattachAll(me, {
           mine: async (uid, n) => (await store.mine(uid, n)).filter((x) => !ownWay.has(x.sid)),
           state: (sid) => store.state(sid).catch(() => null),
@@ -15635,7 +16006,7 @@ export async function createApp(o: AppOptions) {
           log: (l) => console.log(`[computers] ${l}`),
         }).catch((e) => console.error("[computers] bringing coding tools back:", e));
         // After its lanes came back: one handed on while it was away is stopped there again.
-        await backOn(machine).catch((e) => console.error("[pool] back:", e));
+        await backOn(machine, moved).catch((e) => console.error("[pool] back:", e));
         if (!teammates) return;
         const team = await teammates.team();
         if (!team) return;

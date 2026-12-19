@@ -41,6 +41,9 @@ html.dark .dkc { box-shadow: var(--aui-shadow-card, 0 0 0 1px var(--border-stron
 /* A clash's side or a held message's answer refused ("already settled"): said under the rows (DecisionDock.tsx AskRows). */
 .dkc-err { padding-top: 6px; color: var(--red); }
 .dkc-rows { display: grid; min-width: 0; }
+/* Rows are buttons, not text: a drag or a triple click across them selected them, and the selection's flat gray ran edge to edge
+   over two rows like a stuck highlight (Arun, 2026-12-18). The question and the agent's pick above them stay selectable. */
+.dkc-opt, .dkc-own > .dkc-key, .dkd-head, .dkd-line { -webkit-user-select: none; user-select: none; }
 .dkc-opt { display: flex; align-items: flex-start; gap: 10px; min-width: 0; min-height: 36px; padding: 7px 8px 7px 6px; border: 0; border-radius: var(--r-md); background: none; color: var(--ink); font: 500 13px/20px var(--font); text-align: left; cursor: pointer; transition: background-color .12s; }
 .dkc-opt:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; background: var(--hover); }
 .dkc-key { display: grid; flex: none; place-items: center; width: 22px; height: 22px; border-radius: var(--r-sm); background: var(--hover); color: var(--ink-3); font: 500 12px/16px var(--font); font-variant-numeric: tabular-nums; transition: background-color .12s, box-shadow .12s; }

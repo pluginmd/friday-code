@@ -233,3 +233,10 @@ html .sb-panel-inner .sb-scroll .sb-kids > .dass-row.sb-row, html .sb-panel-inne
 /* Captains' rules, back with the Captains page (2026-12-15): the 12-12 CSS sweep dropped them while Captains were gone. */
 .sb-tray.sb-card .sb-cap-add { right: 34px; }
 .menu .sb-where-at { margin-left: auto; padding-left: 10px; color: var(--faint); font-size: 12px; font-weight: 400; }
+/* A project's threads on your other computers, counted once on its card (ProjectFacts); each row names its own computer. */
+.sb-card-away { display: inline-flex; align-items: center; gap: 4px; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.sb-card-away + .sb-card-fact, .sb-card-fact + .sb-card-away { margin-left: 10px; }
+/* A linked row's title comes first (Arun, 2026-12-18: "Change…" beside "ArunsMac…"): on these one-line rows the computer is its mark
+   alone, the same width on every row so they line up, its name on hover; the project card says "2 on ArunsMacStudio". */
+html .sb-panel-inner .sb-scroll .sb-row .sb-on-machine { flex: none; width: 20px; padding: 0; justify-content: center; }
+html .sb-panel-inner .sb-scroll .sb-row .sb-on-machine-name { display: none; }

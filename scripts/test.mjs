@@ -90,7 +90,9 @@ if (!standIn.length && !env.REDIS_URL && !(await answers(6379))) {
 const perTest = Number(process.versions.node.split(".")[0]) >= 24 ? 180_000 : 600_000;
 // No more files at once than cores, between two and six: on the three-core public Mac CI six at a time left Fridays started in a
 // process of their own more than 90 s from answering, and their tests failed only from the load (2026-12-16).
-const atOnce = Math.min(6, Math.max(2, availableParallelism()));
+// FRIDAY_TEST_AT_ONCE sets it on a computer already busy with something else: the release export ran six at once beside other work and
+// about fifty tests that start Friday timed out, each passing alone (2026-12-18).
+const atOnce = Number(process.env.FRIDAY_TEST_AT_ONCE) || Math.min(6, Math.max(2, availableParallelism()));
 const code = await runGroup(
   [tsx, "--import", "./test/css.mjs", ...standIn, "--test", "--test-force-exit", `--test-timeout=${perTest}`, `--test-concurrency=${atOnce}`, "--test-reporter=spec", "--test-reporter-destination=stdout", "--test-reporter=./test/file-times.mjs", `--test-reporter-destination=${timesOut}`, ...files],
   { env, minutes: Number(process.env.FRIDAY_TEST_RUN_MIN) || 25, label: "npm test (FRIDAY_TEST_RUN_MIN)" },

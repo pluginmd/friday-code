@@ -38,6 +38,7 @@ const KEYS = {
   accent: "mpa.accent",
   contrast: "mpa.contrast",
   glass: "mpa.glass",
+  oneStepPr: "mpa.oneStepPr",
 } as const;
 
 /** What an import may write: these keys and nothing else, whatever the file says. */
@@ -159,6 +160,13 @@ export const chooseChime = (on: boolean) => write(KEYS.chime, on ? null : "0");
 /** A softer sound when an agent finishes somewhere you aren't looking (chime.ts doneChime); on unless turned off. */
 export const doneChimeOn = () => read(KEYS.doneChime) !== "0";
 export const chooseDoneChime = (on: boolean) => write(KEYS.doneChime, on ? null : "0");
+/** "Commit and open PR" under a finished turn with changes (GitFlow.tsx FinishBar); off unless turned on. ONE_STEP_PR says it changed. */
+export const ONE_STEP_PR = "friday:one-step-pr";
+export const oneStepPrOn = () => read(KEYS.oneStepPr) === "1";
+export function chooseOneStepPr(on: boolean): void {
+  write(KEYS.oneStepPr, on ? "1" : null);
+  dispatchEvent(new Event(ONE_STEP_PR));
+}
 
 /** Put the saved choices on the page. Called at boot and after every change. */
 export function applyPrefs(): void {
@@ -243,7 +251,7 @@ export function importPrefs(text: string): number {
 /** Back to how it looked on first launch. Leaves recent folders and the account alone. */
 export function resetPrefs(): void {
   // All of it, as its note says: the sound, the colour theme and the fonts too, which it used to leave behind (2026-10-27 audit).
-  for (const k of [KEYS.theme, KEYS.textSize, KEYS.reduceMotion, KEYS.notify, KEYS.chime, KEYS.doneChime, KEYS.layout, KEYS.sessionLayout, KEYS.accent, KEYS.contrast]) write(k, null);
+  for (const k of [KEYS.theme, KEYS.textSize, KEYS.reduceMotion, KEYS.notify, KEYS.chime, KEYS.doneChime, KEYS.layout, KEYS.sessionLayout, KEYS.accent, KEYS.contrast, KEYS.oneStepPr]) write(k, null);
   applyTheme(null);
   applyFonts({});
   applyPrefs();

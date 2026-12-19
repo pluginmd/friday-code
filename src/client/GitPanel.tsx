@@ -6,6 +6,7 @@ import { MAIN_LANE, type DiffFile, type Member } from "../types.js";
 import { BranchButton } from "./Branches.js";
 import { DiffView } from "./DiffView.js";
 import { hunksOf } from "./git-hunks.js";
+import { repoLabel } from "./repo-label.js";
 import { act, DEFAULT_BRANCH, readRepo, refreshRepo, useFlowDir, useRepo, type Where } from "./git-flow.js";
 import { Icon } from "./icons.js";
 import { patchLines } from "./patchLines.js";
@@ -56,7 +57,8 @@ export function GitPanel({ state, sid, invite, send, me, lane }: { state: Sessio
   const patchesRef = useRef(patches);
   patchesRef.current = patches;
   // The folders the agent also works in (multi-repo): the latest change set names them; the panel reads and acts in the one picked.
-  const others = [...new Set((state.diffs[laneId]?.files ?? []).map((f) => f.repo).filter((r): r is string => !!r))];
+  // Every one it works in, changed or not, so a clean repo can still be picked to pull, branch or look back over (2026-12-17).
+  const others = [...new Set([...(state.engines[laneId]?.dirs ?? []), ...(state.diffs[laneId]?.files ?? []).map((f) => f.repo).filter((r): r is string => !!r)])];
   // The folder picked is shared with the commit box (git-flow.ts), so a commit goes where the panel is looking.
   const [dir, setDir] = useFlowDir(sid, laneId);
   // Asked for by a repository's Commit just before this panel was first drawn (the Git view is drawn when first shown).
@@ -303,7 +305,7 @@ export function GitPanel({ state, sid, invite, send, me, lane }: { state: Sessio
         <div className="gx-branch">
           {others.length > 0 && (
             <label className="gitp-dir" title="Which folder: the agent's own, or one it also works in">
-              <Picker value={dir} label="Which folder" onChange={setDir} options={[{ value: "", label: (engine?.cwd ?? "This folder").split(/[\\/]/).filter(Boolean).pop() ?? "This folder" }, ...others.map((d) => ({ value: d, label: d.split(/[\\/]/).filter(Boolean).pop() ?? d, sub: d }))]} />
+              <Picker value={dir} label="Which folder" onChange={setDir} options={[{ value: "", label: engine?.cwd ? repoLabel(engine.home || engine.copyOf || engine.cwd) : "This folder" }, ...others.map((d) => ({ value: d, label: repoLabel(d) }))]} />
             </label>
           )}
           <BranchButton sid={sid} invite={invite} send={send} lane={laneId} branch={branch} idle={state.run.status !== "running"} />

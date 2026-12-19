@@ -229,7 +229,7 @@ export function TailnetSection({ onAdded }: { onAdded?: () => void }) {
 
 type Slots = { cap: number; set: boolean; used: number; reserved: number; free: number };
 type PoolView = {
-  settings: { spread: boolean; reserve: number; offline: "wait" | "handoff"; handoffAfterMin: number };
+  settings: { spread: boolean; linked: boolean; reserve: number; offline: "wait" | "handoff"; handoffAfterMin: number };
   machines: { id: string; name: string; here: boolean; connected: boolean; policy: { allow: boolean; cap?: number }; slots: Slots; tools: string[]; cpus?: number; memGb?: number; repos?: number }[];
   runs: { at: number; machine: string; name: string; what: string; tool?: string; by: string; note?: string }[];
 };
@@ -254,11 +254,15 @@ export function PoolSection() {
       <SetRow label="Spread agent work across your computers" setting="agent-pool" help="A Captain's parts and a hub's tasks start on whichever computer has room, in its own clone of the repo on your branch. What you start yourself stays where you start it." sub={others.length ? undefined : "No other computers yet"}>
         <Switch checked={p.settings.spread} onCheckedChange={(on) => save({ spread: on })} aria-label="Spread agent work across your computers" />
       </SetRow>
-      <SetRow label="When a computer goes offline" setting="pool-offline" help="Its runs pause and carry on when it's back. Or hand them to another computer after a wait, with what was done so far.">
+      {/* Orchestration across computers (2026-12-18): a split's linked threads go where there's room, on by default. */}
+      <SetRow label="Spread linked threads over your computers" setting="pool-linked" help="When a task splits, each linked thread starts on whichever computer has room, and its work comes back here when it's done." sub={others.length ? undefined : "No other computers yet"}>
+        <Switch checked={p.settings.spread || p.settings.linked} disabled={p.settings.spread} onCheckedChange={(on) => save({ linked: on })} aria-label="Spread linked threads over your computers" />
+      </SetRow>
+      <SetRow label="When a computer goes offline" setting="pool-offline" help="Its runs move to another computer after a wait, from their last turn end. Or they pause and carry on when it's back.">
         <Choice
           label="When a computer goes offline"
           value={p.settings.offline === "wait" ? "wait" : String(p.settings.handoffAfterMin)}
-          options={[["wait", "Wait for it"], ["10", "Hand on after 10 min"], ["30", "After 30 min"]]}
+          options={[["10", "Hand on after 10 min"], ["30", "After 30 min"], ["wait", "Wait for it"]]}
           onChange={(v) => save(v === "wait" ? { offline: "wait" } : { offline: "handoff", handoffAfterMin: Number(v) })}
         />
       </SetRow>

@@ -209,7 +209,7 @@ export interface Detected {
  * Actions a repo already has the means for, from its package.json scripts, Makefile targets and justfile recipes: the first file's
  * checklist. Nothing is run to find them; the files are only read. The package manager is the one its lock file names.
  */
-export function detectActions(raw: { pkg?: string | null; makefile?: string; justfile?: string; files?: string[] }): Detected[] {
+export function detectActions(raw: { pkg?: string | null; makefile?: string; justfile?: string; files?: string[]; run?: { from: string; commands: string[] } }): Detected[] {
   const out: Detected[] = [];
   const used = new Set<string>();
   const add = (from: string, name: string, command: string, when: ActionWhen = "always") => {
@@ -218,6 +218,12 @@ export function detectActions(raw: { pkg?: string | null; makefile?: string; jus
     used.add(id);
     out.push({ from, action: { id, name: title(name), command, icon: iconFor(name), when, scope: "worktree" } });
   };
+  // Another tool's Run (Paradev's `run` list, other-setup.ts): the first action, its commands one after another.
+  const theirs = (raw.run?.commands ?? []).filter((c) => c && !/[\r\n]/.test(c));
+  if (theirs.length && theirs.join(" && ").length <= MAX_COMMAND) {
+    used.add("run");
+    out.push({ from: raw.run!.from, action: { id: "run", name: "Run", command: theirs.join(" && "), icon: "play", when: "always", scope: "worktree" } });
+  }
   const files = new Set((raw.files ?? []).map((f) => f.toLowerCase()));
   let scripts: Record<string, unknown> = {};
   try {

@@ -17,7 +17,7 @@ import { clock, closingSaid, keepAlive } from "../heartbeat.js";
 import { UNGUARDED_IN_AUTO, TOOL_MODES, CLI_ID, ENGINE_MODELS, ENGINE_NAMES, ENGINE_TOOLS, isEngineEffort, MODEL_DEFAULT_PICK, modeRefusal, type Attachment, type EngineMode, type EngineTool, type ToolCommand, type DiffFile } from "../types.js";
 import { ADAPTERS, DECIDE_YOURSELF, PLAN_REFUSES, askedItem, childEnv, claudeMcpServers, claudePictures, imageType, codexExec, findBin, forgetLoginStatus, launcher, loginStatusCached, loginStatusQuick, tooLongForArgv, withDirs, type Adapter, type AdapterOut, type Launch, type TurnSpec } from "./adapters.js";
 import { folderVars } from "./environment.js";
-import { applyCopy, baseAfterCommit, checkpoint, diffSince, diffTrees, dropShadow, reposInside, fetchBranch, repoInfo, sameTree, sessionBase, setSessionBase, shadowSnapshot, switchBranch, trackBranch, warmSnapshot, type RepoInfo, type Shadow } from "./git.js";
+import { applyCopy, baseAfterCommit, checkpoint, checkpointCompanions, restoreCompanions, diffSince, diffTrees, dropShadow, reposInside, fetchBranch, repoInfo, sameTree, sessionBase, setSessionBase, shadowSnapshot, switchBranch, trackBranch, warmSnapshot, type RepoInfo, type Shadow } from "./git.js";
 import { hasCliTranscript, readCliTranscript } from "./imports.js";
 import { isTerminalTool, shellLine, terminalArgs } from "./terminal-line.js";
 import { dialOptions, getBytes } from "./dial.js";
@@ -28,7 +28,7 @@ import { accountEnv, DEFAULT_ACCOUNT, getAccount, hasAccounts, isOut, listAccoun
 import { usesApiKey } from "./api-key.js";
 import { limitHit, policyFlagged } from "../limit-reset.js";
 import { shellName } from "./background.js";
-import { Prespawn, spawnCli, stillRunning, WarmAcp, WarmClaude, type AcpHow, type CliProcess } from "./spawn-cli.js";
+import { acpAnswerMs, Prespawn, spawnCli, stillRunning, WarmAcp, WarmClaude, type AcpHow, type CliProcess } from "./spawn-cli.js";
 import { CODEX_BUILTINS, expandCommand, skillCommands, toolCommandsIn } from "./tool-commands.js";
 import { skillsNote } from "./shared-skills.js";
 import { repoRulesFor } from "./repo-rules.js";
@@ -476,6 +476,14 @@ export const QUIT_AT_START_MS = 2000;
 export function quitAtStart(label: string, exit: { code: number | null; signal: NodeJS.Signals | null }, output: string): string {
   const last = output.trim().split("\n").map((l) => l.trimEnd()).filter(Boolean).slice(-4).join("\n");
   return `${label} quit as it started (${exit.signal ? `signal ${exit.signal}` : `exit code ${exit.code}`}).${last ? ` Its last words:\n${last}` : ""}`;
+}
+/**
+ * Said of a tool that started but never answered Friday: what Friday ran, so it can be tried by hand, and its last lines. A tool
+ * that sits like this (Copilot on an Intel Mac, 2026-12-17) showed Thinking for good, through the restarts meant for a stall.
+ */
+export function neverAnswered(label: string, ms: number, command: string, output: string): string {
+  const last = output.trim().split("\n").map((l) => l.trimEnd()).filter(Boolean).slice(-4).join("\n");
+  return `${label} started but didn't answer Friday within ${Math.round(ms / 1000)} seconds, so the turn was ended. Friday ran:\n${command}${last ? `\nIts last words:\n${last}` : ""}\nRun that in a terminal to see what it waits on.`;
 }
 /**
  * Held awake by the server between turns (holdAwake): its keeper away, or a room of theirs running on its own, so the computer
@@ -1781,7 +1789,9 @@ export class Runner {
     // The other repositories it works in (--add-dir) go onto the session's branch too, so its work in each lands on one branch with
     // one name, to commit and open a pull request from in each (Arun, 2026-11-30, mock 3 in Friday Work HQ/product/designs/
     // 2026-11-30-sessions-plus). As with its own folder, never one somebody has uncommitted work in: that one is worked in as it is.
-    if (o.branch && !o.reattach) await this.dirsOntoBranch(o.branch);
+    // Not for a lane in a copy of its own: its other repos are copies on its branch already (dir-copies.ts), and one that couldn't
+    // be copied is somebody's checkout, left where it stands.
+    if (o.branch && !o.reattach && !o.copyOf) await this.dirsOntoBranch(o.branch);
     // A folder that is not a repository gets one of its own, in the temp
     // directory, so its changes can be shown like anybody else's.
     // Taken behind the session opening, not in front of it: a big folder used
@@ -1848,6 +1858,9 @@ export class Runner {
   setDirs(dirs: string[]): void {
     this.opts.dirs = dirs;
     this.send({ kind: "dirs", dirs: dirs.slice(0, 8) });
+    // A repo added has a copy of its own now, with a setup to run or ask for.
+    const ws = this.opts.workspace ? (workspaceAt(this.opts.workspace.path) ?? this.opts.workspace) : null;
+    if (ws && !this.stopped) this.watchWorkspace(ws);
   }
 
   /**
@@ -1904,24 +1917,40 @@ export class Runner {
   private wsTimer: ReturnType<typeof setTimeout> | null = null;
   private wsNext: WorkspaceInfo | null = null;
 
+  /**
+   * The thread's workspace and its other repos' (dir-copies.ts makes each through makeWorkspace): each one's setup run here once
+   * allowed, and every change sent as one record, the main copy's with the others under `repos`, named by repo.
+   */
   private watchWorkspace(ws: WorkspaceInfo): void {
     this.unwatchWorkspace?.();
-    this.unwatchWorkspace = onWorkspace(ws.path, (next) => {
-      this.wsNext = next;
+    const main = ws.path;
+    const others = () => [...new Set((this.opts.dirs ?? []).map((d) => workspaceAt(d)).filter((w): w is WorkspaceInfo & { log?: string[] } => !!w && w.path !== main && w.state !== "gone").map((w) => w.path))];
+    const extra = others();
+    const tell = (next: WorkspaceInfo | null) => {
+      this.wsNext = next ?? workspaceAt(main) ?? this.wsNext;
       if (this.wsTimer) return;
       this.wsTimer = setTimeout(() => {
         this.wsTimer = null;
         const w = this.wsNext;
         this.wsNext = null;
-        if (w) this.send({ kind: "workspace", workspace: { ...w, log: undefined } });
+        if (!w) return;
+        const repos = others().map((p) => workspaceAt(p)).filter((r): r is WorkspaceInfo & { log?: string[] } => !!r).map(({ log: _, repos: __, ...r }) => ({ ...r, ...(r.setup ? { setup: { ...r.setup, log: r.setup.log?.slice(-20) } } : {}) }));
+        this.send({ kind: "workspace", workspace: { ...w, log: undefined, ...(repos.length ? { repos } : {}) } });
       }, 400);
       this.wsTimer.unref?.();
-    });
-    const now = workspaceAt(ws.path) ?? ws;
-    if (now.setup?.state === "running") {
-      const run = runSetup(now.path, this.opts.session).catch((e: Error) => this.log(`workspace setup: ${e.message}`));
-      if (now.setup.wait) this.setupHeld = run;
+    };
+    const offs = [onWorkspace(main, (next) => tell(next)), ...extra.map((p) => onWorkspace(p, () => tell(null)))];
+    this.unwatchWorkspace = () => offs.forEach((f) => f());
+    const held: Promise<unknown>[] = [];
+    for (const p of [main, ...extra]) {
+      const now = workspaceAt(p) ?? (p === main ? ws : null);
+      if (now?.setup?.state !== "running") continue;
+      const run = runSetup(now.path, this.opts.session).catch((e: Error) => this.log(`workspace setup${p === main ? "" : ` (${path.basename(p)})`}: ${e.message}`));
+      if (now.setup.wait) held.push(run);
     }
+    if (held.length) this.setupHeld = Promise.all(held);
+    // Its other repos' records said at once, so the thread shows each one's setup from the start.
+    if (extra.length) tell(workspaceAt(main) ?? ws);
   }
 
   private send(m: unknown): void {
@@ -2053,8 +2082,19 @@ export class Runner {
       // folder isn't held behind it.
       const reading = READ_ONLY.has(m.op) || m.op === "diff" || m.op === "checkpoint";
       // One of the folders the agent also works in (--add-dir), by exact path; anything else is this folder.
-      const root = typeof m.dir === "string" && (this.opts.dirs ?? []).includes(m.dir) ? m.dir : this.opts.cwd;
-      const read = (reading ? Promise.resolve() : this.shadowReady.then(() => this.ensureBase())).then(() => readRepo(root, { ...m, mode: this.mode }));
+      // A repository inside its folder (reposInside: a folder of several repos) is one too, by its own path. A folder named that is
+      // neither is refused: a Commit pressed for a repo used to land in this folder instead (2026-12-17 multi-repo pass).
+      const named = typeof m.dir === "string" && m.dir ? path.resolve(m.dir) : "";
+      const inHere = !!named && named !== path.resolve(this.opts.cwd) && named.startsWith(path.resolve(this.opts.cwd) + path.sep);
+      if (named && !(this.opts.dirs ?? []).includes(m.dir as string) && !inHere) {
+        this.send({ kind: "repo.result", id: m.id, output: JSON.stringify({ error: `${path.basename(named)} isn't one of the folders this agent works in.` }) });
+        return;
+      }
+      const root = named ? named : this.opts.cwd;
+      const read = (reading ? Promise.resolve() : this.shadowReady.then(() => this.ensureBase()))
+        .then(() => readRepo(root, { ...m, mode: this.mode }))
+        // Its own folder's checkpoint and undo take the other repos it works in with them (checkpointCompanions).
+        .then((output) => (named ? output : this.withCompanions(m, output)));
       void (m.op === "checkpoint" ? this.checkpoint(read) : read)
         .then((output) => {
           this.send({ kind: "repo.result", id: m.id, output });
@@ -2299,6 +2339,14 @@ ${prompt}`;
       this.unrun = carried;
       return this.turn(m, files);
     }
+    // The kept one started but never answered: another started now would sit the same way, so the turn ends here and says why.
+    const silence = !taken && this.opts.tool !== "codex" ? (this.acp?.takeSilence() ?? null) : null;
+    if (silence !== null && !this.stopping) {
+      const error = adapter.explain(neverAnswered(this.label, acpAnswerMs(), shellLine({}, [this.launch.command, ...argv]), silence));
+      this.log(error);
+      this.send({ kind: "turn.end", id: m.id, outcome: "error", error });
+      return;
+    }
     // Stopped while it waited for that: as stopped before it began (see above).
     if (this.stopping) {
       taken?.child.stdin!.end();
@@ -2368,6 +2416,19 @@ ${prompt}`;
     /** Its process tree's CPU seconds at the last quiet note, while it has said nothing since. */
     let cpuMark: number | null = null;
     let hung = false;
+    /** A tool over ACP started for this turn that never answered (see neverAnswered): ended, not restarted. */
+    let silent = false;
+    let answered = !!taken;
+    const answerBy =
+      !taken && this.acp && this.opts.tool !== "codex"
+        ? setTimeout(() => {
+            if (answered || child.exitCode !== null || child.signalCode !== null) return;
+            silent = true;
+            this.log(`${this.label} didn't answer within ${acpAnswerMs()}ms of starting; ending it`);
+            child.kill("SIGTERM");
+            setTimeout(() => child.exitCode === null && child.signalCode === null && child.kill("SIGKILL"), 5000).unref?.();
+          }, acpAnswerMs())
+        : undefined;
     /** Nothing from the tool yet this turn, and its tree's CPU seconds as the turn began: see neverStarted. */
     let spoke = false;
     let startCpu: number | null = null;
@@ -2421,6 +2482,7 @@ ${prompt}`;
     const lines = createInterface({ input: child.stdout! });
     lines.on("line", (line) => {
       heard.heard();
+      answered = true;
       const outs = parse(line);
       // Only the tool getting on with the turn counts as it having spoken: a word, a thought, a step, or a notice of its turn.
       // A reply to the request that handed it the turn, or which conversation it is in, isn't: Codex answered a turn that way
@@ -2450,6 +2512,7 @@ ${prompt}`;
     clearTimeout(grace);
     clearTimeout(quiet);
     clearTimeout(firstWord);
+    clearTimeout(answerBy);
     clearTimeout(held);
     lines.close();
     child.stdout?.destroy();
@@ -2465,7 +2528,11 @@ ${prompt}`;
     let outcome: "done" | "stopped" | "error" = "done";
     let error: string | undefined;
     if (this.stopping) outcome = "stopped";
-    else if (hung && (this.unstuck.get(m.id) ?? 0) < HANG_RESTARTS) {
+    else if (silent) {
+      outcome = "error";
+      error = adapter.explain(neverAnswered(this.label, acpAnswerMs(), shellLine({}, [this.launch.command, ...argv]), stderr));
+      this.acp?.reset();
+    } else if (hung && (this.unstuck.get(m.id) ?? 0) < HANG_RESTARTS) {
       // Hung (hung.ts): the same turn goes again on the same tool, on its own conversation, so it carries on where it stopped.
       // A stall is fixed where it happened: a tool whose model call never came back usually answers a fresh start, and one
       // retry wasn't always enough. The room is told why it went quiet, rather than reading "Thinking…" until somebody notices.
@@ -2987,13 +3054,38 @@ ${prompt}`;
   }
 
   /**
+   * A checkpoint of its own folder taken with one of each other repository it works in (EngineInfo.dirs), and an undo of it that
+   * puts those back too: a thread in web and api undid web and left api as the run left it. A repository that couldn't be put
+   * back is named in the undo's answer (`missed`), so the person hears which.
+   */
+  private async withCompanions(m: { op: string; query?: string; ref?: string; until?: string }, output: string): Promise<string> {
+    const dirs = this.opts.dirs ?? [];
+    if (!dirs.length) return output;
+    if (m.op === "checkpoint") {
+      if (/^[0-9a-f]{40}$/.test(output)) await checkpointCompanions(this.opts.cwd, output, dirs, m.query ?? "run").catch((e: Error) => this.log(`couldn't checkpoint the other repos: ${e.message}`));
+      return output;
+    }
+    if (m.op !== "restore" || !m.ref) return output;
+    let done: { undo?: string; after?: string | null; restored?: number; removed?: number } | null = null;
+    try {
+      done = JSON.parse(output);
+    } catch {
+      return output;
+    }
+    if (!done?.undo) return output;
+    const more = await restoreCompanions(this.opts.cwd, m.ref, m.until, done.undo, done.after ?? null).catch(() => null);
+    if (!more) return output;
+    return JSON.stringify({ ...done, restored: (done.restored ?? 0) + more.restored, removed: (done.removed ?? 0) + more.removed, ...(more.repos ? { repos: more.repos } : {}), ...(more.missed.length ? { missed: more.missed } : {}) });
+  }
+
+  /**
    * The run's checkpoint, taken here as its first turn is handed to the tool rather than asked for by the session before it
    * sent the turn (a round trip and several gits, 0.3 to 1.5s on Windows). Said as soon as it is taken, so ahead of anything
    * the tool does: the session logs it as the run's. In this machine's own mode, as the session's asking was, whatever the
    * turn is capped to; plan mode and a folder outside git answer with no id, and that run has no undo.
    */
   private async turnCheckpoint(id: string, late?: { over: boolean }): Promise<void> {
-    const sha = await this.checkpoint(readRepo(this.opts.cwd, { op: "checkpoint", query: "run", mode: this.opts.mode ?? "full" })).catch(() => "");
+    const sha = await this.checkpoint(readRepo(this.opts.cwd, { op: "checkpoint", query: "run", mode: this.opts.mode ?? "full" }).then((out) => this.withCompanions({ op: "checkpoint", query: "run" }, out))).catch(() => "");
     // Taken after the tool was started (see turn): it may hold the tool's first edits, so it is no undo point for this run.
     if (late?.over) return;
     if (/^[0-9a-f]{40}$/.test(sha)) {

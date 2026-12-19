@@ -319,7 +319,9 @@ for (const edition of ["hosted", "local"] as const) {
     // above), drawn by the sidebar row and the working line in a live session's first frame. Hosted already stood at 1048.5 before it.
     // To 1051 the same evening (1050.1 hosted, +0.6): the sidebar's computer line above, and the chat's picture frame drawing a
     // screenshot that was already loaded (ChatPictures.tsx) instead of an empty tile.
-    const SESSION = 1051;
+    // To 1052 on Dec 18 2026 (1051.2 local, 1051.0 hosted, +0.2): Running on the rail, its route and its ⌘K line (orchestration across
+    // computers); the page itself (WorkView.tsx) loads when it opens.
+    const SESSION = 1052;
     assert.ok(session.kb < SESSION, `A session link downloads ${session.kb.toFixed(1)} KB brotli before it can draw, ${(session.kb - SESSION).toFixed(1)} KB over its ${SESSION} KB budget: something now loads with the session screen that could wait for the card or panel that shows it. Its biggest modules as built: ${session.biggest}.`);
   });
 }

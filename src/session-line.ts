@@ -3,6 +3,7 @@ import { fmtTokens, laneLabel, latestPlan } from "./left-off.js";
 import { commandFailed } from "./receipt.js";
 import { questionsTo, requestsTo, runOf, type SessionState } from "./session/projection.js";
 import { MAIN_LANE, type SessionEvent } from "./types.js";
+import { clip } from "./clip-text.js";
 
 /**
  * The session in one line, and the places in it worth jumping to.
@@ -12,14 +13,6 @@ import { MAIN_LANE, type SessionEvent } from "./types.js";
  * the fast way back to any of them after an hour of scrolling.
  */
 
-// Cut by what a reader sees as one character, never inside an emoji: "newsletter \ud83d…" was half of one (QA, 2026-10-28; Arun:
-// "TEST EVERYTHING… EVERY INTERACTION, EVERY VISUAL").
-const graphemes = (t: string): string[] => (typeof Intl !== "undefined" && "Segmenter" in Intl ? Array.from(new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(t), (g) => g.segment) : Array.from(t));
-const clip = (s: string, n: number) => {
-  const t = s.replace(/\s+/g, " ").trim();
-  const g = graphemes(t);
-  return g.length > n ? `${g.slice(0, n - 1).join("")}…` : t;
-};
 const lower = (s: string) => (s ? s[0]!.toLowerCase() + s.slice(1) : s);
 const ago = (ms: number) => {
   const m = Math.round(ms / 60_000);

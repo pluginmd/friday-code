@@ -12,6 +12,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
 
 /*
  * Dropdown Menu – a single self-contained file, clean style.
@@ -188,7 +189,8 @@ export function DropdownMenu({
   useEffect(() => {
     if (!open) return;
     const down = (e: PointerEvent) => {
-      if (!anchor.current?.contains(e.target as Node)) close(false);
+      const t = e.target as Node;
+      if (!anchor.current?.contains(t) && !panel.current?.contains(t)) close(false);
     };
     document.addEventListener("pointerdown", down, true);
     return () => document.removeEventListener("pointerdown", down, true);
@@ -217,7 +219,7 @@ export function DropdownMenu({
   // box) leaves it open: the menu someone had just opened went again by itself (Arun, 2026-12-16); a press elsewhere still closes it.
   const onBlur = (e: ReactFocusEvent<HTMLSpanElement>) => {
     const to = e.relatedTarget as Node | null;
-    if (!open || !to || anchor.current?.contains(to)) return;
+    if (!open || !to || anchor.current?.contains(to) || panel.current?.contains(to)) return;
     if (performance.now() - acted.current > 400) return;
     close(false);
   };
@@ -237,7 +239,12 @@ export function DropdownMenu({
         {css}
       </style>
       {trigger({ open, toggle, triggerProps })}
-      {open && (
+      {/* Under <body>, not beside the trigger: inside a size container (container-type, as the chat pane and the box are) Chrome
+          restarts a top-layer panel's CSS animations each time the container is measured again, so a working agent's ticking clocks
+          replayed the menu's fade-in a few times a second, the Mode menu "flickering open and close" (Arun, 2026-12-18). React
+          still treats it as a child: its key and focus events reach the trigger's handlers below. */}
+      {open &&
+        createPortal(
         <div ref={panel} className={["ui-dmc__panel", menuClassName].filter(Boolean).join(" ")} popover="manual" data-side={side} data-align={align} style={width != null ? { width, maxWidth: "calc(100vw - 16px)" } : undefined}>
           {header}
           {title && (
@@ -254,8 +261,9 @@ export function DropdownMenu({
             onPick={() => close(true)}
             onClose={close}
           />
-        </div>
-      )}
+        </div>,
+          document.body,
+        )}
     </span>
   );
 }
@@ -696,8 +704,9 @@ function CheckIcon() {
 /* ---------- Styles ---------- */
 
 const css = /* css */ `
-/* Colors and motion as variables – override them on .ui-dmc (see Theming in the docs) */
-.ui-dmc {
+/* Colors and motion as variables – override them on .ui-dmc (see Theming in the docs). The panel carries them too: it is drawn under
+   <body>, outside the .ui-dmc beside its trigger. */
+.ui-dmc, .ui-dmc__panel {
   --ui-dmc-surface: var(--aui-overlay, var(--aui-surface, #ffffff));
   --ui-dmc-ink: var(--aui-ink, rgba(0, 0, 0, 0.88));
   --ui-dmc-text: var(--aui-muted, rgba(0, 0, 0, 0.61));
@@ -712,7 +721,8 @@ const css = /* css */ `
   --ui-dmc-ease: var(--aui-ease, cubic-bezier(0.22, 1, 0.36, 1));
   --ui-dmc-radius: calc(var(--aui-radius-lg, 10px) + 2px);
   --ui-dmc-row-radius: calc(var(--aui-radius-sm, 5px) + 3px);
-
+}
+.ui-dmc {
   position: relative;
   display: inline-flex;
   min-width: 0;
@@ -852,7 +862,7 @@ const css = /* css */ `
 }
 
 /* Dark mode: follows a .dark class or data-theme="dark" on any ancestor, e.g. <html> */
-:where(.dark, [data-theme="dark"]) .ui-dmc {
+:where(.dark, [data-theme="dark"]) :is(.ui-dmc, .ui-dmc__panel) {
   --ui-dmc-surface: var(--aui-overlay, var(--aui-surface, #1b1b1e));
   --ui-dmc-ink: var(--aui-ink, rgba(255, 255, 255, 0.9));
   --ui-dmc-text: var(--aui-muted, rgba(255, 255, 255, 0.62));

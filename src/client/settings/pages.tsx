@@ -36,6 +36,7 @@ import { CodingToolsSection, GitHubRow, GitLabRow, PermissionsRows, ThisComputer
 import { FreehandRow } from "./freehand-row.js";
 import { BesideRows } from "./beside-row.js";
 import { CoauthorRow } from "./coauthor-row.js";
+import { OneStepPrRow } from "./one-step-row.js";
 import { OwnModelsSection } from "../OwnModels.js";
 import { LocalModelsSection } from "../LocalModels.js";
 import { EditorSettings } from "../ide/VsCodeSettings.js";
@@ -292,6 +293,7 @@ export function GitPage({ identity }: { identity: Identity }) {
       <SetSection id="github" title="GitHub">
         <GitHubRow identity={identity} />
         {isLocal() && <CoauthorRow />}
+        <OneStepPrRow />
       </SetSection>
       {/* Merge requests on gitlab.com or a GitLab of your own, in the same panel as pull requests (forge/gitlab.ts). */}
       <SetSection id="gitlab" title="GitLab">

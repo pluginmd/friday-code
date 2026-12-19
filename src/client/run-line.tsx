@@ -1,4 +1,5 @@
 import { lazy, Suspense, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { headlineOf } from "./thought-headline.js";
 import type { ToolCallStatus } from "@/components/affect/tool-call-card";
 import { stepKind } from "../run-strip.js";
 import { editCounts, testCounts } from "../rich-steps.js";
@@ -250,10 +251,11 @@ export function RunLine({ blocks, live, since, took, waiting = false, writing = 
   }, [starting, exact, since]);
   const startWords = !exact ? LIVE_WORDS.starting : slow ? `Waiting on ${waitingOn || "the model"}` : "Reading your message";
   const between = (exact && lastDone ? goingOver(exactStep(lastDone)) : goingOver(plainNow.words)) || LIVE_WORDS.thinking;
-  const word = waiting ? "Waiting for an answer" : writing ? LIVE_WORDS.writing : drafting ? drafting : running ? (exact ? exactStep(running) : plainNow.words) : subsOut ? `Waiting on ${subsOut === 1 ? "a subagent" : `${subsOut} subagents`}` : exact && thought ? thought : blocks.length || steps.length ? (steps.length && blocks.at(-1)?.kind !== "think" ? between : LIVE_WORDS.thinking) : startWords;
+  const word = waiting ? "Waiting for an answer" : writing ? LIVE_WORDS.writing : drafting ? drafting : running ? (exact ? exactStep(running) : plainNow.words) : subsOut ? `Waiting on ${subsOut === 1 ? "a subagent" : `${subsOut} subagents`}` : exact && thought ? headlineOf(thought) : blocks.length || steps.length ? (steps.length && blocks.at(-1)?.kind !== "think" ? between : LIVE_WORDS.thinking) : startWords;
   // Nothing to open yet (a reply only writing): the line is its words and clock alone.
   const empty = !steps.length && !thinks.length && !asides.length;
-  const full = running && !drafting ? doingOf(running) : word;
+  // The whole thought on hover when the line shows its headline (thought-headline.ts).
+  const full = running && !drafting ? doingOf(running) : exact && thought && word === headlineOf(thought) ? thought.trim() : word;
   const words = useHeldWords(word, live);
   // A failed step is the one worth reading: done, its kind opens first and the step shows what it printed (its error), where a
   // working run opens on the step under way.

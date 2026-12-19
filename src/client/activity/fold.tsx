@@ -1073,23 +1073,8 @@ export const FEED_WINDOW = 100;
 /** How many a session's first draw takes, the rest of the window following at once (see `warm` in Activity). */
 export const FIRST_WINDOW = 4;
 
-/** Scroll the feed to the item that holds this point in the log, and let it flash once. */
-export function jumpTo(seq: number, again = true): void {
-  let best: { el: HTMLElement; seq: number } | null = null;
-  let first = Infinity;
-  for (const el of document.querySelectorAll<HTMLElement>("[data-seq]")) {
-    const n = Number(el.dataset.seq);
-    first = Math.min(first, n);
-    if (n <= seq && (!best || n > best.seq)) best = { el, seq: n };
-  }
-  // Older than the feed shows (FEED_WINDOW): the feed opens back to it, then the jump is made once it is drawn.
-  if (again && seq < first && document.querySelector(".feed-earlier")) {
-    dispatchEvent(new CustomEvent("friday:feed-from", { detail: seq }));
-    requestAnimationFrame(() => requestAnimationFrame(() => jumpTo(seq, false)));
-    return;
-  }
-  if (!best) return;
-  best.el.scrollIntoView({ block: "center", behavior: "smooth" });
-  best.el.classList.add("jump-flash");
-  setTimeout(() => best!.el.classList.remove("jump-flash"), 1400);
+/** Scroll the feed to the item that holds this point in the log, and let it flash once (jump-to-seq.ts). */
+export function jumpTo(seq: number): void {
+  // Loaded on the first jump: nothing draws with it (the session screen's budget, test/client-bundle.test.ts).
+  void import("../jump-to-seq.js").then((m) => m.jumpToSeq(seq));
 }

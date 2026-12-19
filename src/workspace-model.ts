@@ -37,6 +37,8 @@ export interface SetupRun {
   wait?: boolean;
   /** This computer's own setup (Environment) runs after it. */
   personal?: string;
+  /** Read from another tool's file, for a repo with no setup of Friday's own: ".paradev/config.json" (other-setup.ts). */
+  from?: string;
 }
 
 export interface WorkspaceInfo {
@@ -73,6 +75,8 @@ export interface WorkspaceInfo {
    * the result is reviewed and brought together where the conversation is.
    */
   back?: { branch: string; path: string; at: number; commits: number; changed: number };
+  /** A multi-repo thread's other repos' copies, each a record of its own (dir-copies.ts), named by repo. */
+  repos?: WorkspaceInfo[];
   at: number;
 }
 
@@ -91,7 +95,7 @@ const SETUP_STATES: readonly SetupRun["state"][] = ["none", "approval", "running
 const DEPS: readonly DepsWay[] = ["clone", "link", "install", "none"];
 
 /** A record as a runner sent it, kept only if it is whole and its fields are the right shape. */
-export function cleanWorkspace(raw: unknown): WorkspaceInfo | null {
+export function cleanWorkspace(raw: unknown, nested = false): WorkspaceInfo | null {
   if (!raw || typeof raw !== "object") return null;
   const r = raw as Record<string, unknown>;
   const id = str(r.id, 16);
@@ -116,6 +120,7 @@ export function cleanWorkspace(raw: unknown): WorkspaceInfo | null {
           ...(Array.isArray(su.log) ? { log: su.log.filter((l): l is string => typeof l === "string").slice(-LOG_KEPT).map((l) => l.slice(0, 400)) } : {}),
           ...(su.wait === true ? { wait: true } : {}),
           ...(str(su.personal, 400) ? { personal: str(su.personal, 400) } : {}),
+          ...(/^\.[\w-]+\/[\w.-]+\.json$/.test(str(su.from, 80)) ? { from: str(su.from, 80) } : {}),
         }
       : undefined;
   const boxed = r.boxed && typeof r.boxed === "object" ? { network: (r.boxed as { network?: unknown }).network !== false } : undefined;
@@ -140,6 +145,11 @@ export function cleanWorkspace(raw: unknown): WorkspaceInfo | null {
     ...((): { back?: WorkspaceInfo["back"] } => {
       const b = r.back as Record<string, unknown> | undefined;
       return b && str(b.path, 600) && str(b.branch, 120) ? { back: { branch: str(b.branch, 120), path: str(b.path, 600), at: num(b.at) ?? 0, commits: num(b.commits) ?? 0, changed: num(b.changed) ?? 0 } } : {};
+    })(),
+    ...((): { repos?: WorkspaceInfo[] } => {
+      if (!Array.isArray(r.repos) || nested) return {};
+      const repos = r.repos.slice(0, 8).map((x) => cleanWorkspace(x, true)).filter((x): x is WorkspaceInfo => !!x);
+      return repos.length ? { repos } : {};
     })(),
     at: num(r.at) ?? 0,
   };
@@ -239,20 +249,29 @@ export function commandShort(c: string): string {
  */
 export function workspaceLine(ws: WorkspaceInfo | undefined | null, now = Date.now()): { text: string; tone: "live" | "needs" | "failed" | "quiet" } | null {
   if (!ws) return null;
+  const own = oneLine(ws, now);
+  if (!ws.repos?.length || ws.state === "gone") return own;
+  // A multi-repo thread: what most needs saying of any of its repos, named by repo ("Setting up api · pnpm install · 14 s").
+  const rank = { needs: 0, failed: 1, live: 2, quiet: 3 } as const;
+  const all = [own, ...ws.repos.filter((r) => r.state !== "gone").map((r) => oneLine(r, now, r.name))].filter((l): l is NonNullable<typeof l> => !!l);
+  return all.sort((a, b) => rank[a.tone] - rank[b.tone])[0] ?? null;
+}
+
+function oneLine(ws: WorkspaceInfo, now: number, repo?: string): { text: string; tone: "live" | "needs" | "failed" | "quiet" } | null {
   if (ws.state === "gone") return { text: `Worktree removed; ${ws.branch} kept`, tone: "quiet" };
   if (ws.state === "failed") return { text: `Couldn't make the worktree${ws.error ? `: ${ws.error}` : ""}`, tone: "failed" };
   if (ws.state === "making" && ws.step) return { text: `${STEP_WORDS[ws.step.name]} · ${secs(now - ws.step.since)}`, tone: "live" };
   if (ws.state === "making") return { text: "Making the worktree", tone: "live" };
   const s = ws.setup;
   if (!s) return null;
-  if (s.state === "approval") return { text: `This repo wants to run ${s.commands.length} setup command${s.commands.length === 1 ? "" : "s"}`, tone: "needs" };
+  if (s.state === "approval") return { text: `${repo ?? "This repo"} wants to run ${s.commands.length} setup command${s.commands.length === 1 ? "" : "s"}`, tone: "needs" };
   if (s.state === "running") {
     const cmd = s.at !== undefined ? s.commands[s.at] : undefined;
-    return { text: `Setting up${cmd ? ` · ${commandShort(cmd)}` : ""} · ${secs(now - (s.since ?? now))}`, tone: "live" };
+    return { text: `Setting up${repo ? ` ${repo}` : ""}${cmd ? ` · ${commandShort(cmd)}` : ""} · ${secs(now - (s.since ?? now))}`, tone: "live" };
   }
   if (s.state === "failed") {
     const cmd = s.at !== undefined ? s.commands[s.at] : undefined;
-    return { text: `Setup failed${cmd ? ` at "${commandShort(cmd)}"` : ""}${s.exit !== undefined ? ` (exit ${s.exit})` : ""}`, tone: "failed" };
+    return { text: `Setup failed${repo ? ` in ${repo}` : ""}${cmd ? ` at "${commandShort(cmd)}"` : ""}${s.exit !== undefined ? ` (exit ${s.exit})` : ""}`, tone: "failed" };
   }
   return null;
 }
@@ -360,6 +379,11 @@ export function workspaceVars(w: { repo: string; path: string; name: string; bra
     SUPERSET_ROOT_PATH: w.repo,
     SUPERSET_WORKSPACE_PATH: w.path,
     SUPERSET_WORKSPACE_NAME: w.name,
+    PARADEV_ROOT_PATH: w.repo,
+    PARADEV_WORKSPACE_PATH: w.path,
+    PARADEV_WORKSPACE_NAME: w.name,
+    // Cursor's worktrees.json setup copies files from here.
+    ROOT_WORKTREE_PATH: w.repo,
   };
 }
 

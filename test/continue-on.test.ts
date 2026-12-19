@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { cantMove, cloneOn, cloneable, movedName, moveTask } from "../src/continue-on.js";
-import { packWork, sameRemote, unpackWork } from "../src/runner/move.js";
+import { packWork, sameRemote, sameWork, unpackWork } from "../src/runner/move.js";
 import type { MachineFacts } from "../src/placement.js";
 
 const g = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8", env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" } }).trim();
@@ -17,6 +17,9 @@ const g = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, e
 test("work moves between two clones: unpushed commit, changed, new and deleted files, the first folder untouched", async () => {
   const root = mkdtempSync(path.join(tmpdir(), "friday-move-test-"));
   process.env.FRIDAY_WORKTREES = path.join(root, "worktrees");
+  // Workspace records (a move by Friday makes one) kept in this test's own folder, never the person's.
+  process.env.FRIDAY_STATE_DIR = path.join(root, "state");
+  process.env.FRIDAY_WORKSPACES = path.join(root, "state", "workspaces.json");
   try {
     const origin = path.join(root, "origin.git");
     g(root, "init", "-q", "--bare", "-b", "main", origin);
@@ -76,6 +79,23 @@ test("work moves between two clones: unpushed commit, changed, new and deleted f
     assert.match(again.branch, /^feature-moved-[0-9a-f]{4}$/);
     assert.equal(g(again.path, "rev-parse", "HEAD"), headBefore);
 
+    // A turn that left the folder as it was isn't packed again (a save at each turn end, work-save.ts); one that changed it is.
+    assert.ok(packed.tree, "the tree it packed is said");
+    assert.equal(await sameWork(a, { head: packed.head, tree: packed.tree!, branch: packed.branch }), true);
+    assert.equal(await sameWork(a, { head: packed.head, tree: packed.tree!, branch: "other" }), false, "another branch");
+    writeFileSync(path.join(a, "new.txt"), "changed again\n");
+    assert.equal(await sameWork(a, { head: packed.head, tree: packed.tree!, branch: packed.branch }), false, "a file changed");
+    assert.equal(g(a, "status", "--porcelain").includes("new.txt"), true, "looking changed nothing");
+
+    // Moved by Friday (a thread on another computer): a workspace of its own there, on the thread's own branch, which Bring
+    // together finds; a pack that isn't the thread's own (its parent's, sent when it was placed) on a branch named for the thread.
+    const moved = await unpackWork(b, packed, "Claude Code", {});
+    assert.match(moved.branch, /^feature-moved-[0-9a-f]{4}$/, "keeps the thread's branch name, beside it when taken");
+    const { workspaceAt } = await import("../src/runner/workspaces.js");
+    assert.equal(workspaceAt(moved.path)?.kind, "machine", "a workspace record, as a placed thread's has");
+    const named = await unpackWork(b, packed, "Claude Code", { title: "Fix the totals" });
+    assert.notEqual(named.branch.replace(/-moved-.*/, ""), "feature", "never the parent's branch name");
+
     // A clone of another repo is refused.
     const other = path.join(root, "other");
     g(root, "init", "-q", other);
@@ -83,6 +103,8 @@ test("work moves between two clones: unpushed commit, changed, new and deleted f
     await assert.rejects(() => unpackWork(other, packed, "x"), /is a clone of/);
   } finally {
     delete process.env.FRIDAY_WORKTREES;
+    delete process.env.FRIDAY_STATE_DIR;
+    delete process.env.FRIDAY_WORKSPACES;
     rmSync(root, { recursive: true, force: true });
   }
 });
@@ -124,4 +146,27 @@ test("a computer without the repo clones it from the same remote: the remote as 
   assert.equal(cloneable("https://github.com/maya/shop.git"), "https://github.com/maya/shop.git");
   assert.equal(cloneable("/srv/git/shop.git"), "file:///srv/git/shop.git");
   assert.match(cloneable("C:\\git\\shop.git"), /^file:\/\/\/C:/);
+});
+
+test("moved because its computer went away: told it carries on from its last turn end, or that nothing was saved", () => {
+  const saved = moveTask({ fromName: "Mac mini", toName: "MacBook", branch: "fix", changed: 2, unpushed: 0, working: true, brief: "BRIEF", saved: { at: Date.UTC(2026, 11, 18, 10, 0) }, gone: "went offline" });
+  assert.match(saved, /Mac mini went offline/);
+  assert.match(saved, /from its last turn end/);
+  assert.match(saved, /Anything done after that is still on Mac mini/);
+  assert.match(saved, /carry on from where it got to/);
+  const none = moveTask({ fromName: "Mac mini", toName: "MacBook", branch: "", changed: 0, unpushed: 0, working: true, brief: "BRIEF", saved: null, gone: "went offline" });
+  assert.match(none, /Nothing of its work was saved/);
+  assert.match(none, /start from the branch as you find it/);
+  assert.doesNotMatch(none, /last turn end/);
+  // The last turn end wasn't saved (too big, a repo that didn't pack): never said to be the last one.
+  const stale = moveTask({ fromName: "Mac mini", toName: "MacBook", branch: "fix", changed: 1, unpushed: 0, working: true, brief: "", saved: { at: 1, stale: true }, gone: "went offline" });
+  assert.match(stale, /an earlier turn end/);
+  assert.doesNotMatch(stale, /its last turn end/);
+  // Only the work it was started with (its parent's, sent when it was placed): said so, its own changes still there.
+  const first = moveTask({ fromName: "Mac mini", toName: "MacBook", branch: "fix-totals", changed: 0, unpushed: 0, working: true, brief: "", saved: { at: 1, first: true }, gone: "went offline" });
+  assert.match(first, /the work it was started with/);
+  assert.match(first, /still on Mac mini/);
+  assert.doesNotMatch(first, /last turn end/);
+  // A move by hand says neither.
+  assert.doesNotMatch(moveTask({ fromName: "a", toName: "b", branch: "x", changed: 0, unpushed: 0, working: true, brief: "" }), /saved|last turn end/);
 });

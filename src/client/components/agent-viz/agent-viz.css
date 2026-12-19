@@ -245,14 +245,17 @@ html.glass .viz { --viz-card: var(--float-solid, var(--glass-float, var(--card))
 .viz-mon-clock { flex: none; margin-left: auto; font-size: 12px; line-height: 20px; color: var(--viz-t3); animation: viz-swap .38s var(--viz-sheet) both; }
 .viz-mon-strip { position: relative; display: flex; gap: 2px; height: 6px; }
 .viz-mon-strip > i { min-width: 3px; height: 6px; border-radius: 3px; background: var(--viz-f8); transition: flex-grow .3s linear, background-color .4s ease, opacity .2s ease; animation: viz-grow .42s var(--viz-sheet) both; transform-origin: left; }
-.viz-mon-strip > i[data-k="now"] { background: color-mix(in srgb, var(--live) 22%, transparent); background-image: linear-gradient(90deg, transparent, color-mix(in srgb, var(--live) 18%, transparent), transparent); background-size: 60% 100%; background-repeat: no-repeat; animation: viz-grow .42s var(--viz-sheet) both, viz-sheen 1.8s linear infinite; }
+/* The step under way: its sheen slides by transform on a layer of its own, so it moves on the compositor without repainting the bar
+   each frame (it moved its background, a paint every frame for as long as an agent worked; Arun, 2026-12-17, idle redraws). */
+.viz-mon-strip > i[data-k="now"] { position: relative; overflow: hidden; background: color-mix(in srgb, var(--live) 22%, transparent); }
+.viz-mon-strip > i[data-k="now"]::after { content: ""; position: absolute; inset: 0 auto 0 0; width: 60%; background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--live) 18%, transparent), transparent); animation: viz-sheen 1.8s linear infinite; will-change: transform; }
 .viz-mon-strip > i[data-k="bad"] { background: color-mix(in srgb, var(--red) 30%, transparent); }
 .viz-mon-strip > i[data-hot="off"] { opacity: .35; }
 .viz-mon-strip[data-end="done"] > i { background: var(--viz-f8); }
 .viz-mon-cap { flex: none; width: 3px; height: 6px; border-radius: 3px; background: color-mix(in srgb, var(--live) 45%, transparent); }
 .viz-mon-strip[data-end="needs"] .viz-mon-cap { width: 12px; background: var(--amber); animation: viz-breathe 1.4s ease-in-out infinite; }
 @keyframes viz-grow { from { transform: scaleX(0); } to { transform: none; } }
-@keyframes viz-sheen { from { background-position: -100% 0; } to { background-position: 200% 0; } }
+@keyframes viz-sheen { from { transform: translateX(-100%); } to { transform: translateX(270%); } }
 .viz-mon-list { list-style: none; display: flex; flex-direction: column; margin: 0 -8px; padding: 0; max-height: 78px; overflow-y: auto; scrollbar-width: none; }
 .viz-mon-list::-webkit-scrollbar { display: none; }
 .viz-mon-list[data-more] { -webkit-mask: linear-gradient(180deg, #000 calc(100% - 14px), transparent); mask: linear-gradient(180deg, #000 calc(100% - 14px), transparent); }
@@ -366,7 +369,9 @@ html.glass .viz { --viz-card: var(--float-solid, var(--glass-float, var(--card))
   .viz *, .viz-pop, .viz-mon, .viz-mon-bar { animation-duration: 0s !important; animation-delay: 0s !important; transition-duration: 0s !important; }
   .viz-px[data-working] > i.on, .viz-pill > i, .viz-mon-cap, .viz-light, .viz-floor { animation: none !important; }
   .viz-light, .viz-floor { display: none; }
+  .viz-mon-strip > i[data-k="now"]::after { animation: none; display: none; }
 }
+html.reduce-motion .viz-mon-strip > i[data-k="now"]::after { animation: none; display: none; }
 html.reduce-motion .viz *, html.reduce-motion .viz-pop { animation-duration: 0s !important; animation-delay: 0s !important; transition-duration: 0s !important; }
 html.reduce-motion .viz-px[data-working] > i.on, html.reduce-motion .viz-pill > i, html.reduce-motion .viz-light, html.reduce-motion .viz-floor { animation: none !important; display: none; }
 html.reduce-motion .viz-pill > i { display: block; }

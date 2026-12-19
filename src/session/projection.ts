@@ -353,6 +353,8 @@ export interface SessionState {
    * names, nor a list of other people's (Arun, 2026-11-02: "can we add these kinda of things to the coding session like tabs").
    */
   prs: string[];
+  /** The pull request opened in each other repository its lanes work in, by that repository's folder (multi-repo Ship). */
+  repoPrs?: Record<string, string>;
   /**
    * Lanes handed to a crew mate ("Keep this going", Code and Crew, connected, 2026-11-13), by job: one line in the feed that keeps
    * up with its work (crew.handed.moved), and the lane's wheel the crew mate's while it is live. Absent in a state kept before it.
@@ -1529,7 +1531,9 @@ export function apply(s: SessionState, ev: SessionEvent): SessionState {
       if (s.wrote) s.wrote = {};
       // A commit to a new branch moves the folder onto it: the header, the review card, the next commit's suggestion and a
       // hand-off all read the branch from here, and kept the old one, so every commit after offered yet another new branch.
-      if (b.type === "folder.committed" && b.prUrl && !b.error && s.pr?.url !== b.prUrl) s.pr = { url: b.prUrl, ...(b.base ? { base: b.base } : {}) };
+      // The thread's pull request is its own folder's; one in another repo it works in is that repo's (repoPrs), listed with the rest.
+      if (b.type === "folder.committed" && b.prUrl && !b.error && !b.repo && s.pr?.url !== b.prUrl) s.pr = { url: b.prUrl, ...(b.base ? { base: b.base } : {}) };
+      if (b.type === "folder.committed" && b.prUrl && !b.error && b.repo) s.repoPrs = { ...(s.repoPrs ?? {}), [b.repo]: b.prUrl };
       if (b.type === "folder.committed" && b.prUrl && !b.error) addPr(s, b.prUrl);
       if (b.type === "folder.committed" && b.branch && !b.error) {
         // A commit on a task's branch after its checks passed: what was verified isn't what is there now.

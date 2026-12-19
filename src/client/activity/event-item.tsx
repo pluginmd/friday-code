@@ -1,4 +1,5 @@
 import { AgentTalkCard, AgentUpdateCard, BoardCard, MeshPauseCard, MeshPauseText } from "../AgentTalk.js";
+import { repoLabel } from "../repo-label.js";
 import { leadOf } from "../../orchestration.js";
 import { BrainIcon, CheckIcon, CircleHelpIcon, ClockIcon, CrownIcon, FlagIcon, FoldVerticalIcon, GitMergeIcon, GitPullRequestIcon, HandIcon, LaptopIcon, LinkIcon, ListChecksIcon, MoonIcon, PauseIcon, PencilIcon, PlayIcon, PlusIcon, Redo2Icon, RotateCwIcon, SettingsIcon, ShieldCheckIcon, SparklesIcon, Undo2Icon, UnplugIcon, UserMinusIcon, UserPlusIcon, UsersIcon, WrenchIcon, XIcon } from "lucide-react";
 import { BudgetLine } from "../TeammateBudget.js";
@@ -345,6 +346,7 @@ export const EventItem = memo(function EventItem({ ev, ctx }: { ev: SessionEvent
         <Notice ev={ev} icon={CheckIcon} tone={b.error ? "danger" : "control"}>
           {/* A pull request opened from the Changes tab's PR form, with no commit of its own (core.ts folder.pr). */}
           {b.prOnly ? `${who} opened a ${b.draft ? "draft " : ""}pull request` : `${who} committed ${b.files} file${b.files === 1 ? "" : "s"}`}
+          {b.repo ? ` in ${repoLabel(b.repo)}` : ""}
           {b.branch ? ` ${b.prOnly ? "for" : "to"} ${b.branch}` : ""}: “{b.message.split("\n")[0]}”
           {b.prUrl && b.base && !/^(main|master|trunk|develop)$/.test(b.base) ? ` · stacked on ${b.base}` : ""}
           {b.pushed && !b.prUrl && " · pushed"}
@@ -687,6 +689,7 @@ export const EventItem = memo(function EventItem({ ev, ctx }: { ev: SessionEvent
           {/* A redo changes the files again, as the run had them: "put back" was the undo's word (2026-11-04 retest). */}
           {b.rewoundTo !== undefined || (b.whole && !redo) ? `${who} rewound to before an earlier message` : redo ? `${who} redid ${undoneRewind ? "the rewind" : "a run"}` : `${who} undid a run`}: {b.restored} file{b.restored === 1 ? "" : "s"} {redo && b.rewoundTo === undefined ? "changed again" : "put back"}{b.removed ? `, ${b.removed} removed` : ""}
           {b.rewoundTo !== undefined && " · what followed is set aside"}
+          {b.missed?.length ? ` · ${b.missed.join(", ")} couldn't be put back and stays as the run left it` : ""}
           {mayRedo && b.rewoundTo === undefined && (
             <button type="button" className="link-btn cp-action" onClick={() => ctx.send({ type: "folder.restore", sha: b.undo, lane: ev.lane ?? MAIN_LANE })}>
               <Redo2Icon className="size-3" /> Redo

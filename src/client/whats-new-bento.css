@@ -257,3 +257,8 @@
 .wnb-plus i { position: absolute; top: -1px; right: -1px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent, #2f5fd6); box-shadow: 0 0 0 1.5px var(--card); }
 .wnb-file { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 8px; overflow: hidden; border-radius: var(--r-sm); background: color-mix(in srgb, var(--ink) 5%, transparent); color: var(--text-muted); font-size: 11px; white-space: nowrap; }
 .wnb-file b { color: var(--ink); font-weight: 500; }
+
+/* 0.4.19: the Messages list's numbers and its current row, a repo's diff counts. */
+.wnb-sealed .wnb-line > code:first-child { width: 16px; flex: none; color: var(--text-muted); font: 11px var(--mono, ui-monospace, monospace); text-align: right; }
+.wnb-line.wnb-cur { background: color-mix(in srgb, var(--accent, #2f5fd6) 10%, transparent); color: var(--ink); font-weight: 500; }
+.wnb-line.wnb-cur > code:first-child { color: var(--accent, #2f5fd6); }

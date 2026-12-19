@@ -8,6 +8,7 @@ import { Icon } from "./icons.js";
 import type { Identity } from "./storage.js";
 import { placeCard, useDismiss } from "./ui.js";
 import { folderName, useExtraDirs } from "./Workspace.js";
+import { AddRepo, INLINE_REPOS, MoreRepos, RepoChip, RepoSearch } from "./repo-chips.js";
 // How the repo works (spec 26 item 3), loaded when the menu opens (test/client-bundle.test.ts budget).
 const FolderWays = lazy(() => import("./FolderWays.js"));
 
@@ -45,6 +46,7 @@ const SHOWN = 6;
 
 export function FolderPill({ identity, folder, dirs, onDirs, branch, onChangeFolder, clear }: { identity: Identity; folder: FolderInfo; dirs: string[] | null; onDirs: (d: string[]) => void; branch: BranchChoice | null; onChangeFolder: (from: HTMLElement) => void; /** Its ×, kept by the folder rather than after the branch. */ clear?: ReactNode }) {
   const [open, setOpen] = useState<"folder" | "branch" | null>(null);
+  const [searching, setSearching] = useState(false);
   const btn = useRef<HTMLButtonElement>(null);
   const bbtn = useRef<HTMLButtonElement>(null);
   const extra = useExtraDirs(identity, folder.path, dirs, onDirs);
@@ -67,10 +69,21 @@ export function FolderPill({ identity, folder, dirs, onDirs, branch, onChangeFol
       >
         {folder.isRepo ? <FolderGit2Icon className="size-3.5 shrink-0" /> : <FolderIcon className="size-3.5 shrink-0" />}
         <span className="cw-drop-text">{folderName(folder)}</span>
-        {more > 0 && <span className="cw-drop-sub">+{more}</span>}
         <Icon name="chevronDown" size={12} className="menu-pill-caret" />
       </button>
       {clear}
+      {/* Each other repo in sight, with its own remove, and Add repo beside them (2026-12-17): it was "web +1" behind a menu. */}
+      {/* One line however many: past INLINE_REPOS the first ones and "+N more", which lists them all (2026-12-17). */}
+      {(extra.dirs.length > INLINE_REPOS ? extra.dirs.slice(0, INLINE_REPOS - 1) : extra.dirs).map((d) => (
+        <RepoChip key={d} path={d} onRemove={() => extra.remove(d)} />
+      ))}
+      {extra.dirs.length > INLINE_REPOS && <MoreRepos identity={identity} dirs={extra.dirs} hidden={extra.dirs.length - (INLINE_REPOS - 1)} onRemove={(d) => extra.remove(d)} onAdd={(p) => extra.add(p)} />}
+      {extra.dirs.length < 8 && <AddRepo identity={identity} onAdd={(p) => extra.add(p)} className="cw-add-repo" />}
+      {extra.err && (
+        <span role="alert" className="cw-repo-err">
+          {extra.err}
+        </span>
+      )}
       {hasBranch && (
         <button
           ref={bbtn}
@@ -87,18 +100,16 @@ export function FolderPill({ identity, folder, dirs, onDirs, branch, onChangeFol
           <Icon name="chevronDown" size={12} className="menu-pill-caret" />
         </button>
       )}
-      {open === "folder" && <FolderMenuCard identity={identity} part="folder" folder={folder} extra={extra} branch={branch} trigger={btn.current} onChangeFolder={() => (setOpen(null), btn.current && onChangeFolder(btn.current))} onClose={() => setOpen(null)} />}
+      {open === "folder" && <FolderMenuCard identity={identity} part="folder" folder={folder} extra={extra} branch={branch} trigger={btn.current} onChangeFolder={() => (setOpen(null), btn.current && onChangeFolder(btn.current))} onAddRepo={() => (setOpen(null), setSearching(true))} onClose={() => setOpen(null)} />}
+      {searching && <RepoSearch identity={identity} trigger={btn.current} onAdd={(p) => extra.add(p)} onClose={() => (setSearching(false), btn.current?.focus())} />}
       {open === "branch" && <FolderMenuCard part="branch" folder={folder} extra={extra} branch={branch} trigger={bbtn.current} onChangeFolder={() => {}} onClose={() => setOpen(null)} />}
     </>
   );
 }
 
-function FolderMenuCard({ identity, part, folder, extra, branch, trigger, onChangeFolder, onClose }: { identity?: Identity; part: "folder" | "branch"; folder: FolderInfo; extra: ReturnType<typeof useExtraDirs>; branch: BranchChoice | null; trigger: HTMLElement | null; onChangeFolder: () => void; onClose: () => void }) {
+function FolderMenuCard({ identity, part, folder, extra, branch, trigger, onChangeFolder, onAddRepo, onClose }: { identity?: Identity; part: "folder" | "branch"; folder: FolderInfo; extra: ReturnType<typeof useExtraDirs>; branch: BranchChoice | null; trigger: HTMLElement | null; onChangeFolder: () => void; onAddRepo?: () => void; onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
   useDismiss(ref, onClose, trigger);
-  const desktop = typeof window !== "undefined" ? window.fridayDesktop : undefined;
-  const [typing, setTyping] = useState(false);
-  const [path, setPath] = useState("");
   const [q, setQ] = useState("");
   const [err, setErr] = useState("");
   const nameField = useRef<HTMLInputElement>(null);
@@ -109,9 +120,6 @@ function FolderMenuCard({ identity, part, folder, extra, branch, trigger, onChan
     if (branch?.newBranch && !wasNew.current) nameField.current?.focus({ preventScroll: true });
     wasNew.current = branch?.newBranch;
   }, [branch?.newBranch]);
-  const addFolder = async (p: string) => {
-    if (await extra.add(p)) (setPath(""), setTyping(false));
-  };
   const leaf = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() || p;
 
   // The branches: its own, the folder's first; origin's only when typed for; all of them found by typing past SHOWN.
@@ -150,44 +158,18 @@ function FolderMenuCard({ identity, part, folder, extra, branch, trigger, onChan
         </div>
         {extra.dirs.map((d) => (
           <div key={d} className="fmenu-row" title={d}>
-            <FolderIcon className="size-3.5 shrink-0" />
-            <span className="fmenu-name">{leaf(d)}</span>
-            <button type="button" className="fmenu-x" aria-label={`Stop working in ${leaf(d)}`} onClick={() => extra.remove(d)}>
+            <FolderGit2Icon className="size-3.5 shrink-0" />
+            <span className="fmenu-name">{leaf(d).replace(/-[0-9a-f]{8}$/, "")}</span>
+            <button type="button" className="fmenu-x" aria-label={`Remove ${leaf(d)}`} onClick={() => extra.remove(d)}>
               <Icon name="x" size={12} />
             </button>
           </div>
         ))}
-        {typing ? (
-          <div className="fmenu-field">
-            <input
-              autoFocus
-              value={path}
-              placeholder="Path to another folder"
-              spellCheck={false}
-              aria-label="Another folder it may work in"
-              onChange={(e) => setPath(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") (e.preventDefault(), void addFolder(path));
-                else if (e.key === "Escape") (e.stopPropagation(), setTyping(false), setPath(""));
-              }}
-            />
-          </div>
-        ) : (
-          extra.dirs.length < 8 && (
-            <button
-              type="button"
-              className="fmenu-row"
-              onClick={async () => {
-                // The desktop app's own folder chooser; in a browser the path is typed.
-                if (!desktop) return setTyping(true);
-                const p = await desktop.pickFolder();
-                if (p) await addFolder(p);
-              }}
-            >
-              <Icon name="plus" size={13} />
-              <span className="fmenu-name">Add another folder</span>
-            </button>
-          )
+        {extra.dirs.length < 8 && (
+          <button type="button" className="fmenu-row" onClick={onAddRepo}>
+            <Icon name="plus" size={13} />
+            <span className="fmenu-name">Add a repo…</span>
+          </button>
         )}
         {extra.err && <p role="alert" className="fmenu-err">{extra.err}</p>}
         {folder.isRepo && identity && (

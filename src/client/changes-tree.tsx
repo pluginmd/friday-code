@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { sameFile } from "./focusDiff.js";
+import { repoLabel } from "./repo-label.js";
 import { ContextMenu } from "./ui.js";
 import { TreeView, type TreeNode } from "@/components/affect/tree-view";
 import type { DiffFile } from "../types.js";
@@ -34,7 +35,7 @@ const LETTER: Record<DiffFile["status"], string> = { added: "A", modified: "M", 
 const keyOf = (f: DiffFile) => `${f.repo ?? ""}\0${f.path}`;
 const base = (p: string) => p.slice(p.lastIndexOf("/") + 1);
 const dirOf = (p: string) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "");
-const repoName = (r: string) => r.replace(/\/+$/, "").split("/").pop() || r;
+const repoName = (r: string) => (r ? repoLabel(r) : "");
 
 function meta(f: DiffFile): ReactNode {
   return (
@@ -83,7 +84,7 @@ export function ChangedFiles({ files, repoNote, diff, dir }: { files: DiffFile[]
   const items = useMemo<TreeNode[]>(
     () =>
       grouped
-        ? repos.map((r) => ({ id: `repo\0${r}`, label: repoName(r) || "This folder", icon: folder, openIcon: folderOpen, meta: repoNote ? repoNote(r) : commit(r), children: byFolder(files.filter((f) => (f.repo ?? "") === r), r) }))
+        ? repos.map((r) => ({ id: `repo\0${r}`, label: repoName(r) || (dir ? repoLabel(dir) : "This folder"), icon: folder, openIcon: folderOpen, meta: repoNote ? repoNote(r) : commit(r), children: byFolder(files.filter((f) => (f.repo ?? "") === r), r) }))
         : byFolder(files, ""),
     [files, grouped, repos, repoNote],
   );

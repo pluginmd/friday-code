@@ -147,6 +147,18 @@ export function bestComputer(list: PlaceCandidate[], ask: PlaceAsk = {}): Placem
   return top?.ok ? top : null;
 }
 
+/**
+ * The one line a linked thread gets when the pool put it on another computer: where, and the reason that matters most ("On Mac mini:
+ * idle, Claude Code 20% used"). How busy it is and how much plan is left come first; on power, the repo being there and free slots
+ * are true of most picks and say little.
+ */
+export function placedLine(p: Pick<Placement, "name" | "why">): string {
+  const quiet = (w: string) => w === "on power" || w === "Ready" || / free$/.test(w) || / is here$/.test(w);
+  const rank = (w: string) => (w === "idle" || w === "busy" || / running$/.test(w) ? 0 : / used$/.test(w) ? 1 : 2);
+  const said = p.why.filter((w) => !quiet(w)).sort((a, b) => rank(a) - rank(b)).slice(0, 2);
+  return said.length ? `On ${p.name}: ${said.join(", ")}` : `On ${p.name}`;
+}
+
 /** How full a computer is, 0 to 1, for drawing: agents and load together. */
 export function busyness(f: MachineFacts | null | undefined): number {
   if (!f) return 0;

@@ -536,6 +536,12 @@ export class EngineHub {
   mesh: AgentMesh | null = null;
   /** Set by the app: a person's Freehand default (Settings › Agents › Freehand; freehand.ts). */
   freehandDefault: ((hostId: string) => Promise<boolean>) | null = null;
+  /**
+   * Why a runner may not take this lane, or null (app.ts, thread-moves.ts): the lane moved to another of the person's computers and
+   * this runner is on the one it left (`computer`, its link id, "" for the server's own). Refused with 4009, a code a runner doesn't
+   * come back from, so a stale copy reattaching by itself stays stopped instead of taking the thread back from the moved one.
+   */
+  refuseAttach: ((sid: string, lane: string, computer: string) => Promise<string | null>) | null = null;
   /** Set by the app: whether the person is Away (teammates.ts), when a coding tool's own question is theirs to answer. */
   personAway: (() => Promise<boolean>) | null = null;
   /**
@@ -948,6 +954,10 @@ export class EngineHub {
       const other = Object.entries(state.engines).find(([id, e]) => id !== lane && e.online && e.mode !== "plan" && writesHere(state, id) && sameMachine(e.machine || e.hostId, machine) && overlaps(e.root ?? e.cwd, root, os));
       if (other) return reject(4010, SECOND_WRITER);
     }
+
+    // A lane that moved to another of the person's computers is that computer's: its old copy coming back by itself is turned away.
+    const moved = this.refuseAttach ? await this.refuseAttach(p.sid, lane, p.computer && /^[0-9a-f]{16}$/.test(p.computer) ? p.computer : "").catch(() => null) : null;
+    if (moved) return reject(4009, moved);
 
     const key = `${p.sid}|${lane}`;
     // Attaching from here until its runner is held, or it gives up: a while at most, whichever way it leaves.

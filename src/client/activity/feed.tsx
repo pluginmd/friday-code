@@ -86,6 +86,8 @@ import { JUMP_ICON, PlanStopped, RunBlock, RunSketch, backAtOf, reviewVia, sentA
 /** The newest rows are always drawn in full; a finished turn older than these starts as its sketch until it comes near the view. */
 const SKETCH_AFTER = 20;
 import { QuoteBox, QuoteSelection, deliveredIn, stillPending, waitsOnPerson } from "./messages.js";
+import { sameSent, sentMessages, type SentMessage } from "../sent-messages.js";
+import { dropSent, publishSent } from "../sent-store.js";
 import { AskLane, Stamp, askLane, reconnectLane, reconnecting, smartSwitch } from "./notices.js";
 import { CONNECT_RETRIES_MS, connectDone, connectFailed, laneConnect, retryDue } from "../lane-connect.js";
 import { EventItem } from "./event-item.js";
@@ -226,10 +228,18 @@ export function ActivityFeed({
   // of its own (Arun, 2026-10-18), rather than at the bottom with the count gone and no telling where the new part began.
   // Taken as the agent comes into view, before its work is marked seen, and kept until another agent is chosen.
   const catchUp = useRef<{ lane: string; seq: number } | null>(null);
+  /** This chat's own section: where Details' Messages list looks for its rows (sent-store.ts). */
+  const sectionRef = useRef<HTMLElement>(null);
   const cameTo = useRef<string | null>(null);
   // Opened back to an older point by a jump (jumpTo), from anywhere in the app.
   useEffect(() => {
-    const open = (e: Event) => setFrom((cur) => Math.min(cur ?? Infinity, Number((e as CustomEvent<number>).detail)));
+    const open = (e: Event) => {
+      // A bare number opens every chat back to it; `{ seq, column }` only the chat in that column (jump-to-seq.ts).
+      const d = (e as CustomEvent<number | { seq: number; column?: Element | null }>).detail;
+      const seq = typeof d === "number" ? d : d.seq;
+      if (typeof d === "object" && d.column && sectionRef.current && !d.column.contains(sectionRef.current) && !sectionRef.current.contains(d.column)) return;
+      setFrom((cur) => Math.min(cur ?? Infinity, Number(seq)));
+    };
     addEventListener("friday:feed-from", open);
     return () => removeEventListener("friday:feed-from", open);
   }, []);
@@ -804,6 +814,22 @@ export function ActivityFeed({
     const waiting = (it: FeedItem) => it.kind === "event" && it.ev.body.type === "split.proposed" && !splitsAnswered.has(it.ev.body.id);
     if (visible.some(waiting) && !waiting(visible.at(-1)!)) visible = [...visible.filter((it) => !waiting(it)), ...visible.filter(waiting)];
   }
+  // The messages the person sent, as drawn here, for Details' Messages list (sent-store.ts): published only when the list changes.
+  const sentNow = useRef<readonly SentMessage[]>([]);
+  {
+    // Each lane's queue worked out once, not once per message (a long chat has thousands).
+    const queues = new Map<string, Set<number>>();
+    const queue = (lane: string) => queues.get(lane) ?? (queues.set(lane, new Set(stillPending(state, lane, index.delivered))), queues.get(lane)!);
+    const sent = sentMessages(visible, (lane, seq) => queue(lane).has(seq));
+    if (!sameSent(sentNow.current, sent)) sentNow.current = sent;
+  }
+  const sentList = sentNow.current;
+  const sentSlotKey = pin ?? "single";
+  const columnOf = useRef(() => sectionRef.current).current;
+  useEffect(() => {
+    if (!replaying) publishSent(sid, sentSlotKey, { messages: sentList, column: columnOf });
+  }, [sid, sentSlotKey, sentList, replaying]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => dropSent(sid, sentSlotKey, columnOf), [sid, sentSlotKey]); // eslint-disable-line react-hooks/exhaustive-deps
   // A message to an agent with that agent's reply right under it: the reply names the agent, so a tag over the message too
   // said it twice.
   const answeredBelow = (i: number) => {
@@ -1219,6 +1245,7 @@ export function ActivityFeed({
   return (
     <PatchSource.Provider value={patchSource}>
     <section
+      ref={sectionRef}
       className={`activity-main${pin ? " is-column" : ""}${tuiOn ? " is-tui" : ""}`}
       data-crew={isLocal() && state.options.team ? "" : undefined}
       aria-label={pin ? `${laneLabel(state, pin)} chat` : "Activity"}

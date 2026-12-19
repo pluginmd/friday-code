@@ -295,7 +295,10 @@ export function WorkspaceCard({
   onClose,
   plain = false,
   prefer = "above",
+  keepRecent = true,
 }: {
+  /** False when picking another repo to add (repo-chips.tsx RepoSearch): that pick isn't the folder to start in next time. */
+  keepRecent?: boolean;
   identity: Identity;
   tool: EngineTool;
   trigger: HTMLElement | null;
@@ -347,7 +350,7 @@ export function WorkspaceCard({
   const place = placeCard((tray ?? trigger)?.getBoundingClientRect(), tray ? tray.getBoundingClientRect().width : only === "sessions" ? 460 : 680, { want: 520, min: 240, prefer, gap: 8 });
 
   const choose = (folder: FolderInfo, session?: CliSession) => {
-    saveRecentFolder(folder.path);
+    if (keepRecent) saveRecentFolder(folder.path);
     // Continuing Codex's conversation with Claude would be a different
     // conversation entirely, so the agent follows the session.
     if (session) onTool?.(session.tool);

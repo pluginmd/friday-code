@@ -29,6 +29,7 @@ import { cn } from "@/lib/utils";
 import { groupAt, laneAt } from "../lane-at.js";
 import { hideSecrets } from "../../secrets.js";
 import { hostApi, installedOn } from "../local.js";
+import { RepoChip, RepoSearch } from "../repo-chips.js";
 import { isLocal, startTeam } from "../edition.js";
 import { isOwnModel } from "../../own-model-id.js";
 import { laneOwnModel } from "../../model-lane.js";
@@ -340,7 +341,7 @@ export function Composer({ ctx, lane = MAIN_LANE, locked = false, onLane, onPin,
   // here, as a chip in the box with its own note, was one too many (Arun, 2026-11-15: "why is the folder thing still there????").
   // A room of the open-source edition, seen whole: a folder from its box is for everyone in it (Room.folders), not its lead's own.
   const roomHere = isLocal() && state.options.team && inView === ALL ? (teamNow()?.rooms?.find((r) => r.sid === sid && !r.thread) ?? null) : null;
-  const myTool = !!state.engines[lane]?.tool && state.engines[lane]!.hostId === me.id && !!desktopApp?.pickFolder && !(isLocal() && state.options.team);
+  const myTool = !!state.engines[lane]?.tool && state.engines[lane]!.hostId === me.id && !(isLocal() && state.options.team);
   const laneAccounts = useLaneAccountChoice(ctx, lane);
   const chipModel = useLaneChipModel(ctx, lane, events);
   const toolChoice = useToolChoice({ state, me, identity: ctx.identity, sid, invite, lane, events, notify, send, ...(ctx.onConnect ? { onSetup: ctx.onConnect } : {}) });
@@ -357,9 +358,10 @@ export function Composer({ ctx, lane = MAIN_LANE, locked = false, onLane, onPin,
     setDirs([]);
     if (myTool) void askDirs().catch(() => setDirs([]));
   }, [sid, lane, myTool]); // eslint-disable-line react-hooks/exhaustive-deps
-  const addFolder = async () => {
-    const p = await desktopApp?.pickFolder();
-    if (!p) return;
+  // "Add a repo" opens the repo search, the one the first folder is picked with (2026-12-17), not only the system's folder dialog.
+  const [repoSearch, setRepoSearch] = useState(false);
+  const addFolder = async () => setRepoSearch(true);
+  const addRepo = async (p: string) => {
     const name = folderName(p);
     try {
       await askDirs({ add: p });
@@ -907,7 +909,7 @@ export function Composer({ ctx, lane = MAIN_LANE, locked = false, onLane, onPin,
     const head: KitItem[] = [];
     if (canUpload) head.push({ label: "Attach files or photos", icon: g("image"), shortcut: add, onSelect: attach });
     if (canUpload && noMachine) head.push({ label: sending ? "Uploading a folder…" : "Upload a folder", icon: g("folder"), disabled: sending, onSelect: () => folderInput.current?.click() });
-    if (canUpload && myTool) head.push({ label: "Add a folder", icon: g("folderPlus"), onSelect: () => void addFolder() });
+    if (canUpload && myTool) head.push({ label: "Add a repo", icon: g("folderPlus"), onSelect: () => void addFolder() });
     if (canUpload && onPin) head.push({ label: "Pin a file or folder", icon: g("pin"), onSelect: () => onPin() });
     if (canUpload && crewAt.length > 0)
       head.push({
@@ -924,7 +926,7 @@ export function Composer({ ctx, lane = MAIN_LANE, locked = false, onLane, onPin,
   // What it has to work on besides its own folder: the folders added, and a folder uploaded to the session. Over the box in the slim
   // box, on its row otherwise.
   const dirsEl = ((myTool && dirs.length > 0) || (noMachine && state.upload)) && (
-    <span className="box-dirs" aria-label="Folders it works in">
+    <span className="box-dirs" role="group" aria-label="Repos it works in">
       {noMachine && state.upload && (
         <span className="box-dir" title={`${state.upload.files} file${state.upload.files === 1 ? "" : "s"} uploaded to this session`}>
           <Icon name="folder" size={12} />
@@ -932,15 +934,7 @@ export function Composer({ ctx, lane = MAIN_LANE, locked = false, onLane, onPin,
         </span>
       )}
       {myTool &&
-        dirs.map((d) => (
-          <span key={d} className="box-dir" title={d}>
-            <Icon name="folder" size={12} />
-            <span className="box-dir-name">{folderName(d)}</span>
-            <button type="button" className="box-dir-x" aria-label={`Stop working in ${folderName(d)}`} title="Take this folder away" onClick={() => void dropFolder(d)}>
-              <Icon name="x" size={10} />
-            </button>
-          </span>
-        ))}
+        dirs.map((d) => <RepoChip key={d} path={d} onRemove={() => void dropFolder(d)} />)}
     </span>
   );
   // Run in a Docker sandbox (runner/sandbox.ts): said for as long as it lives. Its own, on this computer: a menu with how it runs, a
@@ -1126,7 +1120,7 @@ export function Composer({ ctx, lane = MAIN_LANE, locked = false, onLane, onPin,
             {slim && mode !== "view" && (canUpload || stashed > 0 || !!typed.trim()) && <PlusMenu items={plusItems} sid={sid} box={textarea} stashed={stashed} />}
             {!slim && canUpload && (
               <PromptInputActionMenu>
-                <PromptInputActionMenuTrigger aria-label="Add files" title="Add files or photos">
+                <PromptInputActionMenuTrigger aria-label="Add files or photos">
                   <Icon name="plus" size={16} />
                 </PromptInputActionMenuTrigger>
                 {/* Opens upward: the box sits at the bottom of the window, and a menu below it runs off the screen. */}
@@ -1139,7 +1133,7 @@ export function Composer({ ctx, lane = MAIN_LANE, locked = false, onLane, onPin,
                   )}
                   {myTool && (
                     <PromptInputActionMenuItem onSelect={() => void addFolder()}>
-                      <Icon name="folder" size={14} /> <span className="ml-2">Add a folder</span>
+                      <Icon name="folder" size={14} /> <span className="ml-2">Add a repo</span>
                     </PromptInputActionMenuItem>
                   )}
                   {state.options.team && (
@@ -1175,6 +1169,7 @@ export function Composer({ ctx, lane = MAIN_LANE, locked = false, onLane, onPin,
             {/* Set a draft aside, bring it back: a small list for this project (composer-pack.tsx). */}
             <ComposerPackTools api={pack} textarea={textarea} setTyped={setTyped} project={stashProject} sid={sid} notify={notify} canAttach={canUpload} hasDraft={!!typed.trim()} lane={lane} {...(onLane && !locked ? { toLane: (l: string) => (setToPeople(false), setToAll(false), onLane(l)) } : {})} />
             {!slim && dirsEl}
+            {repoSearch && <RepoSearch identity={ctx.identity} trigger={textarea.current} prefer="above" onAdd={(p) => addRepo(p)} onClose={() => setRepoSearch(false)} />}
             {giving && (roomHere ? <RoomFolderCard identity={ctx.identity} room={roomHere} trigger={textarea.current} onClose={() => setGiving(false)} notify={notify} /> : <TeammateFolderCard identity={ctx.identity} lane={lane} trigger={textarea.current} onClose={() => setGiving(false)} notify={notify} />)}
             {canUpload && (
               <input

@@ -1,0 +1,37 @@
+/* Details' Messages list (MessagesPanel.tsx, issue #59): the person's own messages, numbered, the one in view in the chat marked
+   in the accent. It takes the place of the linked threads and the foot while open. */
+.mx-sec { display: flex; flex-direction: column; min-height: 0; padding: 4px 6px 8px; border-top: 1px solid var(--border); }
+.mx-head { display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 4px 0 8px; }
+.mx-head b { color: var(--ink); font-weight: 600; font-size: 13px; }
+.mx-head .tc-dim { font-size: 13px; font-variant-numeric: tabular-nums; }
+.mx-sp { flex: 1; }
+/* Capped at about ten rows so a long thread never stretches Details: the list scrolls in its own box, the current row kept in view. */
+.mx-list { list-style: none; margin: 0; padding: 2px 0 0; max-height: min(360px, 45vh); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.mx-find { display: block; width: calc(100% - 4px); height: 28px; margin: 0 2px 4px; padding: 0 10px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--panel); color: var(--ink); font: 400 12.5px var(--font); outline: none; }
+.mx-find::placeholder { color: var(--text-muted); }
+.mx-find:focus { border-color: var(--accent); }
+.mx-li { position: relative; }
+/* Copy, on the row under the pointer or the row with focus: the text never runs under it. */
+.mx-copy { position: absolute; top: 4px; right: 4px; opacity: 0; pointer-events: none; }
+.mx-li:hover .mx-copy, .mx-li:focus-within .mx-copy { opacity: 1; pointer-events: auto; }
+.mx-li:hover .mx-text, .mx-li:focus-within .mx-text { padding-right: 26px; }
+.mx-row { display: flex; align-items: flex-start; gap: 10px; width: 100%; min-height: 32px; padding: 7px 8px; border: 0; border-radius: var(--r-md); background: none; color: var(--ink-2); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.mx-row:hover { background: var(--hover); color: var(--ink); }
+.mx-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.mx-n { flex: none; width: 18px; padding-top: 1px; color: var(--text-muted); font-size: 11.5px; font-variant-numeric: tabular-nums; text-align: right; }
+.mx-main { flex: 1; min-width: 0; }
+.mx-text { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 18px; }
+.mx-sub { display: flex; align-items: center; gap: 4px; margin-top: 1px; color: var(--text-muted); font-size: 11.5px; }
+.mx-sub svg { flex: none; }
+.mx-row.cur { background: var(--accent-soft); color: var(--ink); }
+.mx-row.cur .mx-n { color: var(--accent); font-weight: 600; }
+.mx-empty { margin: 0; padding: 8px 8px 4px; color: var(--text-muted); font-size: 13px; }
+.mx-back { display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; height: 28px; margin-top: 6px; border: 1px solid var(--border); border-radius: var(--r-md); background: none; color: var(--ink-2); font: 500 12px var(--font); cursor: pointer; }
+.mx-back:hover, .mx-back:focus-visible { background: var(--hover); color: var(--ink); outline: none; }
+.mx-back svg { color: var(--text-muted); }
+/* The message a press in the list went to, in the chat: an accent ring for a moment (jump-to-seq.ts takes the class off), set off
+   from the bubble as an outline would be (an outline loses to the app's focus rule), fading as it goes. Its row drops its paint
+   containment meanwhile, which would cut the ring at the edge. Not drawn under reduced motion (jump-to-seq.ts adds no class). */
+.feed-item:has(.msg-jump-flash) { content-visibility: visible; }
+.feed-item .is-user, .feed-item .is-user > .msg-bubble { transition: box-shadow .5s ease-out; }
+.feed-item .is-user > .msg-bubble.msg-jump-flash, .feed-item .is-user.msg-jump-flash { box-shadow: 0 0 0 3px var(--bg), 0 0 0 5px var(--accent) !important; transition: none; }

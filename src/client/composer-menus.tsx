@@ -5,7 +5,6 @@ import { DropdownMenu, type DropdownMenuItem } from "@/components/affect/dropdow
 import { IconButton } from "@/components/affect/icon-button";
 import { Icon } from "./icons.js";
 import { MODE_ICON } from "./StartControls.js";
-import { FREEHAND_HELP } from "./freehand.js";
 import type { MenuReach } from "./AgentChip.js";
 import type { EngineMode } from "../types.js";
 
@@ -37,7 +36,7 @@ export function PlusMenu({ items, stashed }: { items: () => DropdownMenuItem[]; 
       items={open ? items() : []}
       trigger={({ triggerProps, toggle }) => (
         <span className="cp-plus-anchor">
-          <IconButton {...triggerProps} onClick={(e) => toggle(e)} className="cp-plus" label={label} icon={<Icon name="plus" size={16} />} />
+          <IconButton {...triggerProps} onClick={(e) => toggle(e)} className="cp-plus" label={label} title="" icon={<Icon name="plus" size={16} />} />
           {stashed > 0 && <Badge tone="info" dot className="cp-plus-dot" data-testid="stash-count" data-n={stashed} aria-hidden="true" />}
         </span>
       )}
@@ -60,10 +59,15 @@ export function ModeMenu({ reach }: { reach: MenuReach }) {
   const queued = reach.queued !== undefined ? reach.rows.find((r) => r.id === reach.queued) : undefined;
   const shown = queued ?? now;
   const free = !!reach.freehand?.on;
+  // Why it can't change now, said in the menu (Arun, 2026-12-17, the Mode menu "flickering open and close": it was its native
+  // tooltip, said over the open menu and shown again each time the button redrew; no native tooltips on menu buttons).
+  const note = reach.locked ? { label: "Can't change it here", description: reach.locked } : reach.running ? { label: "Waits for this run", description: "Changing it restarts the agent, so it waits for this run to end." } : null;
   const items: DropdownMenuItem[] = [
+    ...(note ? [{ ...note, disabled: true }] : []),
     ...reach.rows.map(
-      (r): DropdownMenuItem => ({
+      (r, i): DropdownMenuItem => ({
         label: modeName(r),
+        ...(note && i === 0 ? { divider: true } : {}),
         icon: glyph(MODE_ICON[r.id as EngineMode] ?? "shield"),
         checked: (reach.queued ?? reach.now) === r.id,
         ...(reach.queued === r.id ? { description: "After this run" } : r.disabled ? { description: r.disabled } : {}),
@@ -87,7 +91,6 @@ export function ModeMenu({ reach }: { reach: MenuReach }) {
         ]
       : []),
   ];
-  const title = reach.locked ?? (free ? FREEHAND_HELP : reach.running ? "Changing it restarts the agent, so it waits for this run to end." : undefined);
   return (
     <DropdownMenu
       side="top"
@@ -106,7 +109,6 @@ export function ModeMenu({ reach }: { reach: MenuReach }) {
           size="md"
           className="kit-mode"
           aria-label={`Mode: ${modeName(shown)}${queued ? ", after this run" : ""}${free ? ", Freehand" : ""}`}
-          title={title}
           icon={<Icon name={free ? "flask" : (MODE_ICON[(shown?.id ?? "full") as EngineMode] ?? "shield")} size={13} />}
           iconRight={<Icon name="chevronDown" size={12} />}
         >

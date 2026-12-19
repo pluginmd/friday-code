@@ -2790,6 +2790,11 @@ export const copilot: Adapter = acp({
   modelAtStart: true,
   effortAtStart: true,
   dirs: true,
+  // Copilot 1.0.127 to 1.0.129 built for Intel Macs stop in dyld before they start (Joseph, 2026-12-17), in Terminal too.
+  explain: (e) =>
+    /thread[- ]local variables|larger than 4GB/i.test(e)
+      ? `${e}\nThis Copilot version crashes on Intel Macs, in Terminal too (a fault in GitHub's build). Version 1.0.126 runs: npm install -g @github/copilot@1.0.126`
+      : e,
 });
 
 /**
@@ -4726,6 +4731,31 @@ export async function codexNative(script: string): Promise<Launch | null> {
   return null;
 }
 
+/**
+ * GitHub Copilot's own executable, under the npm loader that `copilot` is (npm-loader.js, 1.0.x). The loader is a Node script
+ * run by whatever `node` is first on the PATH, which then starts `@github/copilot-<platform>-<arch>/copilot`; Friday starts that
+ * executable itself, so a GUI app's PATH, an old Node or a Node of another architecture can't stand between it and Copilot
+ * (Joseph, 2026-12-17: an Intel Mac stuck on Thinking with Copilot working in Terminal). Null for any other layout: the loader then
+ * runs as before.
+ */
+export async function copilotNative(script: string): Promise<Launch | null> {
+  if (!script.replace(/\\/g, "/").endsWith("/@github/copilot/npm-loader.js")) return null;
+  const root = path.dirname(script);
+  const req = createRequire(script);
+  // npm installs only the package this computer can run (its os, cpu and libc), so the first one found is the one.
+  for (const plat of process.platform === "linux" ? ["linux", "linuxmusl"] : [process.platform]) {
+    let dir: string | null = null;
+    try {
+      dir = path.dirname(req.resolve(`@github/copilot-${plat}-${process.arch}/package.json`));
+    } catch {
+      dir = path.join(root, "node_modules", "@github", `copilot-${plat}-${process.arch}`);
+    }
+    const exe = path.join(dir, WINDOWS ? "copilot.exe" : "copilot");
+    if (await executable(exe)) return { command: exe, prefix: [] };
+  }
+  return null;
+}
+
 /** The JS file an npm `.cmd` shim actually runs. */
 const SHIM_TARGET = /"%(?:~)?dp0%?\\?([^"]+\.(?:js|mjs|cjs))"/i;
 /**
@@ -4799,13 +4829,13 @@ export function nodeForScripts(): Promise<string> {
 
 export async function launcher(bin: string): Promise<Launch> {
   const ext = path.extname(bin).toLowerCase();
-  if (ext === ".js" || ext === ".mjs" || ext === ".cjs") return (await codexNative(bin)) ?? { command: await nodeForScripts(), prefix: [bin] };
+  if (ext === ".js" || ext === ".mjs" || ext === ".cjs") return (await codexNative(bin)) ?? (await copilotNative(bin)) ?? { command: await nodeForScripts(), prefix: [bin] };
   if (WINDOWS && (ext === ".cmd" || ext === ".bat")) {
     const shim = await readFile(bin, "utf8").catch(() => "");
     const m = shim.match(SHIM_TARGET);
     if (m) {
       const script = path.resolve(path.dirname(bin), m[1]!);
-      return (await codexNative(script)) ?? { command: await nodeForScripts(), prefix: [script] };
+      return (await codexNative(script)) ?? (await copilotNative(script)) ?? { command: await nodeForScripts(), prefix: [script] };
     }
     const exe = shim.match(SHIM_EXE);
     if (exe) return { command: path.resolve(path.dirname(bin), exe[1]!), prefix: [] };
@@ -4820,6 +4850,11 @@ export async function launcher(bin: string): Promise<Launch> {
   // On macOS and Linux npm's `codex` is a link to that same launcher script.
   if (!WINDOWS && path.basename(bin) === "codex") {
     const native = await codexNative(await realpath(bin).catch(() => bin));
+    if (native) return native;
+  }
+  // And npm's `copilot` to Copilot's loader.
+  if (!WINDOWS && path.basename(bin) === "copilot") {
+    const native = await copilotNative(await realpath(bin).catch(() => bin));
     if (native) return native;
   }
   return { command: bin, prefix: [] };

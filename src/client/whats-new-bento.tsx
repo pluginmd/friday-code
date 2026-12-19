@@ -291,6 +291,50 @@ function Art({ art }: { art: BentoArt }) {
     );
   // 0.4.18 (2026-12-16): the "Split it up. Land it as one." cover's tiles (HQ release-covers/0.4.18): linked threads, the checks,
   // the Pull request panel, Work in, the message box. Each row says what that part of the app says, in its words.
+  // 0.4.19 (2026-12-18, "Every repo. Nothing lost."): repos in one thread, the Messages list, a move off a computer that went away,
+  // Commit and open PR under a reply, a setup read from .paradev.
+  if (art === "repos")
+    return (
+      <div className="wnb-card wnb-rows wnb-sealed">
+        {(["web", "api", "shared"] as const).map((r, i) => (
+          <div className="wnb-line" key={r}><Icon name="folder" size={12} /><span>{r}</span><em><code>{["+48 −12", "+31 −4", "+9 −2"][i]}</code></em></div>
+        ))}
+        <div className="wnb-foot"><b>3 repos</b><em>One commit and ship</em></div>
+      </div>
+    );
+  if (art === "messages")
+    return (
+      <div className="wnb-card wnb-rows wnb-sealed">
+        <div className="wnb-line"><code>3</code><span>Fix the cart totals for tax</span></div>
+        <div className="wnb-line wnb-cur"><code>7</code><span>Round to two places</span></div>
+        <div className="wnb-line"><code>12</code><span>Add a test for 0.005</span></div>
+      </div>
+    );
+  if (art === "away")
+    return (
+      <div className="wnb-card wnb-rows wnb-sealed">
+        <div className="wnb-line"><span className="wnb-mk todo" aria-hidden="true" /><span>MacM4 offline</span><em>10 min</em></div>
+        <div className="wnb-line">{tick}<span>Last turn's work</span><em>saved</em></div>
+        <div className="wnb-line"><span className="wnb-mk live" aria-hidden="true" /><span>Carrying on</span><em>Studio</em></div>
+      </div>
+    );
+  if (art === "commitpr")
+    return (
+      <div className="wnb-ph">
+        <div className="wnb-card wnb-note">
+          <span>Totals round to two places now.</span>
+          <div className="wnb-btns"><i className="p">Commit and open PR</i></div>
+        </div>
+      </div>
+    );
+  if (art === "setup")
+    return (
+      <div className="wnb-card wnb-rows wnb-ways">
+        <div className="wnb-hd"><Icon name="file" size={12} /><b>.paradev/config.json</b></div>
+        <div className="wnb-line"><span>Setup</span><code>npm ci</code></div>
+        <div className="wnb-line">{tick}<span>Set up on this computer</span></div>
+      </div>
+    );
   if (art === "linked")
     return (
       <div className="wnb-card wnb-rows wnb-agents wnb-linked">

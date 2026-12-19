@@ -335,3 +335,6 @@ html.desktop .tc :is(button, [role="button"]):not(:disabled), html.desktop :is(.
 /* The Worktree row sits between sections, not in one: the same 6px in from the edge as the rows above and below it (Arun, 2026-12-14:
    "line up the work tree properly"). */
 .tc > .tc-row-wrap { padding: 0 6px; }
+
+/* The foot's Messages button carries its count (issue #59). */
+.tc-foot-btn .ui-bdgc { flex: none; }

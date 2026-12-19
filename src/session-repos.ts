@@ -38,7 +38,8 @@ export function reposOf(state: SessionState | null | undefined): RepoUse[] {
   for (const e of Object.values(state.engines)) {
     if (e.guarded) continue;
     for (const dir of e.dirs ?? []) {
-      const name = dir.split(/[\\/]/).filter(Boolean).pop();
+      // A copy of it Friday made for the thread (dir-copies.ts) is filed under the repo, not the copy's folder name.
+      const name = dir.split(/[\\/]/).filter(Boolean).pop()?.replace(/-[0-9a-f]{8}$/, "");
       if (!name || by.has(name) || /[\\/]Friday[\\/]Projects[\\/]/.test(dir)) continue;
       by.set(name, { name, live: e.online, path: dir });
     }

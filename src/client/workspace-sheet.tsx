@@ -98,7 +98,7 @@ export function WorkspaceRow({ state, sid, identity, invite }: { state: SessionS
         <span className="tc-text">
           {ws.kind === "machine" ? ws.machine ?? "Another computer" : KIND_WORD[ws.kind]}
           {/* The branch is the row under it (Details' branch switcher): this says what the branch doesn't. */}
-          <span className="tc-dim">{ws.state === "gone" ? " · removed" : ws.state === "parked" ? " · parked" : ws.ports ? ` · ports ${ws.ports[0]} to ${ws.ports[1]}` : ""}</span>
+          <span className="tc-dim">{ws.state === "gone" ? " · removed" : ws.state === "parked" ? " · parked" : ws.repos?.length ? ` · ${ws.repos.length + 1} repos` : ws.ports ? ` · ports ${ws.ports[0]} to ${ws.ports[1]}` : ""}</span>
         </span>
         {line && <i className={cn("ws-dot", `is-${line.tone}`)} aria-label={line.text} />}
       </button>
@@ -134,10 +134,12 @@ export function logShown(lines: string[], failed: boolean): string {
   return lines.slice(-30).join("\n");
 }
 
-/** The workspace sheet: everything about where this thread works, and the person's say on its setup. */
+/** A repo's own name, from its main checkout's folder ("api"). */
+const repoName = (ws: WorkspaceInfo) => ws.repo.split(/[\\/]/).filter(Boolean).pop() ?? ws.name;
+
+/** The workspace sheet: everything about where this thread works, and the person's say on its setup (each repo's, in a multi-repo thread). */
 export function WorkspaceSheet({ ws: given, sid, identity, invite, onClose }: { ws: WorkspaceInfo; sid: string; identity: Identity; invite?: string; onClose: () => void }) {
   const [ws, setWs] = useState(given);
-  const [log, setLog] = useState<string[] | null>(null);
   const [busy, setBusy] = useState("");
   const [err, setErr] = useState("");
   const [targets, setTargets] = useState<OpenTarget[]>([]);
@@ -145,27 +147,6 @@ export function WorkspaceSheet({ ws: given, sid, identity, invite, onClose }: { 
   // The record from the session moves with the runner's news; the sheet follows it.
   useEffect(() => setWs(given), [given]);
   useEffect(() => void openTargets().then(setTargets), []);
-  useEffect(() => {
-    let off = false;
-    void call<{ log: string[]; workspace: WorkspaceInfo | null }>(identity, "workspace.log", { path: ws.path }).then(
-      (r) => !off && (setLog(r.log), r.workspace && setWs(r.workspace)),
-      () => !off && setLog(null),
-    );
-    return () => void (off = true);
-  }, [identity, ws.path, ws.setup?.state, ws.setup?.at]);
-  const live = ws.setup?.state === "running";
-  const now = useNow(live ? 1000 : 60_000);
-  const act = async (a: "approve" | "retry" | "skip" | "stop") => {
-    setBusy(a);
-    setErr("");
-    try {
-      const r = await call<{ workspace: WorkspaceInfo | null }>(identity, "workspace.act", { path: ws.path, act: a, sid });
-      if (r.workspace) setWs(r.workspace);
-    } catch (e) {
-      setErr((e as Error).message);
-    }
-    setBusy("");
-  };
   // Another computer's work brought back here as a bundle (spec 32 section 7): by itself when it ends, or now.
   const bring = async () => {
     setBusy("bring");
@@ -193,18 +174,19 @@ export function WorkspaceSheet({ ws: given, sid, identity, invite, onClose }: { 
     }
     setBusy("");
   };
-  const s = ws.setup;
-  const badge = s ? SETUP_BADGE[s.state] : null;
-  const elapsed = s?.since ? Math.round(((s.ended ?? now) - s.since) / 1000) : 0;
+  const repos = (ws.repos ?? []).filter((r) => r.state !== "gone");
+  const many = repos.length > 0;
   const files = targets.find((t) => t.id === "files");
   const editor = targets.find((t) => t.editor);
   const terminal = targets.find((t) => !t.editor && t.id !== "files");
+  // Each repo's ports, named by repo, when the thread works in more than one.
+  const ported = [ws, ...repos].filter((w) => w.ports);
   const facts: [string, React.ReactNode][] = [
     ["Kind", ws.kind === "machine" ? `Another computer, ${ws.machine ?? "paired"}${ws.boxed ? ", in a container" : ""}` : `${KIND_WORD[ws.kind]}${ws.kind === "worktree" ? " on this computer" : ""}`],
     ["Branch", <code key="b">{ws.branch}</code>],
     ...(ws.base ? ([["From", <code key="f">{ws.base}{ws.baseSha ? ` @ ${ws.baseSha.slice(0, 7)}` : ""}</code>]] as [string, React.ReactNode][]) : []),
-    ["Folder", <code key="p" className="ws-path" title={ws.path}>{folderShown(ws.path)}</code>],
-    ...(ws.ports ? ([["Ports", <span key="o" className="mono">{ws.ports[0]} to {ws.ports[1]}</span>]] as [string, React.ReactNode][]) : []),
+    ["Folder", many ? <span key="p" className="ws-many">{[ws, ...repos].map((w) => <span key={w.path}><b>{repoName(w)}</b> <code className="ws-path" title={w.path}>{folderShown(w.path)}</code></span>)}</span> : <code key="p" className="ws-path" title={ws.path}>{folderShown(ws.path)}</code>],
+    ...(ported.length ? ([["Ports", many ? <span key="o" className="ws-many" data-testid="workspace-ports">{ported.map((w) => <span key={w.path}><b>{repoName(w)}</b> <span className="mono">{w.ports![0]} to {w.ports![1]}</span></span>)}</span> : <span key="o" className="mono" data-testid="workspace-ports">{ws.ports![0]} to {ws.ports![1]}</span>]] as [string, React.ReactNode][]) : []),
     ...(ws.deps && ws.deps !== "none" ? ([["Dependencies", ws.deps === "clone" ? "Its own copy (copy-on-write)" : ws.deps === "install" ? "Its own install" : "Linked to your folder's, read-only"]] as [string, React.ReactNode][]) : []),
     ...(ws.madeIn !== undefined ? ([["Made in", `${(ws.madeIn / 1000).toFixed(1)} s`]] as [string, React.ReactNode][]) : []),
     ...(ws.back ? ([["Back here", <span key="bk"><code>{ws.back.branch}</code>{ws.back.commits ? ` · ${ws.back.commits} commit${ws.back.commits === 1 ? "" : "s"}` : ""}{ws.back.changed ? ` · ${ws.back.changed} not committed` : ""}</span>]] as [string, React.ReactNode][]) : []),
@@ -214,7 +196,7 @@ export function WorkspaceSheet({ ws: given, sid, identity, invite, onClose }: { 
       open
       onOpenChange={(o) => !o && onClose()}
       title={ws.name}
-      description={ws.state === "parked" ? "Parked: its folder is put away, its branch kept. It comes back when the thread is opened." : ws.state === "gone" ? `Removed: its folder is gone, its branch ${ws.branch} kept.` : undefined}
+      description={ws.state === "parked" ? "Parked: its folder is put away, its branch and any uncommitted work kept. It comes back when the thread is opened." : ws.state === "gone" ? `Removed: its folder is gone, its branch ${ws.branch} kept.` : undefined}
       size="md"
       footer={
         <div className="ws-foot">
@@ -224,7 +206,7 @@ export function WorkspaceSheet({ ws: given, sid, identity, invite, onClose }: { 
             </Button>
           ) : confirmRemove ? (
             <>
-              <span className="ws-foot-note">Its branch stays. Uncommitted work goes to Friday's trash for 7 days.</span>
+              <span className="ws-foot-note">Its branch stays. Uncommitted work is saved and comes back if the thread is opened again.</span>
               <Button variant="ghost" size="sm" onClick={() => setConfirmRemove(false)}>
                 Keep it
               </Button>
@@ -281,71 +263,107 @@ export function WorkspaceSheet({ ws: given, sid, identity, invite, onClose }: { 
             )}
           </div>
         )}
-        {ws.state !== "gone" && (
-        <section className="ws-setup" aria-label="Setup">
-          <div className="ws-setup-head">
-            <b>Setup</b>
-            {badge && (
-              <Badge tone={badge.tone} dot={live} live={live}>
-                {badge.word}
-                {live || s?.state === "done" || s?.state === "failed" ? ` · ${elapsed} s` : ""}
-              </Badge>
-            )}
-          </div>
-          {!s || s.state === "none" ? (
-            <p className="ws-quiet">This repo has no shared setup. Add a workspace block to .friday/actions.json, or set this computer's own in Environment.</p>
-          ) : (
-            <>
-              {s.state === "approval" && <p className="ws-ask">This repo wants to run {s.commands.length === 1 ? "this command" : `these ${s.commands.length} commands`} in each new workspace. Allow them on this computer?</p>}
-              <ol className="ws-cmds">
-                {s.commands.map((c, i) => (
-                  <li key={i} className={cn(s.at === i && (s.state === "running" ? "is-live" : s.state === "failed" ? "is-failed" : ""), s.at !== undefined && i < s.at && "is-done", s.state === "done" && "is-done")}>
-                    <code>{c}</code>
-                  </li>
-                ))}
-                {s.personal && (
-                  <li className={cn(s.state === "done" && "is-done")}>
-                    <code>{s.personal}</code> <span className="ws-quiet">This computer also runs</span>
-                  </li>
-                )}
-              </ol>
-              {s.state === "failed" && s.at !== undefined && <p className="ws-fail">Failed at “{commandShort(s.commands[s.at] ?? s.personal ?? "")}”{s.exit !== undefined ? ` (exit ${s.exit})` : ""}. The workspace still works; the app may not run until it's fixed.</p>}
-              {(log?.length || s.log?.length) && s.state !== "approval" ? <CodeBlock code={logShown(setupLines(log, s.log, live), s.state === "failed")} filename={s.state === "failed" ? "What the failing step said" : "Setup log"} maxHeight={220} wrap /> : null}
-            </>
-          )}
-          <div className="ws-acts">
-            {s?.state === "approval" && (
-              <>
-                <Button variant="ghost" size="sm" disabled={!!busy} onClick={() => void act("skip")}>
-                  Work without setup
-                </Button>
-                <Button size="sm" disabled={!!busy} onClick={() => void act("approve")}>
-                  Allow on this computer
-                </Button>
-              </>
-            )}
-            {s?.state === "running" && (
-              <Button variant="ghost" size="sm" disabled={!!busy} onClick={() => void act("stop")}>
-                Stop setup
-              </Button>
-            )}
-            {(s?.state === "failed" || s?.state === "skipped" || s?.state === "done") && (
-              <>
-                {s.state === "failed" && (
-                  <Button variant="ghost" size="sm" disabled={!!busy} onClick={() => void act("skip")}>
-                    Work without setup
-                  </Button>
-                )}
-                <Button variant={s.state === "failed" ? "primary" : "secondary"} size="sm" disabled={!!busy} onClick={() => void act("retry")}>
-                  {s.state === "done" ? "Run setup again" : "Retry setup"}
-                </Button>
-              </>
-            )}
-          </div>
-        </section>
-        )}
+        {ws.state !== "gone" && <SetupSection ws={ws} repo={many ? repoName(ws) : undefined} sid={sid} identity={identity} onWs={(w) => setWs((was) => ({ ...w, ...(was.repos ? { repos: was.repos } : {}) }))} />}
+        {ws.state !== "gone" && repos.map((r) => <SetupSection key={r.path} ws={r} repo={repoName(r)} sid={sid} identity={identity} onWs={(w) => setWs((was) => ({ ...was, repos: (was.repos ?? []).map((x) => (x.path === w.path ? w : x)) }))} />)}
         {err && <p className="ws-fail">{err}</p>}
       </div>
     </Dialog>
+  );
+}
+
+/** One repo's setup in the sheet: its commands, where they came from, its log, and Allow, Skip, Stop or Retry for it alone. */
+function SetupSection({ ws, repo, sid, identity, onWs }: { ws: WorkspaceInfo; repo?: string; sid: string; identity: Identity; onWs: (ws: WorkspaceInfo) => void }) {
+  const [log, setLog] = useState<string[] | null>(null);
+  const [busy, setBusy] = useState("");
+  const [err, setErr] = useState("");
+  useEffect(() => {
+    let off = false;
+    void call<{ log: string[]; workspace: WorkspaceInfo | null }>(identity, "workspace.log", { path: ws.path }).then(
+      (r) => !off && (setLog(r.log), r.workspace && onWs(r.workspace)),
+      () => !off && setLog(null),
+    );
+    return () => void (off = true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [identity, ws.path, ws.setup?.state, ws.setup?.at]);
+  const s = ws.setup;
+  const live = s?.state === "running";
+  const now = useNow(live ? 1000 : 60_000);
+  const act = async (a: "approve" | "retry" | "skip" | "stop") => {
+    setBusy(a);
+    setErr("");
+    try {
+      const r = await call<{ workspace: WorkspaceInfo | null }>(identity, "workspace.act", { path: ws.path, act: a, sid });
+      if (r.workspace) onWs(r.workspace);
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+    setBusy("");
+  };
+  const badge = s ? SETUP_BADGE[s.state] : null;
+  const elapsed = s?.since ? Math.round(((s.ended ?? now) - s.since) / 1000) : 0;
+  return (
+    <section className="ws-setup" aria-label={repo ? `Setup for ${repo}` : "Setup"} data-testid="workspace-setup" data-repo={repo ?? ""}>
+      <div className="ws-setup-head">
+        <b>Setup{repo ? <span className="ws-repo"> · {repo}</span> : null}</b>
+        {badge && (
+          <Badge tone={badge.tone} dot={live} live={live}>
+            {badge.word}
+            {live || s?.state === "done" || s?.state === "failed" ? ` · ${elapsed} s` : ""}
+          </Badge>
+        )}
+      </div>
+      {!s || s.state === "none" ? (
+        <p className="ws-quiet">{repo ? "No shared setup in this repo." : "This repo has no shared setup. Add a workspace block to .friday/actions.json, or set this computer's own in Environment."}</p>
+      ) : (
+        <>
+          {s.state === "approval" && <p className="ws-ask">{repo ? `${repo} wants` : "This repo wants"} to run {s.commands.length === 1 ? "this command" : `these ${s.commands.length} commands`} in each new workspace. Allow them on this computer?</p>}
+          {s.from && <p className="ws-quiet" data-testid="workspace-setup-from">From {s.from}</p>}
+          <ol className="ws-cmds">
+            {s.commands.map((c, i) => (
+              <li key={i} className={cn(s.at === i && (s.state === "running" ? "is-live" : s.state === "failed" ? "is-failed" : ""), s.at !== undefined && i < s.at && "is-done", s.state === "done" && "is-done")}>
+                <code>{c}</code>
+              </li>
+            ))}
+            {s.personal && (
+              <li className={cn(s.state === "done" && "is-done")}>
+                <code>{s.personal}</code> <span className="ws-quiet">This computer also runs</span>
+              </li>
+            )}
+          </ol>
+          {s.state === "failed" && s.at !== undefined && <p className="ws-fail">Failed at “{commandShort(s.commands[s.at] ?? s.personal ?? "")}”{s.exit !== undefined ? ` (exit ${s.exit})` : ""}. The workspace still works; the app may not run until it's fixed.</p>}
+          {(log?.length || s.log?.length) && s.state !== "approval" ? <CodeBlock code={logShown(setupLines(log, s.log, live), s.state === "failed")} filename={s.state === "failed" ? "What the failing step said" : "Setup log"} maxHeight={220} wrap /> : null}
+        </>
+      )}
+      <div className="ws-acts">
+        {s?.state === "approval" && (
+          <>
+            <Button variant="ghost" size="sm" disabled={!!busy} onClick={() => void act("skip")}>
+              Work without setup
+            </Button>
+            <Button size="sm" disabled={!!busy} onClick={() => void act("approve")}>
+              Allow on this computer
+            </Button>
+          </>
+        )}
+        {s?.state === "running" && (
+          <Button variant="ghost" size="sm" disabled={!!busy} onClick={() => void act("stop")}>
+            Stop setup
+          </Button>
+        )}
+        {(s?.state === "failed" || s?.state === "skipped" || s?.state === "done") && (
+          <>
+            {s.state === "failed" && (
+              <Button variant="ghost" size="sm" disabled={!!busy} onClick={() => void act("skip")}>
+                Work without setup
+              </Button>
+            )}
+            <Button variant={s.state === "failed" ? "primary" : "secondary"} size="sm" disabled={!!busy} onClick={() => void act("retry")}>
+              {s.state === "done" ? "Run setup again" : "Retry setup"}
+            </Button>
+          </>
+        )}
+      </div>
+      {err && <p className="ws-fail">{err}</p>}
+    </section>
   );
 }

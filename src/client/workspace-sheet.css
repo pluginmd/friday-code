@@ -60,3 +60,10 @@
 .ws-line.is-quiet .ws-ring { display: none; }
 .ws-line.is-quiet .ws-line-act { color: var(--ink-3); }
 .ws-fact dd code { white-space: normal; word-break: break-all; }
+
+/* A multi-repo thread: each repo's folder and ports on a line of its own, named by repo. */
+.ws-many { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ws-many > span { display: flex; gap: 6px; align-items: baseline; min-width: 0; }
+.ws-many b { font-weight: 500; color: var(--ink-2); flex: none; }
+.ws-repo { font-weight: 400; color: var(--ink-3); }
+.ws-setup + .ws-setup { margin-top: 12px; }

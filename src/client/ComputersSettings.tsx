@@ -9,6 +9,7 @@ import { call, versions, type LinkedComputer, type State } from "./Computers.js"
 import { MachinesMap } from "./MachinesMap.js";
 import { NearbyLink } from "./NearbyAdd.js";
 import "./computer-setup.css";
+import "./add-computer.css";
 import { useHosts, type HostView } from "./hosts.js";
 import { sshTarget } from "./computer-setup.js";
 import { JoinProgress, useJoinSetup, HostAdd, HostRow, useHostSetup } from "./HostsSettings.js";
@@ -19,6 +20,50 @@ import { JoinProgress, useJoinSetup, HostAdd, HostRow, useHostSetup } from "./Ho
 /** Settings › Computer › Your computers. */
 /** How a computer is added (add-computer.ts): over SSH, with one command pasted there, or in its own Friday app. */
 type AddHow = "nearby" | "ssh" | "command" | "app";
+/** The four ways, as the Add a computer dialog offers them: what each is for, not only its name (2026-12-17 redesign). */
+const ADD_WAYS: { value: AddHow; label: string; hint: string; icon: "monitor" | "server" | "terminal" | "link" }[] = [
+  { value: "nearby", label: "Nearby", hint: "On this Wi-Fi", icon: "monitor" },
+  { value: "ssh", label: "SSH", hint: "A VM or server", icon: "server" },
+  { value: "command", label: "Command", hint: "In a terminal", icon: "terminal" },
+  { value: "app", label: "Link", hint: "Into Friday there", icon: "link" },
+];
+
+/** The ways to link, as cards with what each is for. Arrow keys move between them (a radio group). */
+function AddWays({ value, onChange, disabled }: { value: AddHow; onChange: (w: AddHow) => void; disabled?: boolean }) {
+  const keys = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
+    if (!step) return;
+    e.preventDefault();
+    const at = ADD_WAYS.findIndex((w) => w.value === value);
+    const next = ADD_WAYS[(at + step + ADD_WAYS.length) % ADD_WAYS.length]!;
+    onChange(next.value);
+    requestAnimationFrame(() => (e.currentTarget?.querySelector<HTMLButtonElement>(`[data-way="${next.value}"]`) ?? document.querySelector<HTMLButtonElement>(`.add-ways [data-way="${next.value}"]`))?.focus());
+  };
+  return (
+    <div className="add-ways" role="radiogroup" aria-label="How it links" onKeyDown={keys}>
+      {ADD_WAYS.map((w) => (
+        <button key={w.value} type="button" role="radio" data-way={w.value} aria-checked={w.value === value} tabIndex={w.value === value ? 0 : -1} disabled={disabled} className="add-way" onClick={() => onChange(w.value)}>
+          <Icon name={w.icon} size={16} />
+          <span className="add-way-label">{w.label}</span>
+          <span className="add-way-hint">{w.hint}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Numbered steps, the same in every way. */
+const Steps = ({ children }: { children: ReactNode[] }) => (
+  <ol className="add-steps">
+    {children.map((c, i) => (
+      <li key={i}>
+        <span className="add-step-n" aria-hidden="true">{i + 1}</span>
+        <span>{c}</span>
+      </li>
+    ))}
+  </ol>
+);
+
 const ADD_HOW: [AddHow, string][] = [
   ["nearby", "Nearby"],
   ["ssh", "SSH"],
@@ -272,7 +317,7 @@ export function ComputersSettings({ adding = false, onDone }: { /** Opened from 
       {how && (
         <div className="computers-add">
           <div className="computers-add-head">
-            <Choice disabled={setting.busy} label="How it links" value={how} options={ADD_HOW} onChange={(w) => void add(w)} className="computers-add-how" full={adding} />
+            {adding ? <AddWays disabled={setting.busy} value={how} onChange={(w) => void add(w)} /> : <Choice disabled={setting.busy} label="How it links" value={how} options={ADD_HOW} onChange={(w) => void add(w)} className="computers-add-how" />}
             {/* In the dialog its close button is the way out (Computers.tsx AddComputer); in Settings, this, or the choice's above. */}
             {!adding && !choosing && (
               <button type="button" className="link-btn small" onClick={done}>
@@ -295,7 +340,11 @@ export function ComputersSettings({ adding = false, onDone }: { /** Opened from 
           {how === "nearby" && !linked && <NearbyLink />}
           {how === "ssh" && (
             <div className="computers-add-body">
-              <p className="muted small">Choose a saved host or enter user@host for a Mac or Linux VM. You can use its Tailscale name. Friday installs over SSH and needs Git there.</p>
+              {adding ? (
+                <Steps>{["Pick a saved host, or type user@host. A Tailscale name works too.", "Set it up. Friday installs itself there over SSH. It needs Git."]}</Steps>
+              ) : (
+                <p className="muted small">Choose a saved host or enter user@host for a Mac or Linux VM. You can use its Tailscale name. Friday installs over SSH and needs Git there.</p>
+              )}
               <div className="computers-add-row">
                 {hosts.length > 0 && !setting.busy && <Picker className="computers-host-pick" value={hosts.includes(host) ? host : ""} label="A host from your SSH config" placeholder="Saved hosts & VMs" onChange={(h) => { setting.clear(); setHost(h); }} options={hosts.map((h) => ({ value: h, label: h }))} />}
                 <input className="input computers-host" disabled={setting.busy} value={host} placeholder="user@host or alias" spellCheck={false} aria-label="The machine, as ssh takes it" onChange={(e) => { setting.clear(); setHost(e.target.value); }} onKeyDown={(e) => e.key === "Enter" && host.trim() && !setting.busy && void overSsh()} />
@@ -310,7 +359,11 @@ export function ComputersSettings({ adding = false, onDone }: { /** Opened from 
           )}
           {how === "command" && link?.unix && (
             <div className="computers-add-body">
-              <p className="muted small">Paste this in a terminal on the other machine. It runs Friday there with nothing to open, and stays linked while it runs. It needs Node.js 22.</p>
+              {adding ? (
+                <Steps>{["Copy the command for the other machine's system.", "Run it in a terminal there. It needs Node.js 22, and stays linked while it runs."]}</Steps>
+              ) : (
+                <p className="muted small">Paste this in a terminal on the other machine. It runs Friday there with nothing to open, and stays linked while it runs. It needs Node.js 22.</p>
+              )}
               <div className="computers-link-row">
                 <Choice label="The other machine's system" value={shell} options={[["unix", "Mac or Linux"], ["windows", "Windows"]]} onChange={setShell} className="computers-shell" />
               </div>
@@ -320,19 +373,23 @@ export function ComputersSettings({ adding = false, onDone }: { /** Opened from 
                 </code>
                 <CopyMark text={(shell === "unix" ? link.unix : link.windows) ?? ""} label="the command" />
               </div>
-              <span className="muted small computers-foot">Works once, for ten minutes. To keep it after a restart, use SSH.</span>
+              <span className="muted small computers-foot"><Icon name="clock" size={12} />Works once, for ten minutes. To keep it after a restart, use SSH.</span>
             </div>
           )}
           {how === "app" && link && (
             <div className="computers-add-body">
-              <p className="muted small">On the other computer, open Friday › Settings › Other computers, and paste this under “Use this computer from another Friday”.</p>
+              {adding ? (
+                <Steps>{["Copy this link.", <>On the other computer, open <b>Settings › Other computers</b> and paste it under “Use this computer from another Friday”.</>]}</Steps>
+              ) : (
+                <p className="muted small">On the other computer, open Friday › Settings › Other computers, and paste this under “Use this computer from another Friday”.</p>
+              )}
               <div className="computers-link-row">
                 <code className="computers-link-text" title={link.link}>
                   {link.link}
                 </code>
                 <CopyMark text={link.link} label="the link" />
               </div>
-              <span className="muted small computers-foot">Works once, for ten minutes. It carries this computer's certificate, which the other one checks.</span>
+              <span className="muted small computers-foot"><Icon name="clock" size={12} />Works once, for ten minutes, and only with this computer.</span>
             </div>
           )}
         </div>

@@ -1,4 +1,5 @@
 import { type Attribution, byHand, handWord } from "../../attribution.js";
+import { repoLabel } from "../repo-label.js";
 import { Avatar, Icon } from "../icons.js";
 import { CLASS_LABEL, headlineClass, mayApprove } from "../../command-class.js";
 import { type DiffFile, type EngineMode, MAIN_LANE, type Member, liveMachine } from "../../types.js";
@@ -403,7 +404,7 @@ export function DiffCard({
               : repos.map((repo) => (
                   <div key={repo || "own"} className="diff-repo">
                     <h4 className="diff-repo-head" title={repo || "The agent's own folder"}>
-                      <Icon name="folder" size={12} /> {repo ? repo.split(/[\\/]/).filter(Boolean).pop() : "This folder"} <span className="muted">{byRepo.get(repo)!.length}</span>
+                      <Icon name="folder" size={12} /> {repo ? repoLabel(repo) : "This folder"} <span className="muted">{byRepo.get(repo)!.length}</span>
                       {repoNote?.(repo)}
                       {/* Each repository its own commit and pull request (Arun, 2026-11-30, mock 3): the Git view, on this one. */}
                       {panel && !repoNote && repos.length > 1 && (

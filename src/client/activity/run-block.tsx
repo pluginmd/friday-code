@@ -88,7 +88,7 @@ import { verdictIndex, verdictWords } from "../../verdict-read.js";
 import { visitOn } from "../crew-add-local.js";
 import { webSourcesIn, webUrl } from "../../web-sources.js";
 import { workflowsOfReply } from "../workflow-reply.js";
-import { AdeTurn, AppAskCards, ArtifactCards, EvidenceCard, GenCard, GoalSteps, LIVE, McpAppCards, SignInCard, TriesLine, TurnFall, WorkflowCards } from "./shared.js";
+import { AdeTurn, AppAskCards, ArtifactCards, EvidenceCard, FinishBar, GenCard, GoalSteps, LIVE, McpAppCards, SignInCard, TriesLine, TurnFall, WorkflowCards } from "./shared.js";
 import { Ctx, Ev, LearnedLine, RunItem, SourceChips, SuggestionCard, Typing } from "./fold.js";
 import { CHECK, didChange, hostOf, rangeText, reasoningText, turnFilesOf, waitsOnPerson } from "./messages.js";
 import { StepRaise } from "./diff-card.js";
@@ -1135,6 +1135,7 @@ export const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typi
           {...((d) => (active && d ? { drafting: d } : {}))(drafting || (item.carryOn && !hasWork ? (doingNow(ctx.events, lane)?.text ?? LIVE_WORDS.thinking) : ""))}
         />
       )}
+      {active && !chatty && !mate && typing !== "answering" && typing !== "thinking" && !waitsOnPerson(ctx.state, lane) && !blocks.some((b) => b.kind === "work" && "steps" in b && b.steps.some((x) => x.state === "running")) && <ToolQuiet ctx={ctx} lane={lane} />}
       {ade("cards")}
       {/* While any of them works they are pinned at the chat's foot (SubagentsDock); here once they are back, as the record. */}
       {/* Not in a crew's chat: what a mate's own helpers did is its business, not a card in the room (Arun, 2026-12-08: "get rid of the
@@ -1283,6 +1284,12 @@ export const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typi
       )}
           {changeSet}
         </div>
+      )}
+      {/* Commit and open PR, one press, under the latest finished turn of a coding thread (Settings › Git offers it; off by default). */}
+      {latest && item.ended && !active && !chatty && !mate && !asking && !ctx.replaying && ctx.me.role !== "viewer" && !ctx.state.options.work && !ctx.state.options.team && !waitsOnPerson(ctx.state, lane) && (
+        <Suspense fallback={null}>
+          <FinishBar state={ctx.state} events={ctx.events} me={ctx.me} sid={ctx.sid} invite={ctx.invite} send={ctx.send} lane={lane} turn={item.ended.seq} {...(ctx.onOpen ? { onChanges: () => ctx.onOpen!("files") } : {})} />
+        </Suspense>
       )}
       {checkedV && (
         <Suspense fallback={null}>
@@ -1480,6 +1487,39 @@ export const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typi
     </RunFacts.Provider>
   );
 });
+
+/** How long a coding tool's turn goes with nothing from it before its reply says so (ToolQuiet). */
+const TOOL_QUIET_MS = Number(globalThis.localStorage?.getItem?.("friday.toolQuietMs")) || 90_000;
+
+/**
+ * A coding tool's turn that has gone silent (Arun, 2026-12-17: Joseph's Copilot said "Thinking" forever): after TOOL_QUIET_MS with
+ * nothing on its lane, no step running and no words streaming, one quiet line under its live line says how long, with Nudge (a word
+ * asking where it is) and Restart (the turn stopped and sent on from where it was). Nothing is written to the feed; it goes the moment
+ * the tool says anything. A crew mate has the server's watchdog instead (QuietLine).
+ */
+function ToolQuiet({ ctx, lane }: { ctx: Ctx; lane: string }) {
+  const now = useNow(15_000);
+  const [busy, setBusy] = useState<"" | "nudge" | "restart">("");
+  const last = ctx.events.findLast((e) => (e.lane ?? MAIN_LANE) === lane && e.body.type !== "run.quiet" && !(e.body.type === "instruction" && e.actor.kind === "system"));
+  if (!last || now - last.ts < TOOL_QUIET_MS) return null;
+  const name = agentNameFor(ctx.state, lane);
+  const secs = Math.floor((now - last.ts) / 1000);
+  const act = async (restart: boolean) => {
+    setBusy(restart ? "restart" : "nudge");
+    if (restart) await ctx.send({ type: "run.cancel", lane });
+    const r = await ctx.send({ type: "instruct", lane, text: restart ? "Your last turn went quiet and was stopped. Carry on from where you were, and say in one line where that is." : "Are you stuck? Say in one line where you are and what's next." });
+    if (!r.ok) ctx.notify(r.error ?? `Couldn't reach ${name}.`);
+    setBusy("");
+  };
+  return (
+    <div className="tool-quiet" role="status">
+      <ClockIcon size={13} aria-hidden="true" />
+      <span className="tool-quiet-text">No word from {name} for {secs < 60 ? `${secs}s` : `${Math.floor(secs / 60)} min`}</span>
+      <button type="button" className="btn small ghost" disabled={!!busy} onClick={() => void act(false)}>{busy === "nudge" ? "Asked" : "Nudge"}</button>
+      <button type="button" className="btn small" disabled={!!busy} onClick={() => void act(true)}>{busy === "restart" ? "Restarting…" : "Restart"}</button>
+    </div>
+  );
+}
 
 /**
  * A crew mate gone quiet mid-turn (app.ts watchQuiet): while it still is, how long, with Nudge (a word asking how it stands) and

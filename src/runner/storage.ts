@@ -3,7 +3,8 @@ import { lstat, mkdir, readFile, readdir, readlink, rename, rm, stat, utimes } f
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { dropWorktree, forgetParked, inSparePool, inWorktreeLine, isSpareCopy, madeHere, parkedLanes, parkLane, PARK_IDLE_MS, sweepWorktrees, worktreeRoot } from "./git.js";
+import { copiesOf } from "./dir-copies.js";
+import { dropWorktree, forgetParked, inSparePool, inWorktreeLine, isSpareCopy, madeHere, parkedLanes, parkLane, parkIdleMs, saveWork, sweepWorktrees, worktreeRoot } from "./git.js";
 import { releaseStack } from "./stack.js";
 
 /**
@@ -138,12 +139,16 @@ const madeAt = (st: { birthtimeMs: number; mtimeMs: number }) => (st.birthtimeMs
  * trash for a week. Returns what happened.
  */
 export async function retireCopy(dir: string): Promise<"dropped" | "trashed" | "kept"> {
+  // A thread's other repos' copies (dir-copies.ts) go the same way as its own.
+  for (const other of await copiesOf(dir).catch(() => [] as string[])) if (path.resolve(other) !== path.resolve(dir)) await retireCopy(other).catch(() => "kept");
   // A parked copy: its folder gone already, its record goes, its branch stays.
   await forgetParked(dir).catch(() => false);
   if (await dropWorktree(dir, "committed").catch(() => false)) return "dropped";
   if (!(await lstat(dir).then(() => true, () => false))) return "dropped";
-  await releaseStack(dir).catch(() => undefined);
   const link = await gitLink(dir);
+  // Its work saved on a ref first (git.ts saveWork), so the trash emptying a week on loses nothing; one that can't be saved stays.
+  if (link?.there && (await saveWork(dir, "moved to the trash")) === null) return "kept";
+  await releaseStack(dir).catch(() => undefined);
   await mkdir(copiesTrash(), { recursive: true });
   const to = path.join(copiesTrash(), `${path.basename(dir)}-${Date.now()}`);
   try {
@@ -340,7 +345,7 @@ export async function tidy(o: {
   // branch kept, the folder made again when the session is opened (Arun, 2026-12-05: "we need to really optimize for storage and
   // disk space"). Never one an agent here is in, one a process runs in, or one with uncommitted or new files.
   if (o.quiet?.size && o.referenced && named) {
-    const idleMs = o.parkIdleMs ?? PARK_IDLE_MS;
+    const idleMs = o.parkIdleMs ?? parkIdleMs();
     const quiet = copiesNamed(o.quiet)!;
     const loud = copiesNamed(new Set([...o.referenced].filter((r) => !o.quiet!.has(path.resolve(r)))))!;
     const busy = [...using];

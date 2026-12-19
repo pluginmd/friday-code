@@ -769,11 +769,20 @@ export function Code({
     noFolder: hasMachine ? "Pick a folder first: # names the files in it." : "Connect this computer first: # names the files in the folder you pick.",
     below: true,
   });
+  const sendWhenOpen = useRef(false);
+  const submitNow = useRef<() => Promise<void>>(async () => {});
+  useEffect(() => {
+    if (opening || cloning || !sendWhenOpen.current) return;
+    sendWhenOpen.current = false;
+    void submitNow.current();
+  }, [opening, cloning]);
   const submit = async () => {
     // In Code's column a chat starts only in the folder Code has open: not before that folder is known, never in one of its own.
     if (inColumn && !folder) return setErr(hasMachine ? "Still opening the folder. Send again in a moment." : "Connect this computer first.");
     // A folder picked (or cloned) and not yet open isn't no folder: started now, the run would work in a new one of its own.
-    if (opening || cloning) return setErr("Still opening the folder. Send again in a moment.");
+    // Sent while the folder just picked opens: it starts the moment it is open, rather than asking to be sent again (Arun,
+    // 2026-12-17, "optimizing workflow": Enter a second after picking a repo said "Send again in a moment" and did nothing).
+    if (opening || cloning) return void (sendWhenOpen.current = true);
     // "/brief": the daily brief, not a task (DailyBrief.tsx).
     if (goal.trim().toLowerCase() === "/brief") return void (setGoal(""), openBrief());
     if (blocked && goal.trim()) return setNudged(true);
@@ -1008,6 +1017,7 @@ export function Code({
       if (made) void api(identity, "/api/sessions/mine/forget", { method: "POST", body: JSON.stringify({ sid: made }) }).catch(() => {});
     }
   };
+  submitNow.current = submit;
   // Voice input (VoiceMic.tsx): the mic before the arrow, ⌥ Space held in the box. The folder and branch picked tell Whisper the
   // words to expect.
   const voice = useVoice({

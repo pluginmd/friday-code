@@ -6,8 +6,8 @@
 .rl-row:hover .rl-icon, .rl-row[aria-expanded="true"] .rl-icon { color: var(--ink-2); }
 /* A coding session's turn (the redesign of 2026-11-27). While it works, a small box says what it is doing, the words shining
    across and changing in place, its clock beside them. */
-.rl .rl-think { display: flex; align-items: center; gap: 8px; max-width: 100%; margin: 2px 0 8px; font: 500 13px/20px var(--font); color: var(--text-muted); }
-.rl .rl-think > .rl-now { min-width: 0; }
+.rl .rl-think { display: flex; align-items: center; gap: 8px; max-width: min(100%, 680px); margin: 2px 0 8px; font: 500 13px/20px var(--font); color: var(--text-muted); }
+.rl .rl-think > .rl-now { min-width: 0; max-width: 100%; }
 /* The words alone in their box, no spinner (Arun, 2026-11-27: "get rid of the spinny blue circle thing"): the shine says it moves. */
 .rl .rl-think .ui-tlc__icon { display: none; }
 .rl .rl-think .ui-tlc[data-size="sm"] { padding: 0 8px; }
@@ -63,3 +63,9 @@
 .rl-found > div { white-space: pre-line; color: var(--text-muted); font-size: 12px; }
 /* A past turn not drawn in full yet (run-block.tsx RunSketch): its words as plain paragraphs, in the reply's own type. */
 .rsp-sketch-text { margin: 0 0 10px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); font-size: 14px; line-height: 22px; }
+
+/* A coding tool's turn gone silent (run-block.tsx ToolQuiet): one quiet row under its live line, its two actions at the end. */
+.tool-quiet { display: flex; align-items: center; gap: 8px; margin-top: 8px; padding: 6px 6px 6px 10px; border: 1px solid color-mix(in srgb, var(--amber, #d97706) 35%, var(--border)); border-radius: 10px; background: color-mix(in srgb, var(--amber, #d97706) 6%, transparent); color: var(--ink-2); font-size: 13px; line-height: 20px; }
+.tool-quiet > svg { flex: none; color: var(--amber, #d97706); }
+.tool-quiet-text { flex: 1; min-width: 0; }
+.tool-quiet .btn { flex: none; height: 28px; margin: 0; }

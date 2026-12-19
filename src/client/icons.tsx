@@ -287,6 +287,8 @@ const paths = {
   ),
   pencil: <path d="M4 20h4L19 9l-4-4L4 16Zm9-13 4 4" />,
   pointer: <path d="M5 4l6 15 2.2-6.3L19.5 10.5Zm9 9 5 5" />,
+  // A paperclip: a message's attachments (Details' Messages list).
+  paperclip: <path d="m21.4 11.1-9.2 9.2a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5" />,
   message: <path d="M4 5.5A1.5 1.5 0 0 1 5.5 4h13A1.5 1.5 0 0 1 20 5.5v9a1.5 1.5 0 0 1-1.5 1.5H9l-5 4Z" />,
   mail: <path d="M4 6.5A1.5 1.5 0 0 1 5.5 5h13A1.5 1.5 0 0 1 20 6.5v11a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5zM4.5 7.5 12 13l7.5-5.5" />,
   trash: <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" />,

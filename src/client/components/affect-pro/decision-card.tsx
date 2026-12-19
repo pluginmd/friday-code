@@ -625,6 +625,7 @@ const CSS = `
 .ui-dcc__rows { display: grid; min-width: 0; }
 .ui-dcc__opt { display: flex; align-items: center; min-height: 36px; padding: 4px 8px 4px 6px; border-radius: var(--dcc-r-row); color: var(--dcc-ink); transition: background-color 0.12s; min-width: 0; }
 .ui-dcc .ui-dcc__opt:focus-visible, .ui-dcc .ui-dcc__tile:focus-visible { outline-offset: -2px; }
+.ui-dcc__opt, .ui-dcc__tile { -webkit-user-select: none; user-select: none; }
 .ui-dcc__row { display: flex; align-items: center; gap: 10px; flex: 1 1 0; min-width: 0; }
 .ui-dcc__key {
   flex: none; display: grid; place-items: center; width: 22px; height: 22px; border-radius: var(--dcc-r-sm);

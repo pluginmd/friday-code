@@ -3,6 +3,7 @@ import { lstat, mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { ACTIONS_PATH, parseActions } from "../project-actions.js";
 import { rulesRoot } from "./repo-rules.js";
+import { otherSetup } from "./workspaces.js";
 
 /**
  * The project's shared actions file, `.friday/actions.json` (project-actions.ts), read and written on the computer the project is on.
@@ -51,7 +52,7 @@ export interface ActionsRead {
   /** Its text, or null when there is no file. */
   text: string | null;
   /** With no file: what the project has scripts to make one from (project-actions.ts detectActions's input). */
-  raw?: { pkg: string; makefile: string; justfile: string; files: string[] };
+  raw?: { pkg: string; makefile: string; justfile: string; files: string[]; run?: { from: string; commands: string[] } };
 }
 
 export async function readActions(cwd: string): Promise<ActionsRead> {
@@ -61,7 +62,10 @@ export async function readActions(cwd: string): Promise<ActionsRead> {
   const text = await readFile(file, "utf8").then((t) => t, () => null);
   if (text !== null) return { file, text: text.slice(0, MAX) };
   const files = ["pnpm-lock.yaml", "yarn.lock", "bun.lockb", "bun.lock"].filter((f) => existsSync(path.join(root, f)));
-  return { file, text: null, raw: { pkg: await small(path.join(root, "package.json")), makefile: await small(path.join(root, "Makefile")), justfile: await small(path.join(root, "justfile")), files } };
+  // Paradev's Run (other-setup.ts): offered as the first action of a new file.
+  const other = await otherSetup(checkoutOf(cwd) ?? root, root).catch(() => null);
+  const run = other?.run.length ? { run: { from: other.from, commands: other.run } } : {};
+  return { file, text: null, raw: { pkg: await small(path.join(root, "package.json")), makefile: await small(path.join(root, "Makefile")), justfile: await small(path.join(root, "justfile")), files, ...run } };
 }
 
 /** One change at a time per file. */

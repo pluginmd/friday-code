@@ -4,6 +4,7 @@ import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Popover } from "@/components/affect/popover";
+import { IconButton } from "@/components/affect/icon-button";
 import { TextArea } from "@/components/affect/text-area";
 import { StatusMark } from "./status-mark.js";
 import { PR_CHANGED, usePrNow } from "./changes-pr.js";
@@ -14,7 +15,7 @@ import { ENGINE_NAMES, MAIN_LANE, type Member, type SessionEvent } from "../type
 import { commitPaths } from "../commit-paths.js";
 import { reviewVia } from "./Activity.js";
 import { EngineMark } from "./BrandMarks.js";
-import { act, DEFAULT_BRANCH, FLOW_OPEN, midwayLabel, nextStep, openFlow, putAway, refreshRepo, STEP_CMD, takeOpen, useFlowDir, useRepo, type Act, type FlowOpen, type Snap, type Step, type Where } from "./git-flow.js";
+import { act, DEFAULT_BRANCH, FLOW_OPEN, keyOf, midwayLabel, nextStep, openFlow, putAway, refreshRepo, snapOf, STEP_CMD, takeOpen, useFlowDir, useRepo, type Act, type FlowOpen, type Snap, type Step, type Where } from "./git-flow.js";
 import { Icon } from "./icons.js";
 import { MenuButton, useConfirm, type MenuItem } from "./ui.js";
 import type { Send } from "./useSession.js";
@@ -26,6 +27,9 @@ import { wordsOf } from "../forge/detect.js";
 import type { EngWays } from "../runner/eng.js";
 import { eng } from "./eng/eng-api.js";
 import { isLocal } from "./edition.js";
+import { SegmentedControl } from "./components/affect/segmented-control.js";
+import { reposChanged } from "./repo-label.js";
+import { ONE_STEP_PR, oneStepPrOn } from "./prefs.js";
 
 /**
  * The Changes tab's git flow, drawn (Arun, 2026-12-05: "1-5", then "ok looks good", on the approved git-c mocks): the commit box at
@@ -128,6 +132,14 @@ function flowItems(f: Flow, h: { commit: (then?: "push" | "pr") => void; step: (
   ];
 }
 
+/** The ▾ while every repo is picked: commit them all, or ship them all as linked pull requests. */
+function acrossItems(n: number, forge: boolean, off: boolean, ship: (pr: boolean) => void): MenuItem[] {
+  return [
+    { label: `Commit all ${n} repos`, icon: "gitCommit", disabled: off, onSelect: () => ship(false) },
+    { label: `Commit and open ${n} linked pull requests`, icon: "gitPullRequest", disabled: off || !forge, onSelect: () => ship(true) },
+  ];
+}
+
 /** What a commit takes when pressed: what is staged, else the agent's files, else everything changed here. */
 const commitKind = (f: Flow): "staged" | "files" | "all" | null => (!f.s ? null : f.s.staged.length ? "staged" : f.agent.length && !f.s.conflicted.length ? "files" : f.changed && !f.s.conflicted.length ? "all" : null);
 
@@ -163,7 +175,8 @@ function useMoves(f: Flow, p: FlowProps, o: { message: string; setMessage: (m: s
     o.setMessage("");
     if (then === "push") await act(f.a, "push", { type: "folder.git", action: f.s?.upstream ? "push" : STEP_CMD.publish.action }, f.s?.upstream ? STEP_CMD.push : STEP_CMD.publish);
     if (then === "pr") openFlow(p.sid, "pr");
-    if (then === "pr-now") await openPr();
+    // Whether the pull request opened too: false when it stopped, or went to the form to be written by hand.
+    if (then === "pr-now") return openPr();
     return true;
   };
   /**
@@ -244,6 +257,23 @@ export function CommitBox(p: FlowProps) {
   const f = useFlow(p, { poll: true, full: true });
   const [message, setMessage] = useState("");
   const [drafting, setDrafting] = useState(false);
+  // Changes in several repos (the lane's own and those it works in beside it): one message commits them all, and Ship opens a pull
+  // request in each, linked (across-repos.ts). A repo picked here, or by its Commit in the tree, is committed on its own as before.
+  const [, setDir] = useFlowDir(p.sid, f.laneId);
+  const diff = p.state.diffs[f.laneId];
+  const since = p.events.flatMap((e) => (e.seq > (diff?.seq ?? 0) && e.body.type === "folder.committed" && !e.body.prOnly ? [{ ...(e.body.repo ? { repo: e.body.repo } : {}), paths: e.body.paths ?? [] }] : []));
+  const repos = reposChanged(diff?.files ?? [], f.engine?.home || f.engine?.copyOf || f.engine?.cwd || "", since);
+  const many = repos.length > 1;
+  const [one, setOne] = useState(false);
+  const all = many && !one;
+  const latest = useRef(p.state);
+  latest.current = p.state;
+  const [across, setAcross] = useState<string | null>(null);
+  useEffect(() => {
+    const on = () => setOne(true);
+    addEventListener("friday:commit-in", on);
+    return () => removeEventListener("friday:commit-in", on);
+  }, []);
   const box = useRef<HTMLTextAreaElement>(null);
   const focus = () => requestAnimationFrame(() => box.current?.focus());
   /** ✦: the message written from what goes in, by the commit-message route (a model where the plan has one). */
@@ -294,7 +324,30 @@ export function CommitBox(p: FlowProps) {
     // The message written for you when you didn't write one.
     const written = message.trim() || (await draft());
     if (!written) return (setWriting(true), focus());
+    if (all) return void shipAcross(then === "pr", written);
     await m.commit(then, false, written);
+  };
+  /** Every repo with changes, one message; with `pr`, a pull request in each, the thread's own linking the rest. */
+  const shipAcross = async (pr: boolean, written?: string) => {
+    const msg = written ?? (message.trim() || (await draft()));
+    if (!msg) return (setWriting(true), focus());
+    if (pr && !(await guard(() => void shipAcross(pr, msg)))) return;
+    setAcross("Committing…");
+    const { acrossRepos } = await import("./across-repos.js");
+    const r = await acrossRepos({
+      sid: p.sid,
+      invite: p.invite,
+      lane: f.laneId,
+      send: p.send,
+      repos,
+      message: msg,
+      pr,
+      prOf: (repo) => (repo ? (latest.current.repoPrs?.[repo] ?? "") : (latest.current.pr?.url ?? "")),
+      step: setAcross,
+    });
+    setAcross(null);
+    if (r.ok) setMessage("");
+    shipNotice(r.ok ? (pr ? `${r.prs.length} pull requests opened, linked to each other.` : `Committed in ${r.committed.join(" and ")}.`) : (r.error ?? "That stopped."));
   };
   const merge = async () => {
     setMerging(true);
@@ -329,7 +382,8 @@ export function CommitBox(p: FlowProps) {
         return m.go();
     }
   };
-  const label = busy === "commit" ? "Committing…" : busy === "push" || busy === "publish" ? "Pushing…" : busy === "pr" ? `Opening the ${wordsOf(s.forge?.kind).short}…` : busy === "pull" ? "Pulling…" : busy === "sync" ? "Syncing…" : busy === "fetch" ? "Fetching…" : busy === "merge" ? "Merging…" : merging ? "Merging…" : drafting ? "Writing the message…" : prim.label;
+  const filesAll = repos.reduce((n, r) => n + r.files.length, 0);
+  const label = across ? across : all ? `Commit ${filesAll} files in ${repos.length} repos` : busy === "commit" ? "Committing…" : busy === "push" || busy === "publish" ? "Pushing…" : busy === "pr" ? `Opening the ${wordsOf(s.forge?.kind).short}…` : busy === "pull" ? "Pulling…" : busy === "sync" ? "Syncing…" : busy === "fetch" ? "Fetching…" : busy === "merge" ? "Merging…" : merging ? "Merging…" : drafting ? "Writing the message…" : prim.label;
   const prNum = /\/pull\/(\d+)/.exec(prUrl)?.[1];
   const line = prNow ? checksLine(prNow.done, prNow.total, prNow.view.checks, prNow.failed) : "";
   // Two sides of a branch that went different ways (a rebase or an amend, or a teammate): a plain push would be refused, a force
@@ -375,12 +429,24 @@ export function CommitBox(p: FlowProps) {
           </span>
         </div>
       )}
+      {f.may && many && (
+        <SegmentedControl<string>
+          aria-label="Which repos to commit"
+          className="gf-scope"
+          variant="tray"
+          size="sm"
+          fullWidth
+          value={all ? "\0all" : f.dir}
+          onChange={(v) => (v === "\0all" ? setOne(false) : (setOne(true), setDir(v)))}
+          options={[{ value: "\0all", label: "All repos", count: repos.length }, ...repos.map((r) => ({ value: r.repo, label: r.name, count: r.files.length }))]}
+        />
+      )}
       {/* The message, whenever there is something to commit (mock p01): Generate writes it from what goes in. */}
-      {f.may && committing && (
+      {f.may && (committing || all) && (
         <div className="gf-box">
           <div className="gf-box-head">
             <label htmlFor="gf-message">Message</label>
-            <Button type="button" variant="ghost" size="xs" className="gf-spark" aria-label="Write it" title="Write the message from the changes" disabled={drafting || !committing} onClick={() => void draft()}>
+            <Button type="button" variant="ghost" size="xs" className="gf-spark" aria-label="Write it" title="Write the message from the changes" disabled={drafting || !(committing || all)} onClick={() => void draft()}>
               {drafting ? <span className="spinner tiny" /> : <Icon name="agent" size={14} />}
               Generate
             </Button>
@@ -407,12 +473,12 @@ export function CommitBox(p: FlowProps) {
       )}
       {/* One big button that follows where the work stands, its ▾ beside it (mock p01 to p07). */}
       <div className="gf-actions">
-        <Button type="button" className="gf-go" disabled={!f.may || !!busy || drafting || merging || prim.waiting || (committing && f.running)} title={blocked || undefined} onClick={press} data-testid="gf-go">
-          {busy || merging || drafting ? <span className="spinner tiny" /> : prim.kind === "checks" ? <StatusMark state="working" size="sm" label="" /> : stepIcon({ kind: "none", label: "", icon: prim.icon } as Step)}
+        <Button type="button" className="gf-go" disabled={!f.may || !!busy || !!across || drafting || merging || (!all && prim.waiting) || (committing && f.running)} title={blocked || undefined} onClick={all ? () => void once() : press} data-testid="gf-go">
+          {busy || merging || drafting || across ? <span className="spinner tiny" /> : prim.kind === "checks" ? <StatusMark state="working" size="sm" label="" /> : stepIcon({ kind: "none", label: "", icon: prim.icon } as Step)}
           {label}
-          {committing && !busy && <kbd className="gf-kbd">⌘↵</kbd>}
+          {(committing || all) && !busy && !across && <kbd className="gf-kbd">⌘↵</kbd>}
         </Button>
-        <MenuButton label="More git actions" className={cn(buttonVariants({ variant: "default", size: "icon" }), "gf-caret")} end above items={() => flowItems(f, { ...m, canCommit: committing, noForce: true })}>
+        <MenuButton label="More git actions" className={cn(buttonVariants({ variant: "default", size: "icon" }), "gf-caret")} end above items={() => (all ? acrossItems(repos.length, !!(s.github || s.forge), !!f.running || !!across, shipAcross) : flowItems(f, { ...m, canCommit: committing, noForce: true }))}>
           <ChevronDownIcon size={14} />
         </MenuButton>
       </div>
@@ -598,5 +664,140 @@ export function CommitNext(p: FlowProps & { onChanges?: () => void }) {
         {busy === "merge" ? "Merging…" : st.label}
       </button>
     </>
+  );
+}
+
+/** The turns whose Commit and open PR was closed with its ×, kept so a reload leaves it closed. */
+const FINISH_GONE = "friday.finishBar.dismissed";
+const goneList = (): string[] => {
+  try {
+    return JSON.parse(localStorage.getItem(FINISH_GONE) ?? "[]") as string[];
+  } catch {
+    return [];
+  }
+};
+const putGone = (key: string) => {
+  try {
+    localStorage.setItem(FINISH_GONE, JSON.stringify([...goneList().filter((k) => k !== key), key].slice(-200)));
+  } catch {
+    // Blocked storage: closed for as long as the page is open.
+  }
+};
+
+/**
+ * "Commit and open PR" under a finished turn with changes, when Settings › Git offers it (Arun, 2026-12-18: one step to finish, as an
+ * option). One press: the message written as the commit box writes it, the commit, the push and the pull request, by the same moves
+ * as the box (useMoves "pr-now" for one repo, acrossRepos for a thread in several); its progress in place, then the PR link(s). With
+ * no forge it is "Commit" only. Never while the agent works or waits on someone, never with nothing to commit, never on its own.
+ */
+export function FinishBar(p: FinishProps) {
+  const [on, setOn] = useState(oneStepPrOn);
+  useEffect(() => {
+    const read = () => setOn(oneStepPrOn());
+    addEventListener(ONE_STEP_PR, read);
+    addEventListener("storage", read);
+    return () => (removeEventListener(ONE_STEP_PR, read), removeEventListener("storage", read));
+  }, []);
+  // Off, the folder isn't read at all.
+  return on ? <FinishBarOn {...p} /> : null;
+}
+
+type FinishProps = FlowProps & { /** The turn's end (its run.ended seq): a × closes it for this turn only. */ turn: number; onChanges?: () => void };
+
+function FinishBarOn(p: FinishProps) {
+  const f = useFlow(p);
+  const key = `${p.sid}:${f.laneId}:${p.turn}`;
+  const [gone, setGone] = useState(() => goneList().includes(key));
+  const [phase, setPhase] = useState<"idle" | "going" | "done" | "stopped">("idle");
+  const [words, setWords] = useState("");
+  const [prs, setPrs] = useState<{ name: string; url: string }[]>([]);
+  const [stopped, setStopped] = useState("");
+  const latest = useRef(p.state);
+  latest.current = p.state;
+  const diff = p.state.diffs[f.laneId];
+  const since = p.events.flatMap((e) => (e.seq > (diff?.seq ?? 0) && e.body.type === "folder.committed" && !e.body.prOnly ? [{ ...(e.body.repo ? { repo: e.body.repo } : {}), paths: e.body.paths ?? [] }] : []));
+  const repos = reposChanged(diff?.files ?? [], f.engine?.home || f.engine?.copyOf || f.engine?.cwd || "", since);
+  const many = repos.length > 1;
+  const guard = async () => {
+    // What would go up, read first as the commit box reads it: a key or a conflict marker sends the press to that box, which says why.
+    const stops = pushStops(await readPushFindings(f.dir || f.engine?.cwd, (diff?.files ?? []).map((x) => x.path)));
+    if (!stops.length) return true;
+    p.onChanges?.();
+    openFlow(p.sid, "commit");
+    return false;
+  };
+  const m = useMoves(f, p, { message: "", setMessage: () => {}, focus: () => {}, draft: () => {} });
+  const s = f.s;
+  const forge = !!s && !!(s.github || s.forge);
+  const short = wordsOf(s?.forge?.kind).short;
+  const kind = commitKind(f);
+  if (phase === "idle" && (gone || !f.may || f.running || !s || (!many && !kind) || s.conflicted.length)) return null;
+  const draft = async (): Promise<string> => {
+    const q = kind === "staged" ? "&staged=1" : kind === "all" ? "&work=1" : "";
+    const d = (await fetch(`/api/sessions/${encodeURIComponent(p.sid)}/commit-message?invite=${encodeURIComponent(p.invite)}&lane=${encodeURIComponent(f.laneId)}${q}`)
+      .then((r) => r.json())
+      .catch(() => null)) as { message?: string } | null;
+    return d?.message?.trim() ?? "";
+  };
+  const go = async () => {
+    setPhase("going");
+    setWords("Writing the message…");
+    const message = await draft();
+    if (!message) return (setStopped("No message could be written."), setPhase("stopped"));
+    if (many) {
+      if (forge && !(await guard())) return setPhase("idle");
+      setWords("Committing…");
+      const { acrossRepos } = await import("./across-repos.js");
+      const r = await acrossRepos({ sid: p.sid, invite: p.invite, lane: f.laneId, send: p.send, repos, message, pr: forge, prOf: (repo) => (repo ? (latest.current.repoPrs?.[repo] ?? "") : (latest.current.pr?.url ?? "")), step: setWords });
+      if (!r.ok) return (setStopped(r.error ?? "That stopped."), setPhase("stopped"));
+      setPrs(r.prs);
+      return setPhase("done");
+    }
+    if (forge && !(await guard())) return setPhase("idle");
+    if (f.where) putAway(f.where);
+    setWords("Committing…");
+    const ok = await m.commit(forge ? "pr-now" : undefined, true, message);
+    const fail = f.where ? snapOf(keyOf(f.where)).failure : null;
+    if (!ok || fail) return (setStopped(fail?.title ?? (forge ? `Committed, but the ${short} didn't open.` : "That stopped.")), setPhase("stopped"));
+    setPhase("done");
+  };
+  const busy = f.snap.busy;
+  const doing = m.checking ? "Running the repo's checks…" : busy === "commit" ? "Committing…" : busy === "pr" ? `Pushing and opening the ${short}…` : words;
+  const label = forge ? (many ? `Commit and open ${repos.length} ${short}s` : `Commit and open ${short}`) : "Commit";
+  const close = () => (putGone(key), setGone(true), setPhase("idle"));
+  // The one pull request a single repo opened: the session's, as the projection has it once the server says so.
+  const links = many ? prs : forge && p.state.pr?.url && !p.state.pr.merged ? [{ name: "", url: p.state.pr.url }] : [];
+  return (
+    <div className={cn("finish-bar", phase === "stopped" && "is-stopped")} role="group" aria-label="Finish this turn">
+      {phase === "done" ? (
+        <>
+          <StatusMark state="done" size="sm" label="" />
+          <span className="finish-text">{forge ? (links.length ? (links.length > 1 ? `${links.length} ${short}s opened` : `${wordsOf(s?.forge?.kind).Change} opened`) : `Opening the ${short}…`) : `Committed${s?.branch ? ` on ${s.branch}` : ""}`}</span>
+          {links.map((l) => (
+            <a key={l.url} className="gf-prnum" href={l.url} target="_blank" rel="noreferrer" title={`Open the ${wordsOf(s?.forge?.kind).change}`}>
+              <Icon name="gitPullRequest" size={13} />
+              {l.name ? `${l.name} ` : ""}#{/\/(?:pull|merge_requests)\/(\d+)/.exec(l.url)?.[1] ?? ""}
+              <Icon name="external" size={12} />
+            </a>
+          ))}
+        </>
+      ) : phase === "stopped" ? (
+        <>
+          <StatusMark state="failed" size="sm" label="" />
+          <span className="finish-text">{stopped}</span>
+          {p.onChanges && (
+            <Button type="button" size="sm" variant="outline" onClick={() => (p.onChanges!(), openFlow(p.sid, "commit"))}>
+              Open changes
+            </Button>
+          )}
+        </>
+      ) : (
+        <Button type="button" size="sm" className="finish-go" disabled={phase === "going"} onClick={() => void go()}>
+          {phase === "going" ? <span className="spinner tiny" /> : <Icon name={forge ? "gitPullRequest" : "gitCommit"} size={14} />}
+          {phase === "going" ? doing : label}
+        </Button>
+      )}
+      {phase !== "going" && <IconButton size="sm" className="finish-x" icon={<Icon name="x" size={14} />} label="Dismiss" title="" onClick={close} />}
+    </div>
   );
 }

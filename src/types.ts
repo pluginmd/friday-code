@@ -1198,7 +1198,7 @@ export type EventBody =
    */
   | { type: "split.proposed"; id: string; fromLane: string; fromName: string; threads: import("./thread-split.js").SplitThread[]; /** The person's message it splits (a big task, spec 25 item 3; hubs retired by spec 32): held until answered. */ from?: number }
   /** The person's answer to a split: started (as edited, when they edited it), or done here by the agent itself. */
-  | { type: "split.answered"; id: string; answer: "start" | "here"; threads?: import("./thread-split.js").SplitThread[]; /** The group's budget in dollars, chosen on its first split (spec 31 decision 8). */ budget?: number; /** Started by the project's switch while the person was Away. */ auto?: true; /** Its threads work in the parent's own worktree, file claims keeping them apart (Arun's go, 2026-12-14). */ shared?: true }
+  | { type: "split.answered"; id: string; /** "dismissed": closed with its ×, nothing started and nothing said to the agent. */ answer: "start" | "here" | "dismissed"; threads?: import("./thread-split.js").SplitThread[]; /** The group's budget in dollars, chosen on its first split (spec 31 decision 8). */ budget?: number; /** Started by the project's switch while the person was Away. */ auto?: true; /** Its threads work in the parent's own worktree, file claims keeping them apart (Arun's go, 2026-12-14). */ shared?: true }
   /**
    * A group of linked threads (spec 31 phase 3, groups.ts), said in the parent's log: its budget changed, its new starts paused at 80%
    * of it or let go again, what the watcher saw (one line each, never posted in the chat), an escalation put to the person and its
@@ -1469,7 +1469,7 @@ export type EventBody =
    */
   | { type: "run.checkpoint"; checkpoint: string }
   /** Somebody committed the session's changes, and perhaps pushed them and opened a pull request. */
-  | { type: "folder.committed"; sha: string; branch: string; message: string; files: number; /** The files named for it (a commit of some, not all): only their claims are let go. */ paths?: string[]; pushed?: boolean; prUrl?: string; prCreated?: boolean; /** Not pushed, and the folder has no remote to push to: the commit is only on this computer. */ local?: boolean; /** What the pull request merges into, when it was opened: the default branch, or the one below it in a stack. */ base?: string; error?: string; /** No commit made: a pull request opened for what was already pushed (the Changes tab's PR form), `sha` the branch's head. */ prOnly?: true; /** Opened as a draft. */ draft?: true }
+  | { type: "folder.committed"; sha: string; branch: string; message: string; files: number; /** The files named for it (a commit of some, not all): only their claims are let go. */ paths?: string[]; pushed?: boolean; prUrl?: string; prCreated?: boolean; /** Not pushed, and the folder has no remote to push to: the commit is only on this computer. */ local?: boolean; /** What the pull request merges into, when it was opened: the default branch, or the one below it in a stack. */ base?: string; error?: string; /** No commit made: a pull request opened for what was already pushed (the Changes tab's PR form), `sha` the branch's head. */ prOnly?: true; /** Opened as a draft. */ draft?: true; /** In another repository the lane works in (EngineInfo.dirs), not its own folder. */ repo?: string }
   /** The folder's git worked by hand from the Git panel: changes thrown away, or the branch pulled. Staging is said nowhere: it changes no file. */
   | { type: "folder.git"; action: "discard" | "pull" | "sync" | "force" | "abort" | "continue" | "merge"; paths?: string[]; note?: string }
   /** The folder moved to another branch. */
@@ -1497,6 +1497,10 @@ export type EventBody =
       after?: string;
       /** Every file went back to the checkpoint, not only what its run changed: a coding tool's rewind, whose conversation stays. */
       whole?: true;
+      /** The other repositories the lane works in (EngineInfo.dirs) that went back with its own folder, how many. */
+      repos?: number;
+      /** Other repositories that couldn't be put back, by name: they stay as the run left them. */
+      missed?: string[];
     }
   | { type: "run.ended"; outcome: "done" | "waiting" | "error"; error?: string; /** Cut off by a lost connection, its turn put back to carry on when the machine is back: not a failure of the work. */ cut?: true; /** A checkpoint of where the run left the folder, so its undo puts back only what it changed. */ after?: string; /** The seq of an earlier end of this run that this one corrects: written as cut off by a lost connection, learned later to have ended this way (EngineHub.settleEnded). */ replaces?: number }
   // The moment queued instructions entered the agent's context. Instructions

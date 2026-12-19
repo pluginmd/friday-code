@@ -4,9 +4,12 @@ import { checkingNow, checkingWord } from "../checking-now.js";
 import { drivingLane, linksInstead } from "./group-data.js";
 const GroupDetails = lazy(() => import("./group-strip.js").then((m) => ({ default: m.GroupDetails })));
 const SharedRows = lazy(() => import("./group-strip.js").then((m) => ({ default: m.SharedRows })));
+const MessagesPanel = lazy(() => import("./MessagesPanel.js"));
+import { setMessagesOpen, useMessagesOpen, useSentSlot } from "./sent-store.js";
+import { Badge } from "@/components/affect/badge";
 import { createPortal } from "react-dom";
 import { cn } from "@/lib/utils";
-import { focusAgent, useAgents, useFocusedAgent } from "./agentFocus.js";
+import { ALL, focusAgent, useAgents, useFocusedAgent } from "./agentFocus.js";
 import { placeLane, placeName } from "./placeLane.js";
 import { computerName } from "./continue-on.js";
 import { agentNameFor } from "./agent-name.js";
@@ -31,6 +34,8 @@ import { openIn, openInItems, openTargets, preferredEditor, type OpenTarget } fr
 import { useCrewAddRows } from "./crew-add-local.js";
 import { useModelLaneRows } from "./model-lane-add.js";
 import { installedOn } from "./local.js";
+// Details › Repos, loaded with Details rather than the first screen (test/client-bundle.test.ts budget).
+const Repos = lazy(() => import("./details-repos.js"));
 import { splitTools } from "./engines.js";
 import { useStarting } from "./quickConnect.js";
 import { setIntake, useIntakes } from "./issue-intake.js";
@@ -202,6 +207,10 @@ export function ThreadCard({ state, events, me, sid, invite, send, identity, onO
     addEventListener("keydown", key);
     return () => (removeEventListener("pointerdown", down, true), removeEventListener("keydown", key));
   }, [inTab, c.wide, c.peek]);
+  const msgsOpen = useMessagesOpen(sid);
+  const focusedLane = useFocusedAgent(sid);
+  const sentSlot = useSentSlot(sid, focusedLane === ALL ? null : focusedLane);
+  const sentCount = sentSlot?.messages.length ?? 0;
   if (!inTab && !cardShown(c)) return null;
   return (
     <aside ref={ref} className={cn("tc", !inTab && !c.wide && "over")} aria-label="This thread">
@@ -210,6 +219,9 @@ export function ThreadCard({ state, events, me, sid, invite, send, identity, onO
       <div className="tc-cap tc-cap-first">Workspace</div>
       <Place state={state} me={me} sid={sid} invite={invite} identity={identity} onOpen={onOpen} />
       <WorkspaceRow state={state} sid={sid} identity={identity} invite={invite} />
+      <Suspense fallback={null}>
+        <Repos state={state} me={me} sid={sid} identity={identity} lane={mainLane(state)} />
+      </Suspense>
       <Git state={state} events={events} me={me} sid={sid} invite={invite} send={send} onOpen={onOpen} />
       <Suspense fallback={null}>
         <SharedRows sid={sid} invite={invite} events={events} />
@@ -217,10 +229,17 @@ export function ThreadCard({ state, events, me, sid, invite, send, identity, onO
       <Origin sid={sid} />
       {/* The old Agents list, back as Details' agent (Arun, 2026-12-14: "That agent card on the right side I don't like that design bring
           back the old one we have"): it lists the one driver on a Code thread, an old thread's several. */}
-      <Agents state={state} events={events} me={me} sid={sid} invite={invite} send={send} identity={identity} onConnect={onConnect} onChanges={() => onOpen("files")} />
-      <Suspense fallback={null}>
-        <GroupDetails sid={sid} invite={invite} events={events} send={send} me={me} />
-      </Suspense>
+      <Agents state={state} events={events} me={me} sid={sid} invite={invite} send={send} identity={identity} onConnect={onConnect} onChanges={() => onOpen("files")} messages={msgsOpen ? null : sentCount} onMessages={() => setMessagesOpen(sid, true)} />
+      {/* The person's own messages, a press away (issue #59): open, the list takes the place of the linked threads and the foot. */}
+      {msgsOpen ? (
+        <Suspense fallback={null}>
+          <MessagesPanel slot={sentSlot} state={state} onClose={() => setMessagesOpen(sid, false)} />
+        </Suspense>
+      ) : (
+        <Suspense fallback={null}>
+          <GroupDetails sid={sid} invite={invite} events={events} send={send} me={me} />
+        </Suspense>
+      )}
       <div className="tc-slot" ref={slot} />
     </aside>
   );
@@ -430,7 +449,7 @@ function IntakeRow({ state, events, me, sid, invite, send }: { state: SessionSta
 }
 
 /** The agents in this thread: each one's state, step and time; Answer; Add agent; Stop all. Folds to its line. */
-function Agents({ state, events, me, sid, invite, send, identity, onConnect, onChanges }: { state: SessionState; events: SessionEvent[]; me: Member; sid: string; invite: string; send: Send; identity: Identity; onConnect: (tool?: EngineTool) => void; onChanges: () => void }) {
+function Agents({ state, events, me, sid, invite, send, identity, onConnect, onChanges, messages, onMessages }: { state: SessionState; events: SessionEvent[]; me: Member; sid: string; invite: string; send: Send; identity: Identity; onConnect: (tool?: EngineTool) => void; onChanges: () => void; /** How many messages the person sent here, for the foot's Messages button; null while the list is open (it takes the foot's place). */ messages: number | null; onMessages: () => void }) {
   // One agent per thread (Arun, 2026-12-14): a Code thread lists its one agent, the driver; an old thread with several from before
   // keeps them all. Helpers it calls are cards in its turn, never agents here. Its linked threads are listed under it.
   const all = useAgents();
@@ -474,27 +493,6 @@ function Agents({ state, events, me, sid, invite, send, identity, onConnect, onC
   const used = events.reduce((n, e) => (e.body.type === "agent.usage" && laneSet.has(e.lane ?? MAIN_LANE) ? n + e.body.input + e.body.output : n), 0);
   const [fall, setFall] = useState(false);
   const tok = useRef<HTMLButtonElement>(null);
-  /**
-   * The agents Stop all asked to stop and not stopped yet: it reads "Stopping…" the moment it is pressed, as the box's Stop does
-   * (spec 13), until their runs end; one refused is working again, and the session says why.
-   */
-  const [stopping, setStopping] = useState<ReadonlySet<string>>(() => new Set());
-  const atWork = agents.filter((a) => toneOf(a) === "work").map((a) => a.lane);
-  const atWorkKey = atWork.join(" ");
-  useEffect(() => {
-    if (!stopping.size) return;
-    const left = [...stopping].filter((l) => atWork.includes(l));
-    if (left.length !== stopping.size) setStopping(new Set(left));
-  }, [atWorkKey, stopping]); // eslint-disable-line react-hooks/exhaustive-deps
-  const allStopping = atWork.length > 0 && atWork.every((l) => stopping.has(l));
-  const stopAll = () => {
-    const lanes = atWork.filter((l) => !stopping.has(l));
-    setStopping((was) => new Set([...was, ...lanes]));
-    for (const lane of lanes)
-      void send({ type: "run.pause", ...(lane !== MAIN_LANE ? { lane } : {}) }).then((r) => {
-        if (!r.ok) setStopping((was) => new Set([...was].filter((x) => x !== lane)));
-      });
-  };
   const answer = (lane: string) => {
     focusAgent(sid, lane);
     requestAnimationFrame(() => document.querySelector(`[data-needs="${CSS.escape(lane)}"]`)?.scrollIntoView({ block: "nearest" }));
@@ -712,16 +710,17 @@ function Agents({ state, events, me, sid, invite, send, identity, onConnect, onC
           </Suspense>
           {/* Linked threads are Details' own section (GroupDetails), not rows here: they showed twice. */}
           {/* No "Threads they opened" list here (Arun, 2026-12-06: "get rid of this"): those threads are in the sidebar. */}
-          {may && !(linking && state.options.parent && !working) && (
+          {messages !== null && ((may && !(linking && state.options.parent)) || messages > 0) && (
             <div className="tc-foot">
-              {!(linking && state.options.parent) && <button type="button" className="tc-foot-btn" aria-label={linking ? "Open a linked thread" : "Add an agent"} onClick={(e) => { if (linking) return onConnect(); const r = e.currentTarget.getBoundingClientRect(); setAdd(add ? null : { x: r.left, y: r.bottom + 4 }); }} aria-expanded={!!add}>
+              {may && !(linking && state.options.parent) && <button type="button" className="tc-foot-btn" aria-label={linking ? "Open a linked thread" : "Add an agent"} onClick={(e) => { if (linking) return onConnect(); const r = e.currentTarget.getBoundingClientRect(); setAdd(add ? null : { x: r.left, y: r.bottom + 4 }); }} aria-expanded={!!add}>
                 <Icon name={linking ? "gitBranch" : "plus"} size={13} />
                 {linking ? "Linked thread" : "Add agent"}
               </button>}
-              {working > 0 && (
-                <button type="button" className="tc-foot-btn" onClick={stopAll} disabled={allStopping} aria-busy={allStopping || undefined} title={allStopping ? "Waiting for them to stop" : "Stop every agent at work: each stays here for the next task"}>
-                  <Icon name="stop" size={12} />
-                  {allStopping ? "Stopping…" : "Stop all"}
+              {messages > 0 && (
+                <button type="button" className="tc-foot-btn" onClick={onMessages} aria-label={`Messages, ${messages}`}>
+                  <Icon name="message" size={13} />
+                  Messages
+                  <Badge count={messages} />
                 </button>
               )}
             </div>
