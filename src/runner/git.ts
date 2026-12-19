@@ -1106,7 +1106,10 @@ export async function applySaved(top: string, saved: { ref: string; sha: string 
     if (saved.sha !== head) {
       const parent = (await git(top, ["rev-parse", "--verify", "-q", `${saved.sha}^`], [0, 1]).catch(() => "")).trim();
       const env = { ...FRIDAY_IDENT };
-      if (parent === head) await gitEnv(top, ["read-tree", "-m", "-u", "HEAD", saved.sha], env);
+      // Its files written from the saved tree by checkout, which turns line endings as core.autocrlf says (read-tree -m -u refused
+      // "not uptodate" there, Windows' default: the saved work stayed on its ref and the copy came back as committed, public CI
+      // 2026-12-18); --no-overlay also takes away what the saved work had deleted. Unstaged again just below.
+      if (parent === head) await gitEnv(top, ["checkout", "--no-overlay", saved.sha, "--", "."], env);
       else if ((await git(top, ["merge-base", "--is-ancestor", saved.sha, "HEAD"], [0, 1]).then(() => true, () => false)) === false) await gitEnv(top, ["cherry-pick", "--no-commit", saved.sha], env);
       await git(top, ["reset", "-q"]);
     }

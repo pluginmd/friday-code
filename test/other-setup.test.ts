@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
@@ -160,7 +160,8 @@ test("Friday's own block always wins over another tool's file; the local file is
   assert.deepEqual(ws.setup?.commands, ["echo team", "echo mine"]);
   await dropWorktree(ws.path);
   // And the per-computer file under ~/.paradev/projects/<repo path>/.
-  const user = path.join(process.env.HOME!, ".paradev", "projects", local, "config.json");
+  // As runner/workspaces.ts reads it: the home folder Node knows, and the repo's path without a Windows drive letter.
+  const user = path.join(homedir(), ".paradev", "projects", path.resolve(local).replace(/^[A-Za-z]:/, ""), "config.json");
   await mkdir(path.dirname(user), { recursive: true });
   await writeFile(user, JSON.stringify({ setup: ["echo this computer"] }));
   assert.deepEqual((await setupBlock(local))?.block.setup, ["echo this computer", "echo mine"]);
